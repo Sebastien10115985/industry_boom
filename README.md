@@ -310,7 +310,7 @@ python -c "from liquidity_sources import update_liquidity_cache; print(update_li
 
 「风险预警」页签给出全市场牛熊状态估算：用上证50、沪深300、中证500、创业板指、科创50 五个宽基指数的日线，算出每个指数的分值和一个 −100~100 的综合分，再按校准后的阈值判定**熊市 / 震荡市 / 牛市**。页面用彩色游标卡尺显示当前所处区间，下方给出历史综合分曲线。这是纯技术面的量化状态判断，不预测涨跌，也不构成投资建议。
 
-- 数据源：akshare `index_zh_a_hist` 日线，起始 2016-01-01；接入时会用指数名录核对「代码 ↔ 名称」。
+- 数据源：akshare 指数日线，起始 2016-01-01；优先东方财富 `index_zh_a_hist`，被限流时自动切到新浪 `stock_zh_index_daily`。本地已有缓存时只增量补最近约 30 天并与历史合并；接入时会用指数名录核对「代码 ↔ 名称」。
 - 本地缓存：`data/regime/<代码>.csv`、`data/regime/bull_bear_history.csv`、`data/regime/bull_bear_latest.json`。页面默认只读缓存，点「更新五指数日线」才联网重算；部署环境 `data/` 为空时从 `bundled_data/regime/` 恢复，重算失败时回退到上次缓存并提示。
 - 命令行强制重算（页面按钮等价）：
 

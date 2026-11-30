@@ -36,6 +36,14 @@ class PriceBundle:
 
 Fetcher = Callable[[str, str, str | None], pd.DataFrame]
 
+# 常规刷新只补最近一段日线，避免每次全量拉十年数据触发行情服务器限流
+INCREMENTAL_LOOKBACK_DAYS = 30
+
+
+def _sina_symbol(code: str) -> str:
+    """把指数代码换成新浪日线接口需要的 sh/sz 前缀代码。"""
+    return f"{'sh' if code.startswith('000') else 'sz'}{code}"
+
 
 def _normalise(frame: pd.DataFrame, code: str) -> pd.DataFrame:
     data = frame.rename(columns=_COLUMN_MAP).copy()
@@ -57,12 +65,16 @@ def _normalise(frame: pd.DataFrame, code: str) -> pd.DataFrame:
 
 
 def default_fetcher(code: str, start_date: str, end_date: str | None = None) -> pd.DataFrame:
-    """akshare 东方财富指数日线；end_date 为空表示今天。"""
+    """优先东方财富指数日线；限流或失败时自动切到新浪日线。
+
+    end_date 为空表示今天。返回的 DataFrame 用 attrs["source"] 标注实际来源。
+    """
     try:
         import akshare as ak
     except ImportError as exc:  # pragma: no cover - 依赖缺失路径
         raise IndexDataError("缺少 akshare，请先安装 requirements.txt") from exc
     end = end_date or date.today().strftime("%Y%m%d")
+
     try:
         frame = ak.index_zh_a_hist(
             symbol=code,
@@ -70,10 +82,30 @@ def default_fetcher(code: str, start_date: str, end_date: str | None = None) -> 
             start_date=start_date,
             end_date=end,
         )
-    except Exception as exc:
-        # 只保留原因，代码与中文注释由 load_prices 统一添加，避免重复前缀
-        raise IndexDataError(str(exc)) from exc
-    return _normalise(frame, code)
+        result = _normalise(frame, code)
+        result.attrs["source"] = "eastmoney"
+        return result
+    except Exception as east_error:
+        # 东方财富 push2 常被临时限流，直接切新浪，不再反复重试
+        pass
+
+    try:
+        frame = ak.stock_zh_index_daily(symbol=_sina_symbol(code))
+        result = _normalise(frame, code)
+        start = pd.Timestamp(start_date)
+        finish = pd.Timestamp(end) if end_date else None
+        mask = result.index >= start
+        if finish is not None:
+            mask &= result.index <= finish
+        result = result.loc[mask].copy()
+        if result.empty:
+            raise IndexDataError(f"新浪日线在 {start_date}~{end} 区间没有数据")
+        result.attrs["source"] = "sina"
+        return result
+    except Exception as sina_error:
+        raise IndexDataError(
+            f"东方财富接口失败：{east_error}；新浪接口也失败：{sina_error}"
+        ) from sina_error
 
 
 def validate_index_names(config: RegimeConfig) -> list[str]:
@@ -158,19 +190,49 @@ def load_prices(
     for item in config.indices:
         code = str(item["code"])
         path = _cache_path(config, code)
-        if not force_refresh and path.exists():
-            raw[code] = _read_cache(path, code)
+        cached = pd.DataFrame()
+        if path.exists():
+            try:
+                cached = _read_cache(path, code)
+            except IndexDataError:
+                cached = pd.DataFrame()
+        if not force_refresh and not cached.empty:
+            raw[code] = cached
             continue
+
         label = f"`{code}`（{config.name_of(code)}）"
+        fetch_start = str(config.start_date)
+        if force_refresh and not cached.empty:
+            last_date = cached.index.max()
+            if pd.notna(last_date):
+                gap_days = max(
+                    INCREMENTAL_LOOKBACK_DAYS,
+                    (date.today() - last_date.date()).days + 5,
+                )
+                fetch_start = max(
+                    str(config.start_date),
+                    (last_date - pd.Timedelta(days=gap_days)).strftime("%Y%m%d"),
+                )
+
         try:
-            frame = fetch(code, config.start_date, end)
+            frame = fetch(code, fetch_start, end)
+            if str(frame.attrs.get("source", "")) == "sina":
+                warnings.append(f"{label} 东方财富行情暂不可用，已自动切换新浪日线")
         except Exception as exc:
-            if path.exists():
-                raw[code] = _read_cache(path, code)
+            if not cached.empty:
+                raw[code] = cached
                 warnings.append(f"{label} 行情暂不可用，已使用本地历史缓存：{exc}")
                 continue
             raise IndexDataError(f"{label} 行情拉取失败：{exc}") from exc
-        raw[code] = _normalise(frame, code)
+
+        fetched_frame = _normalise(frame, code)
+        if not cached.empty:
+            combined = pd.concat(
+                [cached[~cached.index.isin(fetched_frame.index)], fetched_frame]
+            ).sort_index()
+            raw[code] = combined
+        else:
+            raw[code] = fetched_frame
         _write_cache(path, raw[code])
         fetched.append(code)
 
