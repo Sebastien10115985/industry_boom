@@ -115,6 +115,7 @@ from prosperity import (
     top_companies_for_industry_ids,
 )
 from admin_auth import verify_admin_key
+from wechat_export import export_blocks as export_wechat_blocks
 from prosperity_mapping import mapped_industry_ids
 from ranking import MODEL_SPECS, model_weight_table, prepare_growth_metrics, score_snapshot, select_snapshot
 from sw_constituents import SNAPSHOT_DATE, constituents_for, industry_coverage
@@ -1138,11 +1139,11 @@ def _company_history_chart(history: pd.DataFrame, company_id: str) -> pd.DataFra
 
 def _render_prosperity_trend_charts(
     trend_rows: pd.DataFrame, revenue_rows: pd.DataFrame | None = None
-) -> None:
-    """渲染一个统计行业大类的月度趋势：景气度（0-100）、两项增长率与营业收入。"""
+) -> dict[str, alt.Chart]:
+    """渲染一个统计行业大类的月度趋势，并返回图表对象供导出复用。"""
     if trend_rows.empty:
         st.caption("该大类暂无足够的历史月度数据。")
-        return
+        return {}
     score_chart = (
         alt.Chart(trend_rows)
         .mark_line(point=True)
@@ -1201,6 +1202,14 @@ def _render_prosperity_trend_charts(
             .properties(width="container", height=220)
             .configure_view(stroke=None)
         )
+    charts: dict[str, alt.Chart] = {
+        "景气度趋势": score_chart,
+        "利润增长趋势": profit_chart,
+        "增加值趋势": added_chart,
+    }
+    if has_revenue:
+        charts["营业收入趋势"] = revenue_chart
+
     # 上排：景气度趋势 + 营业收入趋势
     top_left, top_right = st.columns(2 if has_revenue else 1, gap="medium")
     with top_left:
@@ -1222,6 +1231,7 @@ def _render_prosperity_trend_charts(
         "景气度每月都用截至当月的滚动窗口横截面计算，反映该行业在全部行业中的相对位置；"
         "利润增长率与工业增加值增长率为统计局公布的当月同比。"
     )
+    return charts
 
 
 def _render_company_trend_chart(history: pd.DataFrame, company_id: str, label: str) -> None:
@@ -1839,7 +1849,8 @@ with risk_tab:
         rules = alt.Chart(pd.DataFrame({"y": [score_bear, score_bull]})).mark_rule(
             color="#6b7280", strokeDash=[4, 3]
         ).encode(y="y:Q")
-        st.altair_chart((line + points + rules).properties(height=240, width="container"), width="stretch")
+        history_chart = (line + points + rules).properties(height=240, width="container")
+        st.altair_chart(history_chart, width="stretch")
 
         st.markdown("**分组状态**")
         group_rows = []
@@ -1853,10 +1864,12 @@ with risk_tab:
                     "状态": item["state_label"],
                 }
             )
-        st.dataframe(pd.DataFrame(group_rows), width="stretch", hide_index=True)
+        group_table = pd.DataFrame(group_rows)
+        st.dataframe(group_table, width="stretch", hide_index=True)
 
         st.markdown("**当日五指数明细**")
-        st.dataframe(regime_report["table"], width="stretch", hide_index=True)
+        five_index_table = regime_report["table"]
+        st.dataframe(five_index_table, width="stretch", hide_index=True)
         st.markdown("**估算方法与当前阈值**")
         factor_weights = regime_config.weights
         group_weights = regime_config.group_weights
@@ -2014,7 +2027,8 @@ with risk_tab:
             ],
         )
         volume_panel = volume_chart.add_params(zoom).properties(width="container", height=110)
-        st.altair_chart(alt.vconcat(candle_panel, volume_panel), width="stretch")
+        if_chart = alt.vconcat(candle_panel, volume_panel)
+        st.altair_chart(if_chart, width="stretch")
         st.caption(
             f"共 {len(window)} 个交易日（{window['date'].min():%Y-%m-%d} ~ {window['date'].max():%Y-%m-%d}），"
             "红涨绿跌，黄色实线为60日EMA（指数移动平均，用于观察大趋势）；"
@@ -2312,6 +2326,7 @@ with prosperity_tab:
                 table_kwargs.update(
                     {"on_select": "rerun", "selection_mode": "single-row", "key": "prosperity_top_select"}
                 )
+            prosperity_rank_table = shown.copy()
             prosperity_event = st.dataframe(shown, **table_kwargs)
             picked_from_table = ""
             if not p_hist.empty:
@@ -2366,7 +2381,7 @@ with prosperity_tab:
                 )
                 picked = stat_industry_key(picked_label)
                 st.caption(f"当前查看：{picked_label}；点击上方 TOP 表行首复选框可联动切换。")
-                _render_prosperity_trend_charts(
+                prosperity_trend_charts = _render_prosperity_trend_charts(
                     p_hist_full[p_hist_full["stat_industry"].eq(picked)].sort_values("month"),
                     revenue_rows=(
                         history[history["stat_industry"].eq(picked)]
@@ -2880,7 +2895,8 @@ with liquidity_tab:
                 monthly=False,
             )
             st.markdown("**成分参数及权重**")
-            st.dataframe(_total_weight_table(custom_weights), width="stretch", hide_index=True)
+            liquidity_weight_table = _total_weight_table(custom_weights)
+            st.dataframe(liquidity_weight_table, width="stretch", hide_index=True)
             st.caption(
                 "权重为该指标在流动性总指数中的绝对权重；"
                 "子指数内部占比见下方两个子指数的成分表。"
@@ -2930,6 +2946,7 @@ with liquidity_tab:
                 "各指标的原始值曲线（未同向化、未标准化），直接读取本地留存数据，离线可查看；"
                 "原始来源链接见下方「数据源留存」表。两融余额同比由两融余额水平派生。"
             )
+            liquidity_raw_charts: list[tuple[str, alt.Chart]] = []
             for metric_id in METRIC_CHART_ORDER:
                 st.markdown(f"**{METRIC_LABELS[metric_id]}**")
                 raw_series = liquidity_metrics.get(metric_id)
@@ -2945,7 +2962,23 @@ with liquidity_tab:
                 display_series = prepare_metric_display_series(metric_id, raw_series)
                 if metric_id == "margin_balance":
                     display_series = display_series / 1e4  # 亿元 → 万亿元（1 万亿 = 10000 亿）
-                st.line_chart(display_series, width="stretch")
+                raw_frame = display_series.rename("数值").reset_index()
+                raw_frame.columns = ["date", "数值"]
+                metric_chart = (
+                    alt.Chart(raw_frame)
+                    .mark_line(color="#2563eb")
+                    .encode(
+                        x=alt.X("date:T", title=None),
+                        y=alt.Y("数值:Q", title=METRIC_LABELS[metric_id]),
+                        tooltip=[
+                            alt.Tooltip("date:T", title="日期"),
+                            alt.Tooltip("数值:Q", title=METRIC_LABELS[metric_id]),
+                        ],
+                    )
+                    .properties(height=150, width="container")
+                )
+                liquidity_raw_charts.append((METRIC_LABELS[metric_id], metric_chart))
+                st.altair_chart(metric_chart, width="stretch")
                 st.caption(METRIC_CHART_NOTES[metric_id])
 
             st.divider()
@@ -4134,4 +4167,145 @@ with method_tab:
     )
     weights = model_weight_table().copy()
     weights["weight"] = (weights["weight"] * 100).round(1).astype(str) + "%"
+
+
+def _export_wechat_content() -> dict[str, Any]:
+    """把已选定的风险预警、流动性、行业内容导出到 data/export/wechat/。"""
+    blocks: list[dict[str, Any]] = []
+
+    def add_image(name: str, chart: Any) -> None:
+        if chart is not None:
+            blocks.append({"kind": "image", "name": name, "chart": chart})
+
+    def add_table(title: str, frame: Any) -> None:
+        if frame is not None and not getattr(frame, "empty", False):
+            blocks.append({"kind": "heading", "title": title})
+            blocks.append({"kind": "table", "frame": frame, "max_rows": 60})
+
+    def strip_config(chart: alt.Chart) -> alt.Chart:
+        """vconcat 不接受子图自带的 config/$schema，导出前剥离。"""
+        spec = chart.to_dict()
+        for key in ("config", "$schema", "datasets"):
+            spec.pop(key, None)
+        return alt.Chart.from_dict(spec)
+
+    # ---- 风险预警 ----
+    blocks.append({"kind": "heading", "title": "风险预警"})
+    blocks.append(
+        {
+            "kind": "text",
+            "content": (
+                "A股牛熊估算用上证50、沪深300、中证500、创业板指、科创50五个宽基指数的日线，"
+                "计算每个指数的分值和一个 −100~100 的综合分，再判定熊市/震荡市/牛市。"
+            ),
+        }
+    )
+    add_image("牛熊游标卡尺", globals().get("regime_chart"))
+    add_image("历史综合分曲线", globals().get("history_chart"))
+    add_table("分组状态", globals().get("group_table"))
+    add_table("当日五指数明细", globals().get("five_index_table"))
+    add_image("沪深300期货指数IF主力K线与成交量", globals().get("if_chart"))
+    factor_weights = globals().get("factor_weights") or {}
+    score_bear = globals().get("score_bear")
+    score_bull = globals().get("score_bull")
+    if factor_weights:
+        bear_text = f"{float(score_bear):.0f}" if score_bear is not None else "校准阈值"
+        bull_text = f"{float(score_bull):.0f}" if score_bull is not None else "校准阈值"
+        blocks.append(
+            {
+                "kind": "text",
+                "content": (
+                    f"方法与阈值：三因子权重为趋势偏离 {float(factor_weights.get('f1', 0)):.0%}、"
+                    f"中期斜率 {float(factor_weights.get('f2', 0)):.0%}、"
+                    f"长周期方向 {float(factor_weights.get('f3', 0)):.0%}；"
+                    f"综合分低于 {bear_text} 为熊市，高于 {bull_text} 为牛市，中间为震荡市。"
+                ),
+            }
+        )
+
+    # ---- 流动性分析 ----
+    blocks.append({"kind": "heading", "title": "流动性分析"})
+    blocks.append(
+        {
+            "kind": "text",
+            "content": (
+                "流动性指数把指标同向化后按滚动窗口标准化，再分组合成。"
+                "短期组纳入 DR007、两融余额及其同比；长期组纳入 M1-M2 剪刀差、M2 同比、社融存量同比和十年期国债收益率。"
+            ),
+        }
+    )
+    indices = globals().get("liquidity_indices")
+    if indices is not None and not getattr(indices, "empty", False):
+        frame = indices.reset_index()
+        date_column = "date" if "date" in frame.columns else str(frame.columns[0])
+        value_columns = [
+            column
+            for column in ("liquidity_index", "short_term_index", "money_index")
+            if column in frame.columns
+        ]
+        if value_columns:
+            long_frame = frame.melt(
+                id_vars=[date_column], value_vars=value_columns,
+                var_name="曲线", value_name="分数",
+            )
+            long_frame["曲线"] = long_frame["曲线"].map(INDEX_LABELS)
+            liquidity_chart = (
+                alt.Chart(long_frame)
+                .mark_line()
+                .encode(
+                    x=alt.X(f"{date_column}:T", title="日期"),
+                    y=alt.Y("分数:Q", title="流动性分", scale=alt.Scale(domain=[-100, 100])),
+                    color=alt.Color("曲线:N", title="指数"),
+                    tooltip=[
+                        alt.Tooltip(f"{date_column}:T", title="日期"),
+                        alt.Tooltip("曲线:N", title="指数"),
+                        alt.Tooltip("分数:Q", title="分数", format=".1f"),
+                    ],
+                )
+                .properties(height=300, width="container")
+            )
+            add_image("流动性三条曲线", liquidity_chart)
+    add_table("成分参数及权重", globals().get("liquidity_weight_table"))
+    add_table("短期成分表", globals().get("short_term_components"))
+    add_table("长期成分表", globals().get("money_components"))
+
+    raw_charts = globals().get("liquidity_raw_charts") or []
+    if raw_charts:
+        charts = [strip_config(chart) for _, chart in raw_charts]
+        raw_combined = charts[0] if len(charts) == 1 else alt.vconcat(*charts).resolve_scale(y="independent")
+        add_image("原始指标走势", raw_combined)
+
+    # ---- 行业景气/详情 ----
+    blocks.append({"kind": "heading", "title": "行业景气与详情"})
+    blocks.append(
+        {
+            "kind": "text",
+            "content": (
+                "行业景气度取近月利润增长率、工业增加值增长率、最新月利润增长率和利润增长动量，"
+                "在当期全部行业间换算为百分位后加权得到 0—100 综合分。"
+            ),
+        }
+    )
+    add_table("景气排名表", globals().get("prosperity_rank_table"))
+    trend_charts = globals().get("prosperity_trend_charts") or {}
+    if trend_charts:
+        charts = [strip_config(chart) for chart in trend_charts.values()]
+        trend_combined = charts[0] if len(charts) == 1 else alt.vconcat(*charts).resolve_scale(y="independent")
+        add_image("单行业景气趋势", trend_combined)
+
+    return export_wechat_blocks(blocks)
+
+
+with st.sidebar:
+    if st.session_state.get("is_admin", False):
+        st.divider()
+        if st.button("输出公众号内容", key="wechat_export_button", width="stretch", type="primary"):
+            with st.spinner("正在生成 Markdown 与图片…"):
+                try:
+                    export_result = _export_wechat_content()
+                    st.success(
+                        f"已生成 {export_result['markdown']}，图片 {len(export_result['images'])} 张。"
+                    )
+                except Exception as exc:
+                    st.error(f"导出失败：{exc}")
     st.dataframe(weights, width="stretch", hide_index=True)

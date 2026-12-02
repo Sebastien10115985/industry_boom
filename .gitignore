@@ -44,6 +44,7 @@ data/catalyst/meta_*.json
 
 # 导出与临时产物
 output/
+data/export/wechat/
 *.parquet
 *.feather
 *.log

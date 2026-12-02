@@ -345,6 +345,18 @@ python -c "from regime_provider import compute_or_cached_report; print(compute_o
 
 相关模块：`catalyst.py`（日线采集、分位评分、状态判定、提示生成、关键词与人工事件存储、通用财经快讯获取）、`test_catalyst.py`（单元测试）。
 
+## 公众号内容导出（管理员）
+
+管理员登录后，侧边栏出现「输出公众号内容」按钮。点击后把预先选定的内容块导出到 `data/export/wechat/`：
+
+- 图片：复用页面已有 Altair 图表，通过 `vl-convert-python` 保存 PNG，文件名与图表名一致。
+- Markdown：`公众号内容.md`；图片占位为 `![图名](图名.png)`，便于直接编辑。
+- 表格：DataFrame 转为 Markdown 表格，最多保留 60 行；文字块包含页签说明、方法与阈值、图表标题与图注。
+- 当前选定内容：风险预警（牛熊游标卡尺、历史综合分曲线、分组状态、五指数明细、IF 主力 K 线与成交量）、流动性分析（三条指数曲线、权重表、短/长端成分表、原始指标走势）、行业景气/详情（景气排名表、单行业景气趋势图）。
+- 导出目录属于运行产物，已加入 `.gitignore`，不入库。
+
+相关模块：`wechat_export.py`、`test_wechat_export.py`。
+
 ## 三级行业成分公司（公开快照）
 
 成分公司已从公开来源固化在仓库里，**程序无需联网即可列出**，当前覆盖 **83 个申万三级行业、2024 家公司**（快照日期见 `sw_constituents.py` 的 `SNAPSHOT_DATE`；医药生物 12 个行业由乐咕成分页与申万官网医药生物分类表补齐）。
