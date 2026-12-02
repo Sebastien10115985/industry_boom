@@ -86,6 +86,20 @@ from macro_risk import (
 )
 from bull_bear.config import load_config as load_regime_config, ruler_bands
 from bull_bear.scoring import STATE_LABELS
+from catalyst import (
+    CatalystConfig,
+    STATE_LABELS as CATALYST_STATE_LABELS,
+    add_event,
+    build_symbol_report,
+    delete_event,
+    events_for,
+    fetch_finance_news,
+    keywords_for,
+    load_alerts,
+    load_config as load_catalyst_config,
+    save_config as save_catalyst_config,
+    save_keywords_for,
+)
 from regime_provider import compute_or_cached_report, load_cached_report
 from prosperity import (
     DEFAULT_TOP_N,
@@ -1675,8 +1689,8 @@ def render_stat_industry_block(
         else:
             st.dataframe(display_frame(companies), width="stretch", hide_index=True)
 
-risk_tab, watch_tab, prosperity_tab, detail_tab, customs_tab, liquidity_tab, quality_tab, evidence_tab, method_tab = st.tabs(
-    ["风险预警", "观察库", "行业景气度", "行业详情", "海关数据", "流动性分析", "数据质量", "公告证据", "算法说明"]
+risk_tab, watch_tab, prosperity_tab, detail_tab, customs_tab, liquidity_tab, catalyst_tab, quality_tab, evidence_tab, method_tab = st.tabs(
+    ["风险预警", "观察库", "行业景气度", "行业详情", "海关数据", "流动性分析", "消息催化", "数据质量", "公告证据", "算法说明"]
 )
 
 with risk_tab:
@@ -2963,6 +2977,360 @@ with liquidity_tab:
                 "全部原始值按日留存于 data/liquidity/ 下，每条记录带来源链接与抓取时间，可随时回放变化趋势。"
             )
             st.caption(MANUAL_IMPORT_NOTE)
+
+
+with catalyst_tab:
+    st.caption(
+        "纯技术模块：用期货连续合约日线计算价格滚动分位分数曲线与牛熊状态，"
+        "按价量规则生成做空/做多、深牛深熊观察、不再新高/新低与 3% 大涨大跌提示。"
+        "政治、政策、地缘等事件由人工判断，本页不检索、不解读此类内容。"
+    )
+
+    catalyst_config = load_catalyst_config()
+
+    with st.expander("参数设置（独立于宽基牛熊参数）", expanded=False):
+        st.caption(
+            "参数保存在 config/catalyst.json。分位窗口默认 250 个交易日，可切到 1250；"
+            "状态阈值：>80 深牛、>50 牛、<-50 熊、<-80 深熊。"
+        )
+        window_options = [250, 500, 750, 1250]
+        if int(catalyst_config.window) not in window_options:
+            window_options = [int(catalyst_config.window)] + window_options
+        cfg_window = st.selectbox(
+            "价格分位窗口（交易日）",
+            options=window_options,
+            index=window_options.index(int(catalyst_config.window)),
+            key="catalyst_window",
+        )
+        cfg_lookback = st.number_input(
+            "高低点回看窗口（交易日）",
+            min_value=20,
+            max_value=1250,
+            value=int(catalyst_config.lookback),
+            step=10,
+            key="catalyst_lookback",
+        )
+        cfg_no_new = st.number_input(
+            "不再新高/新低确认（交易日）",
+            min_value=1,
+            max_value=60,
+            value=int(catalyst_config.no_new_days),
+            key="catalyst_no_new",
+        )
+        threshold_cols = st.columns(4)
+        cfg_bear = threshold_cols[0].number_input(
+            "熊阈值", value=float(catalyst_config.bear), key="catalyst_bear"
+        )
+        cfg_bull = threshold_cols[1].number_input(
+            "牛阈值", value=float(catalyst_config.bull), key="catalyst_bull"
+        )
+        cfg_deep_bear = threshold_cols[2].number_input(
+            "深熊阈值", value=float(catalyst_config.deep_bear), key="catalyst_deep_bear"
+        )
+        cfg_deep_bull = threshold_cols[3].number_input(
+            "深牛阈值", value=float(catalyst_config.deep_bull), key="catalyst_deep_bull"
+        )
+        rule_cols = st.columns(2)
+        cfg_big_move = rule_cols[0].number_input(
+            "大涨大跌阈值（%）",
+            min_value=0.5,
+            value=float(catalyst_config.big_move_pct),
+            step=0.5,
+            key="catalyst_big_move",
+        )
+        cfg_drawdown = rule_cols[1].number_input(
+            "深牛/深熊幅度阈值（%）",
+            min_value=5.0,
+            value=float(catalyst_config.drawdown_pct),
+            step=5.0,
+            key="catalyst_drawdown",
+        )
+        if st.button("保存参数", key="catalyst_save_config", type="primary"):
+            try:
+                updated = CatalystConfig(
+                    symbols=[dict(item) for item in catalyst_config.symbols],
+                    window=int(cfg_window),
+                    lookback=int(cfg_lookback),
+                    no_new_days=int(cfg_no_new),
+                    bear=float(cfg_bear),
+                    bull=float(cfg_bull),
+                    deep_bear=float(cfg_deep_bear),
+                    deep_bull=float(cfg_deep_bull),
+                    big_move_pct=float(cfg_big_move),
+                    drawdown_pct=float(cfg_drawdown),
+                    keep_alerts=int(catalyst_config.keep_alerts),
+                )
+                save_catalyst_config(updated)
+                st.success("参数已保存，页面按新参数重算。")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"参数保存失败：{exc}")
+
+    symbols = catalyst_config.symbols
+    symbol_labels = [f"{item.get('name', item['code'])}（{item['code']}）" for item in symbols]
+    selected_symbol = st.selectbox(
+        "标的",
+        options=list(range(len(symbols))),
+        format_func=lambda index: symbol_labels[index],
+        key="catalyst_symbol",
+    )
+    selected_item = symbols[int(selected_symbol)]
+    selected_code = str(selected_item.get("code"))
+    st.caption("更多标的可在 `config/catalyst.json` 的 `symbols` 中追加代码与名称。")
+
+    with st.expander("事件关键词（人工检索备忘）", expanded=False):
+        st.caption(
+            "关键词仅保存在本机 `data/catalyst/keywords.json`，供你人工检索时参考；"
+            "系统不会据此联网搜索、调用 AI 或做摘要判断。"
+        )
+        current_keywords = keywords_for(selected_code)
+        keyword_text = st.text_area(
+            "关键词（每行一个）",
+            value="\n".join(current_keywords),
+            height=130,
+            key=f"catalyst_keyword_text_{selected_code}",
+        )
+        if st.button("保存关键词", key=f"catalyst_save_keywords_{selected_code}", type="primary"):
+            try:
+                saved_keywords = save_keywords_for(selected_code, keyword_text)
+                st.success(f"已保存 {len(saved_keywords)} 个关键词。")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"关键词保存失败：{exc}")
+        st.caption("当前关键词：" + ("、".join(current_keywords) if current_keywords else "暂无"))
+
+    with st.expander("人工事件记录", expanded=False):
+        st.caption(
+            "由你自行检索并判断后填写；系统只存储和展示，不联网、不检索、不解读。"
+        )
+        with st.form(key=f"catalyst_event_form_{selected_code}"):
+            event_date = st.date_input(
+                "事件日期",
+                value=date.today(),
+                max_value=date(2100, 12, 31),
+                key=f"catalyst_event_date_{selected_code}",
+            )
+            event_title = st.text_input(
+                "标题/摘要", key=f"catalyst_event_title_{selected_code}"
+            )
+            event_link = st.text_input(
+                "链接（可选）", key=f"catalyst_event_link_{selected_code}"
+            )
+            event_direction = st.selectbox(
+                "方向",
+                options=["中性", "利多", "利空"],
+                key=f"catalyst_event_direction_{selected_code}",
+            )
+            event_confirmed = st.checkbox(
+                "作为确认催化", key=f"catalyst_event_confirmed_{selected_code}"
+            )
+            event_note = st.text_area(
+                "备注（可选）", height=60, key=f"catalyst_event_note_{selected_code}"
+            )
+            if st.form_submit_button("保存事件"):
+                try:
+                    add_event(
+                        {
+                            "code": selected_code,
+                            "date": event_date,
+                            "title": event_title,
+                            "link": event_link,
+                            "direction": event_direction,
+                            "catalyst_confirmed": event_confirmed,
+                            "note": event_note,
+                        }
+                    )
+                    st.success("事件已保存。")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"事件保存失败：{exc}")
+
+    update_col, _ = st.columns([1, 4])
+    if update_col.button("更新日线并重算", key="catalyst_update", type="primary"):
+        with st.spinner("正在拉取日线并计算分数曲线…"):
+            try:
+                catalyst_report = build_symbol_report(
+                    selected_item, catalyst_config, force_refresh=True
+                )
+            except Exception as exc:
+                st.error(f"更新失败：{exc}")
+                catalyst_report = None
+    else:
+        try:
+            catalyst_report = build_symbol_report(
+                selected_item, catalyst_config, force_refresh=False
+            )
+        except Exception as exc:
+            st.error(f"计算失败：{exc}")
+            catalyst_report = None
+
+    if catalyst_report is not None and catalyst_report.get("latest"):
+        latest = catalyst_report["latest"]
+        if latest.get("warning"):
+            st.warning(latest["warning"])
+        metric_cols = st.columns(4)
+        metric_cols[0].metric("分数", f"{float(latest['score']):.1f}")
+        metric_cols[1].metric(
+            "状态", CATALYST_STATE_LABELS.get(latest["state"], latest["state"])
+        )
+        metric_cols[2].metric("收盘", f"{float(latest['close']):.2f}")
+        metric_cols[3].metric("当日涨跌", f"{float(latest['change_pct']):+.2f}%")
+        st.caption(
+            f"数据截至 {latest['date']}，来源 {latest['source']}；"
+            f"回看窗口内高点回撤 {float(latest['drawdown_pct']):.1f}%，"
+            f"低点涨幅 {float(latest['rally_pct']):.1f}%。"
+        )
+        if latest.get("deep_bear_watch"):
+            st.info("当前满足深熊观察条件：分数低于深熊阈值且高点回撤达标，持续关注是否连续 5 日不创新低。")
+        if latest.get("deep_bull_watch"):
+            st.info("当前满足深牛观察条件：分数高于深牛阈值且低点涨幅达标，持续关注是否连续 5 日不创新高。")
+
+        scored = catalyst_report["scored"]
+        curve = scored.dropna(subset=["score"])[["date", "score"]].copy()
+        if not curve.empty:
+            line = alt.Chart(curve).mark_line(color="#1f77b4").encode(
+                x=alt.X("date:T", title="日期"),
+                y=alt.Y("score:Q", title="分数", scale=alt.Scale(domain=[-100, 100])),
+                tooltip=[
+                    alt.Tooltip("date:T", title="日期", format="%Y-%m-%d"),
+                    alt.Tooltip("score:Q", title="分数", format=".1f"),
+                ],
+            )
+            levels = pd.DataFrame(
+                {
+                    "y": [
+                        float(catalyst_config.deep_bull),
+                        float(catalyst_config.bull),
+                        float(catalyst_config.bear),
+                        float(catalyst_config.deep_bear),
+                    ]
+                }
+            )
+            guides = alt.Chart(levels).mark_rule(strokeDash=[4, 3], color="#888888").encode(
+                y=alt.Y("y:Q", scale=alt.Scale(domain=[-100, 100]))
+            )
+            st.altair_chart((line + guides).properties(height=320), width="stretch")
+
+    st.subheader("价量提示（最近 30 条）")
+    all_alerts = [
+        alert
+        for alert in load_alerts()
+        if alert.get("code") == str(selected_item.get("code"))
+    ]
+    all_alerts.sort(key=lambda item: str(item.get("date", "")))
+    recent_alerts = list(reversed(all_alerts[-30:]))
+    if not recent_alerts:
+        st.info("当前还没有触发价量提示。")
+    else:
+        alert_frame = pd.DataFrame(recent_alerts)
+        alert_frame["方向"] = alert_frame["side"].map({"LONG": "做多", "SHORT": "做空"})
+        alert_frame = alert_frame.rename(
+            columns={
+                "date": "日期",
+                "code": "标的",
+                "kind": "规则",
+                "level": "级别",
+                "state": "状态",
+                "score": "分数",
+                "close": "收盘",
+                "change_pct": "涨跌%",
+                "drawdown_pct": "回撤%",
+                "rally_pct": "涨幅%",
+                "streak": "连续日",
+                "message": "提示",
+                "catalyst_confirmed": "人工确认",
+            }
+        )
+        alert_columns = [
+            "日期",
+            "标的",
+            "方向",
+            "级别",
+            "规则",
+            "状态",
+            "分数",
+            "收盘",
+            "涨跌%",
+            "回撤%",
+            "涨幅%",
+            "连续日",
+            "人工确认",
+            "提示",
+        ]
+        st.dataframe(
+            alert_frame[alert_columns], width="stretch", hide_index=True
+        )
+        st.caption("提示只依据价量规则生成；“人工确认”列预留给事件催化的人工判断，本模块不填写。")
+
+    st.subheader("人工事件记录（最近 20 条）")
+    manual_events = events_for(selected_code)
+    if not manual_events:
+        st.info("还没有人工事件记录。可在上方「人工事件记录」中填写。")
+    else:
+        event_frame = pd.DataFrame(list(reversed(manual_events[-20:])))
+        event_frame = event_frame.rename(
+            columns={
+                "date": "日期",
+                "direction": "方向",
+                "catalyst_confirmed": "确认催化",
+                "title": "标题/摘要",
+                "link": "链接",
+                "note": "备注",
+            }
+        )
+        event_frame = event_frame[
+            ["日期", "方向", "确认催化", "标题/摘要", "链接", "备注"]
+        ]
+        st.dataframe(
+            event_frame,
+            column_config={"链接": st.column_config.LinkColumn("链接")},
+            width="stretch",
+            hide_index=True,
+        )
+        with st.popover("删除事件记录"):
+            event_map = {str(item.get("id")): item for item in manual_events}
+            target_id = st.selectbox(
+                "选择要删除的记录",
+                options=list(event_map),
+                format_func=lambda item_id: (
+                    f"{event_map[item_id].get('date', '')} "
+                    f"{str(event_map[item_id].get('title', ''))[:40]}"
+                ),
+            )
+            if st.button("删除", key="catalyst_delete_event", type="primary"):
+                if delete_event(target_id):
+                    st.success("记录已删除。")
+                    st.rerun()
+                st.error("未找到该记录。")
+
+    st.subheader("财经快讯（手动获取）")
+    st.caption(
+        "点击按钮从 akshare 拉取最新 10 条通用财经快讯。"
+        "本功能不按上面的关键词过滤，不调用 AI，不摘要、不解读，只作原文展示。"
+    )
+    if st.button("获取最新10条财经快讯", key="catalyst_fetch_news", type="primary"):
+        with st.spinner("正在获取财经快讯…"):
+            try:
+                st.session_state["catalyst_news"] = fetch_finance_news(10)
+            except Exception as exc:
+                st.error(f"获取失败：{exc}")
+    news_items = st.session_state.get("catalyst_news", [])
+    if news_items:
+        news_frame = pd.DataFrame(news_items).rename(
+            columns={
+                "time": "发布时间",
+                "title": "标题",
+                "summary": "摘要",
+                "link": "链接",
+            }
+        )
+        st.dataframe(
+            news_frame,
+            column_config={"链接": st.column_config.LinkColumn("链接")},
+            width="stretch",
+            hide_index=True,
+        )
+
 
 with detail_tab:
     st.caption(

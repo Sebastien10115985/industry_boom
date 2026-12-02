@@ -1,0 +1,197 @@
+"""消息催化页的纯技术模块单元测试。"""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+import catalyst
+
+
+def make_daily(closes: list[float], lows: list[float] | None = None) -> pd.DataFrame:
+    dates = pd.date_range("2026-01-01", periods=len(closes), freq="D")
+    lows = lows or [value - 1.0 for value in closes]
+    return pd.DataFrame(
+        {
+            "date": dates,
+            "open": closes,
+            "high": [value + 1.0 for value in closes],
+            "low": lows,
+            "close": closes,
+            "volume": [1000] * len(closes),
+            "hold": [100] * len(closes),
+            "settle": closes,
+        }
+    )
+
+
+class ScoreTests(unittest.TestCase):
+    def test_state_thresholds(self):
+        config = catalyst.CatalystConfig()
+        self.assertEqual(catalyst.state_of(81.0, config), "DEEP_BULL")
+        self.assertEqual(catalyst.state_of(60.0, config), "BULL")
+        self.assertEqual(catalyst.state_of(0.0, config), "RANGE")
+        self.assertEqual(catalyst.state_of(-60.0, config), "BEAR")
+        self.assertEqual(catalyst.state_of(-81.0, config), "DEEP_BEAR")
+        self.assertEqual(catalyst.state_of(float("nan"), config), "INSUFFICIENT")
+
+    def test_percentile_maps_to_minus100_to_100(self):
+        config = catalyst.CatalystConfig(window=250)
+        daily = make_daily(list(range(1, 301)))
+        scored = catalyst.compute_score(daily, config)
+        self.assertTrue(scored["score"].iloc[:249].isna().all())
+        self.assertAlmostEqual(float(scored["score"].iloc[-1]), 100.0, places=6)
+        self.assertEqual(scored["state"].iloc[-1], "DEEP_BULL")
+
+    def test_no_new_low_streak(self):
+        config = catalyst.CatalystConfig(window=20, no_new_days=5)
+        closes = [100.0] * 24 + [111.0, 112.0, 113.0, 114.0, 115.0, 116.0]
+        lows = [99.0] * 24 + [101.0, 102.0, 103.0, 104.0, 105.0, 106.0]
+        scored = catalyst.compute_score(make_daily(closes, lows), config)
+        self.assertGreaterEqual(int(scored["no_new_low_streak"].iloc[-1]), 5)
+
+
+class AlertTests(unittest.TestCase):
+    def test_transition_and_reversal_alerts(self):
+        config = catalyst.CatalystConfig()
+        scored = pd.DataFrame(
+            {
+                "date": pd.date_range("2026-01-01", periods=5),
+                "state": ["RANGE", "BEAR", "BEAR", "BULL", "BULL"],
+                "score": [0.0, -60.0, -62.0, 60.0, 62.0],
+                "close": [100.0, 95.0, 90.0, 96.0, 98.0],
+                "change_pct": [0.0, -5.0, 5.0, 6.0, 2.0],
+                "drawdown_pct": [10.0, 15.0, 20.0, 15.0, 12.0],
+                "rally_pct": [10.0, 5.0, 2.0, 8.0, 10.0],
+                "no_new_low_streak": [0, 0, 0, 0, 0],
+                "no_new_high_streak": [0, 0, 0, 0, 0],
+                "deep_bear_watch": [False] * 5,
+                "deep_bull_watch": [False] * 5,
+            }
+        )
+        alerts = catalyst.generate_alerts(scored, "SC0", config)
+        kinds = {alert["kind"] for alert in alerts}
+        self.assertIn("short_entry", kinds)
+        self.assertIn("long_entry", kinds)
+        self.assertIn("bull_reversal", kinds)
+
+    def test_append_alerts_deduplicates(self):
+        item = {
+            "id": "fixed-id",
+            "date": "2026-01-02",
+            "code": "SC0",
+            "kind": "short_entry",
+            "side": "SHORT",
+            "level": "ENTRY",
+            "state": "BEAR",
+            "score": -60.0,
+            "close": 90.0,
+            "change_pct": -3.5,
+            "drawdown_pct": 12.0,
+            "rally_pct": 0.0,
+            "streak": 0,
+            "catalyst_confirmed": False,
+            "message": "test",
+            "created_at": "2026-01-02T00:00:00+00:00",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "alerts.json"
+            catalyst.append_alerts([item], path, keep=10)
+            catalyst.append_alerts([dict(item)], path, keep=10)
+            self.assertEqual(len(catalyst.load_alerts(path)), 1)
+
+
+class ConfigTests(unittest.TestCase):
+    def test_multi_symbol_config_round_trip(self):
+        config = catalyst.CatalystConfig(
+            symbols=[
+                {"code": "SC0", "name": "原油连续", "source_symbol": "SC0"},
+                {"code": "RB0", "name": "螺纹钢连续", "source_symbol": "RB0"},
+            ]
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "catalyst.json"
+            catalyst.save_config(config, path)
+            loaded = catalyst.load_config(path)
+        self.assertEqual([item["code"] for item in loaded.symbols], ["SC0", "RB0"])
+        self.assertEqual(loaded.window, 250)
+        self.assertEqual(loaded.no_new_days, 5)
+        self.assertEqual(loaded.big_move_pct, 3.0)
+
+    def test_invalid_threshold_order_rejected(self):
+        with self.assertRaises(catalyst.CatalystError):
+            catalyst.CatalystConfig(bear=60.0, bull=50.0)
+
+
+class ManualEventTests(unittest.TestCase):
+    def test_keywords_default_and_round_trip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "keywords.json"
+            defaults = catalyst.keywords_for("SC0", path)
+            self.assertTrue(defaults)
+            saved = catalyst.save_keywords_for("SC0", "库存\n 产量 \n库存\n", path)
+            self.assertEqual(saved, ["库存", "产量"])
+            self.assertEqual(catalyst.keywords_for("SC0", path), ["库存", "产量"])
+
+    def test_parse_keywords_limits_and_deduplicates(self):
+        text = "\n".join(f"词{index}" for index in range(60))
+        parsed = catalyst.parse_keywords(text)
+        self.assertEqual(len(parsed), 50)
+        self.assertEqual(len(set(parsed)), 50)
+
+    def test_add_event_deduplicates_and_delete(self):
+        record = {
+            "code": "SC0",
+            "date": "2026-12-01",
+            "title": "人工记录标题",
+            "link": "",
+            "direction": "利多",
+            "catalyst_confirmed": True,
+            "note": "人工判断",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "events.json"
+            catalyst.add_event(record, path)
+            events = catalyst.add_event(dict(record), path)
+            self.assertEqual(len(events), 1)
+            self.assertEqual(len(catalyst.events_for("SC0", path)), 1)
+            self.assertTrue(catalyst.delete_event(events[0]["id"], path))
+            self.assertEqual(catalyst.events_for("SC0", path), [])
+
+    def test_invalid_event_direction_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "events.json"
+            with self.assertRaises(catalyst.CatalystError):
+                catalyst.add_event(
+                    {"code": "SC0", "date": "2026-12-01", "title": "x", "direction": "未知"},
+                    path,
+                )
+
+
+class FinanceNewsTests(unittest.TestCase):
+    def test_fetch_finance_news_sorts_and_limits(self):
+        raw = pd.DataFrame(
+            {
+                "标题": [f"标题{i}" for i in range(15)],
+                "摘要": [f"摘要{i}" for i in range(15)],
+                "发布时间": [f"2026-12-01 10:{i:02d}:00" for i in range(15)],
+                "链接": [f"https://example.com/{i}" for i in range(15)],
+            }
+        )
+        items = catalyst.fetch_finance_news(limit=10, fetcher=lambda: raw)
+        self.assertEqual(len(items), 10)
+        self.assertEqual(items[0]["title"], "标题14")
+        self.assertEqual(items[0]["time"], "2026-12-01 10:14:00")
+        self.assertEqual(set(items[0]), {"time", "title", "summary", "link"})
+
+    def test_fetch_finance_news_rejects_unexpected_columns(self):
+        with self.assertRaises(catalyst.CatalystError):
+            catalyst.fetch_finance_news(fetcher=lambda: pd.DataFrame({"a": [1]}))
+
+
+if __name__ == "__main__":
+    unittest.main()

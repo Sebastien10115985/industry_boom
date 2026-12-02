@@ -1,0 +1,19 @@
+{
+  "symbols": [
+    {
+      "code": "SC0",
+      "name": "原油连续",
+      "source_symbol": "SC0"
+    }
+  ],
+  "window": 250,
+  "bull": 50.0,
+  "deep_bull": 80.0,
+  "bear": -50.0,
+  "deep_bear": -80.0,
+  "lookback": 250,
+  "no_new_days": 5,
+  "big_move_pct": 3.0,
+  "drawdown_pct": 30.0,
+  "keep_alerts": 500
+}

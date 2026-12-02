@@ -1,0 +1,671 @@
+"""消息催化页的纯技术模块：期货日线、价格分位评分、状态与价量提示。
+
+本模块只处理行情数据与价量规则。政治、政策、地缘等事件完全由人工判断，
+模块不检索、不解读、不生成相关结论。
+
+数据：akshare ``futures_zh_daily_sina``（新浪期货连续合约日线）。
+缓存：``data/catalyst/<代码>_daily.csv``；提示落盘 ``data/catalyst/alerts.json``。
+参数：``config/catalyst.json``，与宽基牛熊参数完全独立。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import tempfile
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+import pandas as pd
+
+PROJECT_DIR = Path(__file__).resolve().parent
+DEFAULT_CONFIG_PATH = PROJECT_DIR / "config" / "catalyst.json"
+DATA_DIR = PROJECT_DIR / "data" / "catalyst"
+DEFAULT_ALERTS_PATH = DATA_DIR / "alerts.json"
+DEFAULT_KEYWORDS_PATH = DATA_DIR / "keywords.json"
+DEFAULT_EVENTS_PATH = DATA_DIR / "events.json"
+
+DEFAULT_SYMBOLS: list[dict[str, str]] = [
+    {"code": "SC0", "name": "原油连续", "source_symbol": "SC0"},
+]
+
+# 默认关键词只覆盖供需、库存、价格与宏观数据口径，不含政治/政策/地缘类词。
+DEFAULT_KEYWORDS: dict[str, list[str]] = {
+    "SC0": ["原油库存", "炼厂开工率", "美国产量", "美元指数", "全球需求", "成品油裂解价差"],
+}
+
+DAILY_COLUMNS = ["date", "open", "high", "low", "close", "volume", "hold", "settle"]
+_COLUMN_MAP = {
+    "日期": "date",
+    "开盘价": "open",
+    "最高价": "high",
+    "最低价": "low",
+    "收盘价": "close",
+    "成交量": "volume",
+    "持仓量": "hold",
+    "动态结算价": "settle",
+}
+
+STATE_LABELS = {
+    "DEEP_BULL": "深牛",
+    "BULL": "牛",
+    "RANGE": "震荡",
+    "BEAR": "熊",
+    "DEEP_BEAR": "深熊",
+    "INSUFFICIENT": "样本不足",
+}
+
+
+class CatalystError(RuntimeError):
+    """行情采集、配置或计算失败。"""
+
+
+@dataclass
+class CatalystConfig:
+    """消息催化页独立参数。默认窗口 250，可扩展到 1250。"""
+
+    symbols: list[dict[str, str]] = field(
+        default_factory=lambda: [dict(item) for item in DEFAULT_SYMBOLS]
+    )
+    window: int = 250
+    bull: float = 50.0
+    deep_bull: float = 80.0
+    bear: float = -50.0
+    deep_bear: float = -80.0
+    lookback: int = 250
+    no_new_days: int = 5
+    big_move_pct: float = 3.0
+    drawdown_pct: float = 30.0
+    keep_alerts: int = 500
+
+    def __post_init__(self) -> None:
+        self.window = int(self.window)
+        self.lookback = int(self.lookback)
+        self.no_new_days = int(self.no_new_days)
+        self.bull = float(self.bull)
+        self.deep_bull = float(self.deep_bull)
+        self.bear = float(self.bear)
+        self.deep_bear = float(self.deep_bear)
+        self.big_move_pct = float(self.big_move_pct)
+        self.drawdown_pct = float(self.drawdown_pct)
+        self.keep_alerts = int(self.keep_alerts)
+        self._validate()
+
+    def _validate(self) -> None:
+        if self.window < 20:
+            raise CatalystError("分位窗口不能小于 20 个交易日")
+        if self.lookback < 20:
+            raise CatalystError("高低点回看窗口不能小于 20 个交易日")
+        if self.no_new_days < 1:
+            raise CatalystError("不再新高/新低确认天数必须大于 0")
+        if not (self.deep_bear < self.bear < self.bull < self.deep_bull):
+            raise CatalystError("阈值必须满足 深熊 < 熊 < 牛 < 深牛")
+        if self.big_move_pct <= 0 or self.drawdown_pct <= 0:
+            raise CatalystError("大涨大跌与涨跌幅阈值必须大于 0")
+        if not self.symbols:
+            raise CatalystError("至少需要配置一个标的")
+        codes = [str(item.get("code", "")) for item in self.symbols]
+        if len(set(codes)) != len(codes) or any(not code for code in codes):
+            raise CatalystError("标的代码重复或为空")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "symbols": [dict(item) for item in self.symbols],
+            "window": self.window,
+            "bull": self.bull,
+            "deep_bull": self.deep_bull,
+            "bear": self.bear,
+            "deep_bear": self.deep_bear,
+            "lookback": self.lookback,
+            "no_new_days": self.no_new_days,
+            "big_move_pct": self.big_move_pct,
+            "drawdown_pct": self.drawdown_pct,
+            "keep_alerts": self.keep_alerts,
+        }
+
+    def symbol_by_code(self, code: str) -> dict[str, str]:
+        for item in self.symbols:
+            if str(item.get("code")) == code:
+                return dict(item)
+        raise CatalystError(f"未配置的标的：{code}")
+
+
+def load_config(path: str | Path = DEFAULT_CONFIG_PATH) -> CatalystConfig:
+    source = Path(path)
+    if not source.exists():
+        config = CatalystConfig()
+        save_config(config, source)
+        return config
+    try:
+        payload = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise CatalystError(f"参数文件读取失败：{exc}") from exc
+    defaults = CatalystConfig().to_dict()
+    defaults.update(payload)
+    return CatalystConfig(**defaults)
+
+
+def save_config(config: CatalystConfig, path: str | Path = DEFAULT_CONFIG_PATH) -> Path:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(config.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return target
+
+
+def _atomic_write_json(payload: Any, path: str | Path) -> None:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    handle, tmp_name = tempfile.mkstemp(dir=str(target.parent), suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as fp:
+            json.dump(payload, fp, ensure_ascii=False, indent=1)
+        os.replace(tmp_name, target)
+    except Exception:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+
+
+def _read_json(path: str | Path, default: Any) -> Any:
+    source = Path(path)
+    if not source.exists():
+        return default
+    try:
+        return json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return default
+
+
+def _safe_code(code: str) -> str:
+    return "".join(char if char.isalnum() else "_" for char in str(code))
+
+
+def daily_path(code: str) -> Path:
+    return DATA_DIR / f"{_safe_code(code)}_daily.csv"
+
+
+def _normalise_daily(frame: pd.DataFrame, code: str) -> pd.DataFrame:
+    data = frame.rename(columns=_COLUMN_MAP).copy()
+    if "date" not in data.columns and isinstance(data.index, pd.DatetimeIndex):
+        data = data.reset_index()
+    missing = [column for column in DAILY_COLUMNS if column not in data.columns]
+    if missing:
+        raise CatalystError(f"{code} 日线字段缺失：{missing}")
+    data["date"] = pd.to_datetime(data["date"], errors="coerce")
+    data = data.dropna(subset=["date"])
+    for column in DAILY_COLUMNS[1:]:
+        data[column] = pd.to_numeric(data[column], errors="coerce")
+    data = data.sort_values("date").drop_duplicates("date", keep="last")
+    if data.empty:
+        raise CatalystError(f"{code} 日线为空")
+    return data.set_index("date")[DAILY_COLUMNS[1:]].sort_index()
+
+
+def fetch_daily(source_symbol: str, code: str) -> pd.DataFrame:
+    """拉取连续合约日线。返回带 DatetimeIndex 的标准列。"""
+    try:
+        import akshare as ak
+    except ImportError as exc:  # pragma: no cover - 依赖缺失路径
+        raise CatalystError("缺少 akshare，请先安装 requirements.txt") from exc
+    try:
+        raw = ak.futures_zh_daily_sina(symbol=source_symbol)
+    except Exception as exc:
+        raise CatalystError(f"{code} 日线拉取失败：{exc}") from exc
+    return _normalise_daily(raw, code)
+
+
+def load_daily(code: str, path: str | Path | None = None) -> pd.DataFrame:
+    source = Path(path) if path is not None else daily_path(code)
+    if not source.exists():
+        return pd.DataFrame(columns=DAILY_COLUMNS)
+    try:
+        frame = pd.read_csv(source, dtype={"date": str}, encoding="utf-8-sig")
+    except (OSError, ValueError) as exc:
+        raise CatalystError(f"{code} 本地日线读取失败：{exc}") from exc
+    return _normalise_daily(frame, code)
+
+
+def save_daily(code: str, frame: pd.DataFrame, path: str | Path | None = None) -> Path:
+    target = Path(path) if path is not None else daily_path(code)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    out = frame.reset_index()[["date", *DAILY_COLUMNS[1:]]]
+    out.to_csv(target, index=False, encoding="utf-8-sig")
+    return target
+
+
+def load_or_fetch_daily(
+    item: dict[str, str],
+    force_refresh: bool = False,
+    fetcher: Callable[[str, str], pd.DataFrame] | None = None,
+) -> tuple[pd.DataFrame, str, str]:
+    """返回（日线, 来源, 警告）。联网失败时回退缓存。"""
+    code = str(item["code"])
+    source_symbol = str(item.get("source_symbol", code))
+    cached = load_daily(code)
+    if not force_refresh and not cached.empty:
+        return cached, "cache", ""
+    fetch = fetcher or fetch_daily
+    try:
+        fresh = fetch(source_symbol, code)
+    except Exception as exc:
+        if not cached.empty:
+            return cached, "cache", f"{code} 联网更新失败，沿用本地缓存：{exc}"
+        raise
+    save_daily(code, fresh)
+    return fresh, "akshare", ""
+
+
+def state_of(value: float, config: CatalystConfig) -> str:
+    if pd.isna(value):
+        return "INSUFFICIENT"
+    if value >= config.deep_bull:
+        return "DEEP_BULL"
+    if value >= config.bull:
+        return "BULL"
+    if value <= config.deep_bear:
+        return "DEEP_BEAR"
+    if value <= config.bear:
+        return "BEAR"
+    return "RANGE"
+
+
+def _true_streak(mask: pd.Series) -> pd.Series:
+    values = mask.fillna(False).to_numpy(dtype=bool)
+    result: list[int] = []
+    count = 0
+    for value in values:
+        count = count + 1 if value else 0
+        result.append(count)
+    return pd.Series(result, index=mask.index, dtype=int)
+
+
+def compute_score(daily: pd.DataFrame, config: CatalystConfig) -> pd.DataFrame:
+    """滚动价格分位 → [-100, 100] 分数曲线，并计算状态与观察条件。"""
+    if daily.empty:
+        return pd.DataFrame(
+            columns=[
+                "date",
+                *DAILY_COLUMNS[1:],
+                "percentile",
+                "score",
+                "state",
+                "swing_high",
+                "swing_low",
+                "drawdown_pct",
+                "rally_pct",
+                "change_pct",
+                "no_new_low_streak",
+                "no_new_high_streak",
+                "deep_bear_watch",
+                "deep_bull_watch",
+            ]
+        )
+    frame = daily.copy().reset_index()
+    close = frame["close"]
+    percentile = close.rolling(window=config.window, min_periods=config.window).rank(pct=True)
+    frame["percentile"] = percentile
+    frame["score"] = 200.0 * percentile - 100.0
+    frame["state"] = [state_of(value, config) for value in frame["score"]]
+
+    frame["swing_high"] = close.rolling(
+        window=config.lookback, min_periods=config.lookback
+    ).max()
+    frame["swing_low"] = close.rolling(
+        window=config.lookback, min_periods=config.lookback
+    ).min()
+    frame["drawdown_pct"] = (frame["swing_high"] - close) / frame["swing_high"] * 100.0
+    frame["rally_pct"] = (close - frame["swing_low"]) / frame["swing_low"] * 100.0
+    frame["change_pct"] = close.pct_change() * 100.0
+
+    days = config.no_new_days
+    prior_low = frame["low"].rolling(days, min_periods=days).min().shift(1)
+    prior_high = frame["high"].rolling(days, min_periods=days).max().shift(1)
+    frame["no_new_low_streak"] = _true_streak(frame["low"] > prior_low)
+    frame["no_new_high_streak"] = _true_streak(frame["high"] < prior_high)
+
+    frame["deep_bear_watch"] = (
+        frame["state"].eq("DEEP_BEAR") & frame["drawdown_pct"].ge(config.drawdown_pct)
+    )
+    frame["deep_bull_watch"] = (
+        frame["state"].eq("DEEP_BULL") & frame["rally_pct"].ge(config.drawdown_pct)
+    )
+    return frame.sort_values("date").reset_index(drop=True)
+
+
+def _first_true(mask: pd.Series) -> pd.Series:
+    """只在连续 True 的第一天返回 True，避免同一条件重复提示。"""
+    values = mask.fillna(False).to_numpy(dtype=bool)
+    flags = [bool(value and (index == 0 or not values[index - 1])) for index, value in enumerate(values)]
+    return pd.Series(flags, index=mask.index)
+
+
+def generate_alerts(scored: pd.DataFrame, code: str, config: CatalystConfig) -> list[dict[str, Any]]:
+    """按价量规则生成提示。事件催化由人工判断，此处只保留确认位。"""
+    if scored.empty or "state" not in scored.columns:
+        return []
+    frame = scored.reset_index(drop=True)
+    previous = frame["state"].shift(1)
+    rows: list[dict[str, Any]] = []
+
+    def add(kind: str, side: str, level: str, message: str, index: int) -> None:
+        row = frame.iloc[index]
+        trade_date = pd.Timestamp(row["date"]).strftime("%Y-%m-%d")
+        fingerprint = f"{code}|{trade_date}|{kind}|{side}|{level}"
+        rows.append(
+            {
+                "id": hashlib.md5(fingerprint.encode("utf-8")).hexdigest(),
+                "date": trade_date,
+                "code": code,
+                "kind": kind,
+                "side": side,
+                "level": level,
+                "state": str(row["state"]),
+                "score": None if pd.isna(row["score"]) else round(float(row["score"]), 2),
+                "close": None if pd.isna(row["close"]) else float(row["close"]),
+                "change_pct": None if pd.isna(row["change_pct"]) else round(float(row["change_pct"]), 2),
+                "drawdown_pct": None if pd.isna(row["drawdown_pct"]) else round(float(row["drawdown_pct"]), 2),
+                "rally_pct": None if pd.isna(row["rally_pct"]) else round(float(row["rally_pct"]), 2),
+                "streak": int(row.get("no_new_low_streak", 0) or 0)
+                if side == "LONG"
+                else int(row.get("no_new_high_streak", 0) or 0),
+                "catalyst_confirmed": False,
+                "message": message,
+                "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            }
+        )
+
+    for index in range(1, len(frame)):
+        current = str(frame.iloc[index]["state"])
+        before = str(previous.iloc[index])
+        if before in {"RANGE", "BULL", "DEEP_BULL"} and current == "BEAR":
+            add("short_entry", "SHORT", "ENTRY", f"估值由{STATE_LABELS.get(before, before)}转熊，提示做空机会", index)
+        if before in {"RANGE", "BEAR", "DEEP_BEAR"} and current == "BULL":
+            add("long_entry", "LONG", "ENTRY", f"估值由{STATE_LABELS.get(before, before)}转牛，提示做多机会", index)
+
+    for kind, watch_col, side, label in (
+        ("deep_bear_watch", "deep_bear_watch", "LONG", "深熊"),
+        ("deep_bull_watch", "deep_bull_watch", "SHORT", "深牛"),
+    ):
+        flags = _first_true(frame[watch_col].fillna(False).astype(bool))
+        for index in frame.index[flags]:
+            if index == 0:
+                continue
+            row = frame.iloc[index]
+            threshold = config.drawdown_pct
+            detail = (
+                f"进入{label}且幅度达到 {threshold:.0f}%，开始持续观察"
+                f"{'底部' if side == 'LONG' else '顶部'}"
+            )
+            add(kind, side, "WATCH", detail, int(index))
+
+    for side, state_ok, streak_col, watch_col, label in (
+        ("LONG", "DEEP_BEAR", "no_new_low_streak", "deep_bear_watch", "未创新低"),
+        ("SHORT", "DEEP_BULL", "no_new_high_streak", "deep_bull_watch", "未创新高"),
+    ):
+        eligible = (
+            frame[watch_col].fillna(False).astype(bool)
+            & frame["state"].eq(state_ok)
+            & frame[streak_col].ge(config.no_new_days)
+        )
+        flags = _first_true(eligible)
+        for index in frame.index[flags]:
+            add(
+                "bottom_watch" if side == "LONG" else "top_watch",
+                side,
+                "WATCH",
+                f"{label}连续 {config.no_new_days} 个交易日，关注潜在{'见底' if side == 'LONG' else '见顶'}（人工催化待确认）",
+                int(index),
+            )
+
+    for side, states, threshold_mask, label in (
+        ("LONG", ("BEAR", "DEEP_BEAR"), frame["change_pct"] > config.big_move_pct, "大阳线"),
+        ("SHORT", ("BULL", "DEEP_BULL"), frame["change_pct"] < -config.big_move_pct, "大阴线"),
+    ):
+        eligible = frame["state"].isin(states) & threshold_mask.fillna(False)
+        flags = _first_true(eligible)
+        for index in frame.index[flags]:
+            add(
+                "bull_reversal" if side == "LONG" else "bear_reversal",
+                side,
+                "REVERSAL",
+                f"{label}超过 {config.big_move_pct:.0f}%，关注反转（人工催化待确认）",
+                int(index),
+            )
+
+    return rows
+
+
+def load_alerts(path: str | Path = DEFAULT_ALERTS_PATH) -> list[dict[str, Any]]:
+    payload = _read_json(path, {"alerts": []})
+    alerts = payload.get("alerts", []) if isinstance(payload, dict) else []
+    return [item for item in alerts if isinstance(item, dict)]
+
+
+def append_alerts(
+    new_alerts: list[dict[str, Any]],
+    path: str | Path = DEFAULT_ALERTS_PATH,
+    keep: int = 500,
+) -> list[dict[str, Any]]:
+    """合并提示并去重，保留最近 keep 条。"""
+    existing = load_alerts(path)
+    seen = {str(item.get("id")) for item in existing}
+    merged = list(existing)
+    for item in new_alerts:
+        if str(item.get("id")) in seen:
+            continue
+        merged.append(item)
+        seen.add(str(item.get("id")))
+    merged.sort(key=lambda item: str(item.get("created_at", "")))
+    merged = merged[-max(1, int(keep)) :]
+    _atomic_write_json({"alerts": merged}, path)
+    return merged
+
+
+# ---- 事件关键词与人工事件记录（本地存储，不联网、不检索、不解读） ----
+
+
+def load_keywords(path: str | Path = DEFAULT_KEYWORDS_PATH) -> dict[str, list[str]]:
+    payload = _read_json(path, {"keywords": {}})
+    raw = payload.get("keywords", {}) if isinstance(payload, dict) else {}
+    result: dict[str, list[str]] = {}
+    if isinstance(raw, dict):
+        for code, words in raw.items():
+            if isinstance(words, list):
+                result[str(code)] = [str(word).strip() for word in words if str(word).strip()]
+    return result
+
+
+def parse_keywords(text: str) -> list[str]:
+    """把多行文本整理为去重关键词，最多 50 个、每个不超过 40 字。"""
+    result: list[str] = []
+    seen: set[str] = set()
+    for line in str(text).splitlines():
+        word = line.strip()[:40]
+        if not word or word in seen:
+            continue
+        seen.add(word)
+        result.append(word)
+        if len(result) >= 50:
+            break
+    return result
+
+
+def save_keywords_for(
+    code: str,
+    keywords: list[str] | str,
+    path: str | Path = DEFAULT_KEYWORDS_PATH,
+) -> list[str]:
+    data = load_keywords(path)
+    normalized = parse_keywords(
+        "\n".join(str(word) for word in keywords)
+        if not isinstance(keywords, str)
+        else keywords
+    )
+    data[str(code)] = normalized
+    _atomic_write_json({"keywords": data}, path)
+    return normalized
+
+
+def keywords_for(code: str, path: str | Path = DEFAULT_KEYWORDS_PATH) -> list[str]:
+    """首次读取时写入该标的的中性默认关键词。"""
+    data = load_keywords(path)
+    code = str(code)
+    if code in data:
+        return data[code]
+    return save_keywords_for(code, DEFAULT_KEYWORDS.get(code, []), path)
+
+
+def load_events(path: str | Path = DEFAULT_EVENTS_PATH) -> list[dict[str, Any]]:
+    payload = _read_json(path, {"events": []})
+    events = payload.get("events", []) if isinstance(payload, dict) else []
+    return [item for item in events if isinstance(item, dict)]
+
+
+def add_event(
+    record: dict[str, Any],
+    path: str | Path = DEFAULT_EVENTS_PATH,
+    keep: int = 200,
+) -> list[dict[str, Any]]:
+    """保存一条人工事件记录；系统只存储，不判断、不解读。"""
+    code = str(record.get("code", "")).strip()
+    title = str(record.get("title", "")).strip()
+    if not code or not title:
+        raise CatalystError("事件必须包含标的与标题/摘要")
+    try:
+        trade_date = pd.Timestamp(record.get("date")).strftime("%Y-%m-%d")
+    except (TypeError, ValueError):
+        raise CatalystError("事件日期无效") from None
+    direction = str(record.get("direction", "中性"))
+    if direction not in {"利多", "利空", "中性"}:
+        raise CatalystError("事件方向只能是 利多、利空 或 中性")
+
+    fingerprint = f"{code}|{trade_date}|{title}|{direction}"
+    event_id = hashlib.md5(fingerprint.encode("utf-8")).hexdigest()
+    events = load_events(path)
+    if any(str(item.get("id")) == event_id for item in events):
+        return events
+
+    item: dict[str, Any] = {
+        "id": event_id,
+        "code": code,
+        "date": trade_date,
+        "title": title[:300],
+        "link": str(record.get("link", "")).strip()[:500],
+        "direction": direction,
+        "catalyst_confirmed": bool(record.get("catalyst_confirmed", False)),
+        "note": str(record.get("note", "")).strip()[:500],
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    events.append(item)
+    events.sort(key=lambda entry: str(entry.get("date", "")))
+    events = events[-max(1, int(keep)) :]
+    _atomic_write_json({"events": events}, path)
+    return events
+
+
+def events_for(code: str, path: str | Path = DEFAULT_EVENTS_PATH) -> list[dict[str, Any]]:
+    return [item for item in load_events(path) if item.get("code") == str(code)]
+
+
+def delete_event(event_id: str, path: str | Path = DEFAULT_EVENTS_PATH) -> bool:
+    events = load_events(path)
+    kept = [item for item in events if str(item.get("id")) != str(event_id)]
+    if len(kept) == len(events):
+        return False
+    _atomic_write_json({"events": kept}, path)
+    return True
+
+
+def fetch_finance_news(
+    limit: int = 10,
+    fetcher: Callable[[], pd.DataFrame] | None = None,
+) -> list[dict[str, Any]]:
+    """手动拉取最新通用财经快讯。
+
+    只取 akshare ``stock_info_global_em`` 的原始字段，不按用户关键词过滤，
+    不调用 AI、不做摘要、不做情绪或事件判断。
+    """
+    if fetcher is None:
+        try:
+            import akshare as ak
+        except ImportError as exc:  # pragma: no cover - 依赖缺失路径
+            raise CatalystError("缺少 akshare，请先安装 requirements.txt") from exc
+        fetcher = ak.stock_info_global_em
+    try:
+        raw = fetcher()
+    except Exception as exc:
+        raise CatalystError(f"财经快讯拉取失败：{exc}") from exc
+
+    required = {"标题", "摘要", "发布时间", "链接"}
+    if raw.empty:
+        return []
+    if not required.issubset(set(raw.columns)):
+        raise CatalystError(f"财经快讯字段不符：{list(raw.columns)[:8]}")
+
+    frame = raw.rename(
+        columns={"发布时间": "time", "标题": "title", "摘要": "summary", "链接": "link"}
+    ).copy()
+    frame["time"] = pd.to_datetime(frame["time"], errors="coerce")
+    frame = frame.dropna(subset=["time"]).sort_values("time", ascending=False)
+    frame = frame.head(max(1, int(limit)))
+    return [
+        {
+            "time": pd.Timestamp(row["time"]).strftime("%Y-%m-%d %H:%M:%S"),
+            "title": str(row["title"]).strip(),
+            "summary": str(row["summary"]).strip(),
+            "link": str(row["link"]).strip(),
+        }
+        for _, row in frame.iterrows()
+    ]
+
+
+def build_symbol_report(
+    item: dict[str, str],
+    config: CatalystConfig,
+    force_refresh: bool = False,
+    fetcher: Callable[[str, str], pd.DataFrame] | None = None,
+    persist_alerts: bool = True,
+) -> dict[str, Any]:
+    """单个标的的完整报告：日线、分数曲线、最新状态与提示。"""
+    code = str(item["code"])
+    daily, source, warning = load_or_fetch_daily(item, force_refresh=force_refresh, fetcher=fetcher)
+    scored = compute_score(daily, config)
+    alerts = generate_alerts(scored, code, config)
+    if persist_alerts and alerts:
+        append_alerts(alerts, keep=config.keep_alerts)
+    latest: dict[str, Any] = {}
+    if not scored.empty:
+        row = scored.iloc[-1]
+        latest = {
+            "code": code,
+            "name": str(item.get("name", code)),
+            "date": pd.Timestamp(row["date"]).strftime("%Y-%m-%d"),
+            "close": None if pd.isna(row["close"]) else float(row["close"]),
+            "score": None if pd.isna(row["score"]) else round(float(row["score"]), 2),
+            "percentile": None if pd.isna(row["percentile"]) else round(float(row["percentile"]), 4),
+            "state": str(row["state"]),
+            "drawdown_pct": None if pd.isna(row["drawdown_pct"]) else round(float(row["drawdown_pct"]), 2),
+            "rally_pct": None if pd.isna(row["rally_pct"]) else round(float(row["rally_pct"]), 2),
+            "change_pct": None if pd.isna(row["change_pct"]) else round(float(row["change_pct"]), 2),
+            "deep_bear_watch": bool(row["deep_bear_watch"]),
+            "deep_bull_watch": bool(row["deep_bull_watch"]),
+            "no_new_low_streak": int(row["no_new_low_streak"]),
+            "no_new_high_streak": int(row["no_new_high_streak"]),
+            "source": source,
+            "warning": warning,
+        }
+    return {
+        "code": code,
+        "name": str(item.get("name", code)),
+        "daily": daily,
+        "scored": scored,
+        "alerts": alerts,
+        "latest": latest,
+        "source": source,
+        "warning": warning,
+    }

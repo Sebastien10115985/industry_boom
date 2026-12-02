@@ -24,7 +24,8 @@ __pycache__/
 data/industries/errors.csv
 data/industries/_search_log.csv
 
-# 访问统计只存哈希指纹、不含明文 IP；入库以便部署重启后继续累计
+# 访问统计：运行台账（访客哈希指纹与每日访问量），不入库
+data/visit_stats.json
 
 # 用户互动运行时数据（含用户 IP 与会话，隐私数据不入库；云端实例各自维护）
 data/prosperity/macro_risk_votes.json
@@ -32,6 +33,11 @@ data/prosperity/macro_comments.json
 # 市场状态游标（管理员运行时数据）
 data/prosperity/market_regime.json
 data/prosperity/*.csv.bak
+
+# 消息催化页运行台账（用户编辑的关键词/事件、生成的提示），不入库
+data/catalyst/keywords.json
+data/catalyst/events.json
+data/catalyst/alerts.json
 
 # 导出与临时产物
 output/
