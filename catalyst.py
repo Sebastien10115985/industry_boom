@@ -25,7 +25,9 @@ PROJECT_DIR = Path(__file__).resolve().parent
 DEFAULT_CONFIG_PATH = PROJECT_DIR / "config" / "catalyst.json"
 DATA_DIR = PROJECT_DIR / "data" / "catalyst"
 DEFAULT_ALERTS_PATH = DATA_DIR / "alerts.json"
+# 旧版单文件，仅用于迁移；新版按标的存到 KEYWORDS_DIR 下并随仓库分发
 DEFAULT_KEYWORDS_PATH = DATA_DIR / "keywords.json"
+KEYWORDS_DIR = DATA_DIR / "keywords"
 DEFAULT_EVENTS_PATH = DATA_DIR / "events.json"
 
 DEFAULT_SYMBOLS: list[dict[str, str]] = [
@@ -469,15 +471,19 @@ def append_alerts(
 # ---- 事件关键词与人工事件记录（本地存储，不联网、不检索、不解读） ----
 
 
-def load_keywords(path: str | Path = DEFAULT_KEYWORDS_PATH) -> dict[str, list[str]]:
-    payload = _read_json(path, {"keywords": {}})
-    raw = payload.get("keywords", {}) if isinstance(payload, dict) else {}
-    result: dict[str, list[str]] = {}
-    if isinstance(raw, dict):
-        for code, words in raw.items():
-            if isinstance(words, list):
-                result[str(code)] = [str(word).strip() for word in words if str(word).strip()]
-    return result
+def keywords_path(code: str, directory: str | Path = KEYWORDS_DIR) -> Path:
+    """返回某标的的独立关键词文件路径。"""
+    return Path(directory) / f"{_safe_code(code)}.json"
+
+
+def load_keywords(code: str, directory: str | Path = KEYWORDS_DIR) -> list[str]:
+    payload = _read_json(
+        keywords_path(code, directory), {"code": str(code), "keywords": []}
+    )
+    raw = payload.get("keywords", []) if isinstance(payload, dict) else []
+    if not isinstance(raw, list):
+        return []
+    return [str(word).strip() for word in raw if str(word).strip()]
 
 
 def parse_keywords(text: str) -> list[str]:
@@ -498,26 +504,34 @@ def parse_keywords(text: str) -> list[str]:
 def save_keywords_for(
     code: str,
     keywords: list[str] | str,
-    path: str | Path = DEFAULT_KEYWORDS_PATH,
+    directory: str | Path = KEYWORDS_DIR,
 ) -> list[str]:
-    data = load_keywords(path)
     normalized = parse_keywords(
         "\n".join(str(word) for word in keywords)
         if not isinstance(keywords, str)
         else keywords
     )
-    data[str(code)] = normalized
-    _atomic_write_json({"keywords": data}, path)
+    _atomic_write_json(
+        {"code": str(code), "keywords": normalized},
+        keywords_path(code, directory),
+    )
     return normalized
 
 
-def keywords_for(code: str, path: str | Path = DEFAULT_KEYWORDS_PATH) -> list[str]:
-    """首次读取时写入该标的的中性默认关键词。"""
-    data = load_keywords(path)
+def keywords_for(code: str, directory: str | Path = KEYWORDS_DIR) -> list[str]:
+    """读取标的独立关键词文件；首次使用时迁移旧单文件或写入中性默认值。"""
     code = str(code)
-    if code in data:
-        return data[code]
-    return save_keywords_for(code, DEFAULT_KEYWORDS.get(code, []), path)
+    if keywords_path(code, directory).exists():
+        return load_keywords(code, directory)
+
+    legacy = _read_json(DEFAULT_KEYWORDS_PATH, {"keywords": {}})
+    raw = legacy.get("keywords", {}) if isinstance(legacy, dict) else {}
+    if isinstance(raw, dict) and isinstance(raw.get(code), list):
+        migrated = parse_keywords("\n".join(str(word) for word in raw[code]))
+        if migrated:
+            return save_keywords_for(code, migrated, directory)
+
+    return save_keywords_for(code, DEFAULT_KEYWORDS.get(code, []), directory)
 
 
 def load_events(path: str | Path = DEFAULT_EVENTS_PATH) -> list[dict[str, Any]]:

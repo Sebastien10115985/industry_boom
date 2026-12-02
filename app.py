@@ -3080,8 +3080,8 @@ with catalyst_tab:
 
     with st.expander("事件关键词（人工检索备忘）", expanded=False):
         st.caption(
-            "关键词仅保存在本机 `data/catalyst/keywords.json`，供你人工检索时参考；"
-            "系统不会据此联网搜索、调用 AI 或做摘要判断。"
+            "关键词按标的保存在 `data/catalyst/keywords/<代码>.json` 并随仓库分发，"
+            "供你人工检索时参考；系统不会据此联网搜索、调用 AI 或做摘要判断。"
         )
         current_keywords = keywords_for(selected_code)
         keyword_text = st.text_area(

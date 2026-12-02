@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -130,12 +132,35 @@ class ConfigTests(unittest.TestCase):
 class ManualEventTests(unittest.TestCase):
     def test_keywords_default_and_round_trip(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "keywords.json"
-            defaults = catalyst.keywords_for("SC0", path)
+            defaults = catalyst.keywords_for("SC0", directory)
             self.assertTrue(defaults)
-            saved = catalyst.save_keywords_for("SC0", "库存\n 产量 \n库存\n", path)
+            saved = catalyst.save_keywords_for("SC0", "库存\n 产量 \n库存\n", directory)
             self.assertEqual(saved, ["库存", "产量"])
-            self.assertEqual(catalyst.keywords_for("SC0", path), ["库存", "产量"])
+            self.assertEqual(catalyst.keywords_for("SC0", directory), ["库存", "产量"])
+            self.assertTrue(catalyst.keywords_path("SC0", directory).exists())
+
+    def test_keywords_are_isolated_per_symbol(self):
+        with tempfile.TemporaryDirectory() as directory:
+            catalyst.save_keywords_for("SC0", "原油库存", directory)
+            catalyst.save_keywords_for("RB0", "螺纹钢库存", directory)
+            self.assertEqual(catalyst.keywords_for("SC0", directory), ["原油库存"])
+            self.assertEqual(catalyst.keywords_for("RB0", directory), ["螺纹钢库存"])
+            self.assertNotEqual(
+                catalyst.keywords_path("SC0", directory),
+                catalyst.keywords_path("RB0", directory),
+            )
+
+    def test_keywords_migrate_legacy_single_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            legacy = Path(directory) / "legacy_keywords.json"
+            legacy.write_text(
+                json.dumps({"keywords": {"SC0": ["旧版库存"]}}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            with patch.object(catalyst, "DEFAULT_KEYWORDS_PATH", legacy):
+                words = catalyst.keywords_for("SC0", directory)
+            self.assertEqual(words, ["旧版库存"])
+            self.assertEqual(catalyst.keywords_for("SC0", directory), ["旧版库存"])
 
     def test_parse_keywords_limits_and_deduplicates(self):
         text = "\n".join(f"词{index}" for index in range(60))

@@ -34,8 +34,9 @@ data/prosperity/macro_comments.json
 data/prosperity/market_regime.json
 data/prosperity/*.csv.bak
 
-# 消息催化页运行台账（用户编辑的关键词/事件、生成的提示），不入库
+# 消息催化页：旧版关键词单文件已迁移到 keywords/ 目录并随仓库分发，此处仅忽略旧文件
 data/catalyst/keywords.json
+# 消息催化页运行台账（用户编辑的事件、生成的提示），不入库
 data/catalyst/events.json
 data/catalyst/alerts.json
 
