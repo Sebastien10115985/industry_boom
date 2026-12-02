@@ -4,7 +4,8 @@
 模块不检索、不解读、不生成相关结论。
 
 数据：akshare ``futures_zh_daily_sina``（新浪期货连续合约日线）。
-缓存：``data/catalyst/<代码>_daily.csv``；提示落盘 ``data/catalyst/alerts.json``。
+缓存：``data/catalyst/<代码>_daily.csv``、``score_<代码>.csv``、``meta_<代码>.json``；
+提示落盘 ``data/catalyst/alerts.json``。日线与参数指纹命中时直接读回缓存。
 参数：``config/catalyst.json``，与宽基牛熊参数完全独立。
 """
 
@@ -468,6 +469,106 @@ def append_alerts(
     return merged
 
 
+# ---- 分数曲线缓存：日线与参数指纹命中时直接读回，避免每次打开重算 ----
+
+SCORED_COLUMNS = [
+    "date",
+    *DAILY_COLUMNS[1:],
+    "percentile",
+    "score",
+    "state",
+    "swing_high",
+    "swing_low",
+    "drawdown_pct",
+    "rally_pct",
+    "change_pct",
+    "no_new_low_streak",
+    "no_new_high_streak",
+    "deep_bear_watch",
+    "deep_bull_watch",
+]
+_SCORED_NUMERIC_COLUMNS = [
+    column
+    for column in SCORED_COLUMNS
+    if column not in {"date", "state", "deep_bear_watch", "deep_bull_watch"}
+]
+
+
+def score_path(code: str, directory: str | Path = DATA_DIR) -> Path:
+    return Path(directory) / f"score_{_safe_code(code)}.csv"
+
+
+def meta_path(code: str, directory: str | Path = DATA_DIR) -> Path:
+    return Path(directory) / f"meta_{_safe_code(code)}.json"
+
+
+def daily_fingerprint(daily: pd.DataFrame) -> str:
+    """用日线内容生成指纹；指纹不变表示日线没有更新或回补。"""
+    if daily.empty:
+        return ""
+    frame = daily.reset_index()[["date", *DAILY_COLUMNS[1:]]].copy()
+    frame["date"] = pd.to_datetime(frame["date"]).dt.strftime("%Y-%m-%d")
+    payload = frame.to_csv(index=False, encoding="utf-8")
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def config_signature(config: CatalystConfig) -> dict[str, Any]:
+    """影响评分与提示规则的参数签名；变化时必须全量重建提示。"""
+    return {
+        "window": config.window,
+        "lookback": config.lookback,
+        "bull": config.bull,
+        "bear": config.bear,
+        "deep_bull": config.deep_bull,
+        "deep_bear": config.deep_bear,
+        "no_new_days": config.no_new_days,
+        "big_move_pct": config.big_move_pct,
+        "drawdown_pct": config.drawdown_pct,
+    }
+
+
+def save_scored(
+    code: str,
+    scored: pd.DataFrame,
+    directory: str | Path = DATA_DIR,
+) -> Path:
+    target = score_path(code, directory)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    out = scored[[column for column in SCORED_COLUMNS if column in scored.columns]].copy()
+    out["date"] = pd.to_datetime(out["date"]).dt.strftime("%Y-%m-%d")
+    out.to_csv(target, index=False, encoding="utf-8-sig")
+    return target
+
+
+def load_scored(code: str, directory: str | Path = DATA_DIR) -> pd.DataFrame:
+    source = score_path(code, directory)
+    if not source.exists():
+        return pd.DataFrame(columns=SCORED_COLUMNS)
+    try:
+        frame = pd.read_csv(source, dtype={"date": str}, encoding="utf-8-sig")
+    except (OSError, ValueError):
+        return pd.DataFrame(columns=SCORED_COLUMNS)
+    frame["date"] = pd.to_datetime(frame["date"], errors="coerce")
+    frame = frame.dropna(subset=["date"])
+    for column in _SCORED_NUMERIC_COLUMNS:
+        if column in frame.columns:
+            frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    for column in ("deep_bear_watch", "deep_bull_watch"):
+        if column in frame.columns:
+            frame[column] = frame[column].astype(bool)
+    return frame[SCORED_COLUMNS].sort_values("date").reset_index(drop=True)
+
+
+def clear_alerts_for_code(
+    code: str,
+    path: str | Path = DEFAULT_ALERTS_PATH,
+) -> list[dict[str, Any]]:
+    """参数变化或历史修正时移除该标的旧提示，避免旧阈值提示残留。"""
+    kept = [item for item in load_alerts(path) if str(item.get("code")) != str(code)]
+    _atomic_write_json({"alerts": kept}, path)
+    return kept
+
+
 # ---- 事件关键词与人工事件记录（本地存储，不联网、不检索、不解读） ----
 
 
@@ -667,14 +768,82 @@ def build_symbol_report(
     force_refresh: bool = False,
     fetcher: Callable[[str, str], pd.DataFrame] | None = None,
     persist_alerts: bool = True,
+    cache_dir: str | Path | None = None,
+    alerts_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """单个标的的完整报告：日线、分数曲线、最新状态与提示。"""
+    """单个标的的完整报告，优先复用分数与提示缓存。"""
     code = str(item["code"])
-    daily, source, warning = load_or_fetch_daily(item, force_refresh=force_refresh, fetcher=fetcher)
-    scored = compute_score(daily, config)
-    alerts = generate_alerts(scored, code, config)
-    if persist_alerts and alerts:
-        append_alerts(alerts, keep=config.keep_alerts)
+    directory = Path(cache_dir) if cache_dir is not None else DATA_DIR
+    alert_file = Path(alerts_path) if alerts_path is not None else DEFAULT_ALERTS_PATH
+
+    daily, source, warning = load_or_fetch_daily(
+        item, force_refresh=force_refresh, fetcher=fetcher
+    )
+    fingerprint = daily_fingerprint(daily)
+    signature = config_signature(config)
+    s_path = score_path(code, directory)
+    m_path = meta_path(code, directory)
+    meta = _read_json(m_path, {})
+
+    scored: pd.DataFrame
+    new_alerts: list[dict[str, Any]] = []
+    cache_hit = bool(
+        meta.get("daily_fingerprint") == fingerprint
+        and meta.get("config_signature") == signature
+        and s_path.exists()
+    )
+    if cache_hit:
+        scored = load_scored(code, directory)
+        if scored.empty:
+            cache_hit = False
+
+    if cache_hit:
+        pass
+    else:
+        scored = compute_score(daily, config)
+        cached = load_scored(code, directory)
+        params_changed = meta.get("config_signature") != signature
+        if params_changed:
+            clear_alerts_for_code(code, alert_file)
+
+        if cached.empty or params_changed:
+            new_alerts = generate_alerts(scored, code, config)
+        else:
+            last_date = cached["date"].max()
+            new_scored = scored.loc[scored["date"] > last_date]
+            if new_scored.empty:
+                # 指纹变化但没有新日期，说明历史数据被修正，重建该标的全部提示
+                clear_alerts_for_code(code, alert_file)
+                new_alerts = generate_alerts(scored, code, config)
+            else:
+                tail_rows = max(
+                    int(config.window), int(config.lookback), int(config.no_new_days)
+                ) + 10
+                context = pd.concat(
+                    [cached.tail(tail_rows), new_scored], ignore_index=True
+                )
+                generated = generate_alerts(context, code, config)
+                new_dates = set(new_scored["date"].dt.strftime("%Y-%m-%d"))
+                new_alerts = [item for item in generated if item["date"] in new_dates]
+
+        save_scored(code, scored, directory)
+        if persist_alerts and new_alerts:
+            append_alerts(new_alerts, alert_file, keep=config.keep_alerts)
+        _atomic_write_json(
+            {
+                "daily_fingerprint": fingerprint,
+                "config_signature": signature,
+                "last_date": (
+                    pd.Timestamp(scored["date"].max()).strftime("%Y-%m-%d")
+                    if not scored.empty
+                    else ""
+                ),
+                "rows": len(scored),
+                "alerts": len(load_alerts(alert_file)),
+            },
+            m_path,
+        )
+
     latest: dict[str, Any] = {}
     if not scored.empty:
         row = scored.iloc[-1]
@@ -701,8 +870,9 @@ def build_symbol_report(
         "name": str(item.get("name", code)),
         "daily": daily,
         "scored": scored,
-        "alerts": alerts,
+        "alerts": new_alerts,
         "latest": latest,
         "source": source,
         "warning": warning,
+        "cache_hit": cache_hit,
     }

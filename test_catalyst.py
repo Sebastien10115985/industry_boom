@@ -218,5 +218,91 @@ class FinanceNewsTests(unittest.TestCase):
             catalyst.fetch_finance_news(fetcher=lambda: pd.DataFrame({"a": [1]}))
 
 
+class CacheTests(unittest.TestCase):
+    def test_cache_hit_skips_recompute(self):
+        daily = make_daily(list(range(1, 301))).set_index("date")
+        config = catalyst.CatalystConfig(window=250)
+        item = {"code": "SC0", "name": "原油连续", "source_symbol": "SC0"}
+        with tempfile.TemporaryDirectory() as directory:
+            alerts_path = Path(directory) / "alerts.json"
+            with patch.object(
+                catalyst, "load_or_fetch_daily", return_value=(daily, "cache", "")
+            ):
+                with patch.object(
+                    catalyst, "compute_score", wraps=catalyst.compute_score
+                ) as compute, patch.object(
+                    catalyst, "generate_alerts", wraps=catalyst.generate_alerts
+                ) as generate:
+                    first = catalyst.build_symbol_report(
+                        item, config, cache_dir=directory, alerts_path=alerts_path,
+                        persist_alerts=False,
+                    )
+                    second = catalyst.build_symbol_report(
+                        item, config, cache_dir=directory, alerts_path=alerts_path,
+                        persist_alerts=False,
+                    )
+        self.assertFalse(first["cache_hit"])
+        self.assertTrue(second["cache_hit"])
+        self.assertEqual(compute.call_count, 1)
+        self.assertEqual(generate.call_count, 1)
+        self.assertEqual(second["alerts"], [])
+
+    def test_daily_update_appends_only_new_alerts(self):
+        closes1 = [100.0 + index for index in range(300)]
+        closes2 = closes1 + [closes1[-1] + 1.0, (closes1[-1] + 1.0) * 0.95]
+        daily1 = make_daily(closes1).set_index("date")
+        daily2 = make_daily(closes2).set_index("date")
+        config = catalyst.CatalystConfig(window=250)
+        item = {"code": "SC0", "name": "原油连续", "source_symbol": "SC0"}
+        with tempfile.TemporaryDirectory() as directory:
+            alerts_path = Path(directory) / "alerts.json"
+            with patch.object(
+                catalyst,
+                "load_or_fetch_daily",
+                side_effect=[(daily1, "cache", ""), (daily2, "cache", "")],
+            ):
+                first = catalyst.build_symbol_report(
+                    item, config, cache_dir=directory, alerts_path=alerts_path
+                )
+                before = len(catalyst.load_alerts(alerts_path))
+                second = catalyst.build_symbol_report(
+                    item, config, cache_dir=directory, alerts_path=alerts_path
+                )
+                after = len(catalyst.load_alerts(alerts_path))
+        self.assertFalse(first["cache_hit"])
+        self.assertFalse(second["cache_hit"])
+        self.assertTrue(second["alerts"])
+        self.assertGreater(after, before)
+
+    def test_config_change_rebuilds_alerts(self):
+        daily = make_daily(list(range(1, 301))).set_index("date")
+        item = {"code": "SC0", "name": "原油连续", "source_symbol": "SC0"}
+        with tempfile.TemporaryDirectory() as directory:
+            alerts_path = Path(directory) / "alerts.json"
+            with patch.object(
+                catalyst, "load_or_fetch_daily", return_value=(daily, "cache", "")
+            ):
+                catalyst.build_symbol_report(
+                    item,
+                    catalyst.CatalystConfig(window=250),
+                    cache_dir=directory,
+                    alerts_path=alerts_path,
+                )
+                before = catalyst.load_alerts(alerts_path)
+                with patch.object(
+                    catalyst, "clear_alerts_for_code", wraps=catalyst.clear_alerts_for_code
+                ) as clear:
+                    catalyst.build_symbol_report(
+                        item,
+                        catalyst.CatalystConfig(window=200),
+                        cache_dir=directory,
+                        alerts_path=alerts_path,
+                    )
+                after = catalyst.load_alerts(alerts_path)
+        self.assertTrue(before)
+        self.assertEqual(clear.call_count, 1)
+        self.assertTrue(after)
+
+
 if __name__ == "__main__":
     unittest.main()
