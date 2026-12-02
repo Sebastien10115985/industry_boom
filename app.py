@@ -4252,22 +4252,49 @@ def _export_wechat_content() -> dict[str, Any]:
                 var_name="曲线", value_name="分数",
             )
             long_frame["曲线"] = long_frame["曲线"].map(INDEX_LABELS)
+            score_labels = [INDEX_LABELS[column] for column in value_columns]
+            score_low = float(long_frame["分数"].min())
+            score_high = float(long_frame["分数"].max())
+            score_pad = max((score_high - score_low) * 0.18, 0.5)
             liquidity_chart = (
                 alt.Chart(long_frame)
-                .mark_line()
+                .mark_line(strokeWidth=2.5)
                 .encode(
                     x=alt.X(f"{date_column}:T", title="日期"),
-                    y=alt.Y("分数:Q", title="流动性分", scale=alt.Scale(domain=[-100, 100])),
-                    color=alt.Color("曲线:N", title="指数"),
+                    y=alt.Y(
+                        "分数:Q",
+                        title="流动性指数（Z 分）",
+                        scale=alt.Scale(
+                            domain=[score_low - score_pad, score_high + score_pad],
+                            zero=False,
+                        ),
+                    ),
+                    color=alt.Color(
+                        "曲线:N",
+                        title="指数",
+                        scale=alt.Scale(
+                            domain=score_labels,
+                            range=["#2563eb", "#f97316", "#16a34a"],
+                        ),
+                        legend=alt.Legend(orient="right", title="指数"),
+                    ),
+                    strokeDash=alt.StrokeDash(
+                        "曲线:N",
+                        scale=alt.Scale(
+                            domain=score_labels,
+                            range=[[1, 0], [6, 3], [2, 2]],
+                        ),
+                        legend=None,
+                    ),
                     tooltip=[
                         alt.Tooltip(f"{date_column}:T", title="日期"),
                         alt.Tooltip("曲线:N", title="指数"),
-                        alt.Tooltip("分数:Q", title="分数", format=".1f"),
+                        alt.Tooltip("分数:Q", title="分数", format=".2f"),
                     ],
                 )
-                .properties(height=300, width="container")
+                .properties(height=320, width=900)
             )
-            add_image("流动性三条曲线", liquidity_chart)
+            add_image("流动性三条曲线", prepare_chart(liquidity_chart, width=900))
     add_table("成分参数及权重", globals().get("liquidity_weight_table"))
     add_table("短期成分表", globals().get("short_term_components"))
     add_table("长期成分表", globals().get("money_components"))
