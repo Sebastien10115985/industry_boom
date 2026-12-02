@@ -598,7 +598,6 @@ def delete_event(event_id: str, path: str | Path = DEFAULT_EVENTS_PATH) -> bool:
 def fetch_finance_news(
     limit: int = 10,
     fetcher: Callable[[], pd.DataFrame] | None = None,
-    keywords: list[str] | None = None,
     keyword_json_path: str | Path = "", # 相对路径，根目录
 ) -> list[dict[str, Any]]:
     """手动拉取最新通用财经快讯。
@@ -618,16 +617,13 @@ def fetch_finance_news(
         raise CatalystError(f"财经快讯拉取失败：{exc}") from exc
 
     # ========== 新增：读取json关键词逻辑 ==========
-    if keywords is None:
-        # 空路径表示不读文件；Path("") 会变成当前目录，必须排除
-        json_path = Path(keyword_json_path) if str(keyword_json_path).strip() else None
-        if json_path is not None and json_path.is_file():
-            with open(json_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                keywords = data.get("keywords", [])
-        else:
-            # 文件不存在，则不做过滤（keywords=空列表，后面过滤逻辑自动全保留）
-            keywords = []
+    # 空路径表示不读文件；Path("") 会变成当前目录，必须排除
+    keywords: list[str] = []
+    json_path = Path(keyword_json_path) if str(keyword_json_path).strip() else None
+    if json_path is not None and json_path.is_file():
+        with open(json_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            keywords = data.get("keywords", []) or []
     # ============================================
 
     required = {"标题", "摘要", "发布时间", "链接"}

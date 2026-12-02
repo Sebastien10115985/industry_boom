@@ -3311,7 +3311,7 @@ with catalyst_tab:
     if st.button("获取最新10条财经快讯", key="catalyst_fetch_news", type="primary"):
         with st.spinner("正在获取财经快讯…"):
             try:
-                st.session_state["catalyst_news"] = fetch_finance_news(10,keywords=["OPEC","原油"], keyword_json_path="./data/catalyst/keywords/SC0.json")
+                st.session_state["catalyst_news"] = fetch_finance_news(10, keyword_json_path="./data/catalyst/keywords/SC0.json")
             except Exception as exc:
                 st.error(f"获取失败：{exc}")
     news_items = st.session_state.get("catalyst_news", [])
