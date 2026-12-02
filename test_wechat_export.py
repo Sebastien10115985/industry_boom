@@ -18,6 +18,29 @@ class WechatExportTests(unittest.TestCase):
             wechat_export.safe_filename('牛熊/曲线:2026?'), "牛熊_曲线_2026"
         )
 
+    def test_prepare_chart_inlines_named_dataset_and_fixes_width(self):
+        frame = pd.DataFrame(
+            {
+                "date": pd.to_datetime(["2026-01-01", "2026-02-01"]),
+                "value": [1.0, 2.0],
+            }
+        )
+        rendered = (
+            alt.Chart(frame)
+            .mark_line()
+            .encode(x="date:T", y="value:Q")
+            .properties(width="container", height=150)
+        )
+        mutated = alt.Chart.from_dict(rendered.to_dict())
+        prepared = wechat_export.prepare_chart(mutated, width=640)
+        spec = prepared.to_dict()
+        self.assertEqual(spec.get("width"), 640)
+        data = spec.get("data") or {}
+        datasets = spec.get("datasets") or {}
+        values = data.get("values") if "values" in data else datasets.get(data.get("name"), [])
+        self.assertEqual(len(values), 2)
+        self.assertIn("date", values[0])
+
     def test_frame_to_markdown_escapes_and_limits_rows(self):
         frame = pd.DataFrame(
             {

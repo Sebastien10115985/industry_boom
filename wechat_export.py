@@ -6,10 +6,12 @@ Markdown 中图片占位格式为 ``![图名](图名.png)``，图片名同名于
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
 
+import altair as alt
 import pandas as pd
 
 PROJECT_DIR = Path(__file__).resolve().parent
@@ -21,6 +23,37 @@ def safe_filename(name: str) -> str:
     """清洗文件名，保留中文，替换 Windows/URL 非法字符。"""
     cleaned = re.sub(r'[\\/:*?"<>|\r\n\t]+', "_", str(name)).strip().strip("_")
     return cleaned or "未命名"
+
+
+def _dataframe_values(frame: pd.DataFrame) -> dict[str, list[dict[str, Any]]]:
+    """把 DataFrame 转为 Vega-Lite 可直接内联的 values。"""
+    clean = frame.astype(object).where(pd.notna(frame), None)
+    records = json.loads(json.dumps(clean.to_dict(orient="records"), default=str))
+    return {"values": records}
+
+
+def prepare_chart(chart: alt.Chart | None, *, width: int | None = None) -> alt.Chart | None:
+    """把页面图表规格转成可离线 PNG 渲染的规格：内联数据、固定宽度、剥离 config。"""
+    if chart is None:
+        return None
+    spec = chart.to_dict()
+    for key in ("config", "$schema"):
+        spec.pop(key, None)
+    datasets = spec.pop("datasets", None) or {}
+    data = spec.get("data")
+    if isinstance(data, dict) and "values" in data:
+        spec["data"] = data
+    elif isinstance(data, dict) and isinstance(data.get("name"), str) and data["name"] in datasets:
+        spec["data"] = {"values": datasets[data["name"]]}
+    else:
+        frame = getattr(chart, "data", None)
+        spec["data"] = (
+            _dataframe_values(frame) if isinstance(frame, pd.DataFrame) and not frame.empty
+            else {"values": []}
+        )
+    if width is not None:
+        spec["width"] = int(width)
+    return alt.Chart.from_dict(spec)
 
 
 def _cell(value: Any) -> str:

@@ -115,7 +115,7 @@ from prosperity import (
     top_companies_for_industry_ids,
 )
 from admin_auth import verify_admin_key
-from wechat_export import export_blocks as export_wechat_blocks
+from wechat_export import export_blocks as export_wechat_blocks, prepare_chart
 from prosperity_mapping import mapped_industry_ids
 from ranking import MODEL_SPECS, model_weight_table, prepare_growth_metrics, score_snapshot, select_snapshot
 from sw_constituents import SNAPSHOT_DATE, constituents_for, industry_coverage
@@ -841,6 +841,19 @@ METRIC_CHART_ORDER: tuple[str, ...] = (
     "m2_yoy",
     "social_financing_stock",
     "social_financing_yoy",
+)
+
+# 海关累计金额同比图固定展示的 9 个重点商品，页面与公众号导出共用
+CUSTOMS_YOY_FOCUS_ITEMS: tuple[str, ...] = (
+    "集成电路",
+    "光电技术",
+    "印刷电路",
+    "生命科学技术",
+    "医疗仪器及器械",
+    "变压器",
+    "蓄电池",
+    "汽车",
+    "通用机械设备",
 )
 
 METRIC_CHART_NOTES: dict[str, str] = {
@@ -2672,10 +2685,7 @@ with customs_tab:
     else:
         customs_months = sorted(customs_frame["month"].unique())
         # 同比曲线固定展示重点科技与装备类商品，避免图例过多
-        yoy_focus_items = (
-            "集成电路", "光电技术", "印刷电路", "生命科学技术",
-            "医疗仪器及器械", "变压器", "蓄电池", "汽车", "通用机械设备",
-        )
+        yoy_focus_items = CUSTOMS_YOY_FOCUS_ITEMS
         yoy_long = customs_frame[
             customs_frame["commodity_cn"].isin(yoy_focus_items)
         ].dropna(subset=["export_cum_yoy_pct"])
@@ -4182,13 +4192,6 @@ def _export_wechat_content() -> dict[str, Any]:
             blocks.append({"kind": "heading", "title": title})
             blocks.append({"kind": "table", "frame": frame, "max_rows": 60})
 
-    def strip_config(chart: alt.Chart) -> alt.Chart:
-        """vconcat 不接受子图自带的 config/$schema，导出前剥离。"""
-        spec = chart.to_dict()
-        for key in ("config", "$schema", "datasets"):
-            spec.pop(key, None)
-        return alt.Chart.from_dict(spec)
-
     # ---- 风险预警 ----
     blocks.append({"kind": "heading", "title": "风险预警"})
     blocks.append(
@@ -4270,9 +4273,17 @@ def _export_wechat_content() -> dict[str, Any]:
     add_table("长期成分表", globals().get("money_components"))
 
     raw_charts = globals().get("liquidity_raw_charts") or []
-    if raw_charts:
-        charts = [strip_config(chart) for _, chart in raw_charts]
-        raw_combined = charts[0] if len(charts) == 1 else alt.vconcat(*charts).resolve_scale(y="independent")
+    export_charts = [
+        prepared
+        for _, chart in raw_charts
+        if (prepared := prepare_chart(chart, width=900)) is not None
+    ]
+    if export_charts:
+        raw_combined = (
+            export_charts[0]
+            if len(export_charts) == 1
+            else alt.vconcat(*export_charts).resolve_scale(y="independent")
+        )
         add_image("原始指标走势", raw_combined)
 
     # ---- 行业景气/详情 ----
@@ -4287,11 +4298,85 @@ def _export_wechat_content() -> dict[str, Any]:
         }
     )
     add_table("景气排名表", globals().get("prosperity_rank_table"))
-    trend_charts = globals().get("prosperity_trend_charts") or {}
-    if trend_charts:
-        charts = [strip_config(chart) for chart in trend_charts.values()]
-        trend_combined = charts[0] if len(charts) == 1 else alt.vconcat(*charts).resolve_scale(y="independent")
+    rank_frame = globals().get("prosperity_rank_table")
+    top_frame = globals().get("top_table")
+    top_key = ""
+    if top_frame is not None and not getattr(top_frame, "empty", False) and "stat_industry" in top_frame.columns:
+        top_key = str(top_frame["stat_industry"].iloc[0])
+    elif rank_frame is not None and not getattr(rank_frame, "empty", False) and "统计行业大类" in rank_frame.columns:
+        top_key = stat_industry_key(str(rank_frame["统计行业大类"].iloc[0]))
+    if top_key:
+        blocks.append(
+            {
+                "kind": "text",
+                "content": (
+                    "单行业景气趋势取当前景气度最高的统计行业大类："
+                    f"{stat_industry_label(top_key)}。"
+                ),
+            }
+        )
+    p_hist_full = globals().get("p_hist_full")
+    history_frame = globals().get("history")
+    trend_charts: dict[str, alt.Chart] = {}
+    if top_key and p_hist_full is not None and not getattr(p_hist_full, "empty", False):
+        trend_rows = (
+            p_hist_full[p_hist_full["stat_industry"].eq(top_key)]
+            .sort_values("month")
+        )
+        revenue_rows = None
+        if history_frame is not None and not getattr(history_frame, "empty", False):
+            revenue_rows = (
+                history_frame[history_frame["stat_industry"].eq(top_key)]
+                .dropna(subset=["revenue_yi"])
+                .sort_values("month")[["month", "revenue_yi"]]
+            )
+        trend_charts = _render_prosperity_trend_charts(trend_rows, revenue_rows=revenue_rows)
+    if not trend_charts:
+        trend_charts = globals().get("prosperity_trend_charts") or {}
+    export_charts = [
+        prepared
+        for chart in trend_charts.values()
+        if (prepared := prepare_chart(chart, width=900)) is not None
+    ]
+    if export_charts:
+        trend_combined = (
+            export_charts[0]
+            if len(export_charts) == 1
+            else alt.vconcat(*export_charts).resolve_scale(y="independent")
+        )
         add_image("单行业景气趋势", trend_combined)
+
+    # ---- 海关数据 ----
+    blocks.append({"kind": "heading", "title": "海关数据"})
+    yoy_frame = globals().get("yoy_long")
+    if yoy_frame is None or getattr(yoy_frame, "empty", True):
+        customs_frame = globals().get("customs_frame")
+        if customs_frame is not None and not getattr(customs_frame, "empty", False):
+            yoy_frame = customs_frame[
+                customs_frame["commodity_cn"].isin(CUSTOMS_YOY_FOCUS_ITEMS)
+            ].dropna(subset=["export_cum_yoy_pct"])
+    if yoy_frame is not None and not getattr(yoy_frame, "empty", False):
+        yoy_export_chart = (
+            alt.Chart(yoy_frame)
+            .mark_line(point=True)
+            .encode(
+                x=alt.X("month:T", title=None),
+                y=alt.Y("export_cum_yoy_pct:Q", title="累计金额同比(%)"),
+                color=alt.Color(
+                    "commodity_cn:N", title="商品", sort=list(CUSTOMS_YOY_FOCUS_ITEMS)
+                ),
+                tooltip=[
+                    alt.Tooltip("month:T", title="月份"),
+                    alt.Tooltip("commodity_cn:N", title="商品"),
+                    alt.Tooltip("export_cum_yoy_pct:Q", title="累计金额同比(%)", format="+.1f"),
+                ],
+            )
+            .properties(height=360, width=900)
+        )
+        add_image(
+            "海关重点出口商品累计金额同比曲线",
+            prepare_chart(yoy_export_chart, width=900),
+        )
 
     return export_wechat_blocks(blocks)
 
