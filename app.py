@@ -1903,7 +1903,13 @@ with risk_tab:
                 )
                 if series.empty:
                     continue
-                st.caption(f"{label} 分值曲线")
+                curve_title = f"{label} 分值曲线"
+                if str(column) == "S_base":
+                    curve_title += (
+                        "（口径：S_base = 0.4×大盘价值 + 0.2×中证500 + 0.4×成长；"
+                        "大盘价值 = (上证50 + 沪深300)/2，成长 = (创业板指 + 科创50)/2）"
+                    )
+                st.caption(curve_title)
                 idx_line = (
                     alt.Chart(series)
                     .mark_line(color="#2563eb", strokeWidth=1.5)
@@ -3151,18 +3157,18 @@ def _render_catalyst_score_group(
     refresh = st.button(
         f"更新{title}日线", key=f"catalyst_score_refresh_{title}", type="primary"
     )
-    columns = st.columns(len(items))
-    for column, item in zip(columns, items):
-        with column:
-            try:
-                daily, source, warning = load_or_fetch_daily(item, force_refresh=refresh)
-            except Exception as exc:
-                st.error(f"{item['name']} 日线获取失败：{exc}")
-                continue
-            if warning:
-                st.warning(warning)
-            st.caption(f"来源：{source}")
-            _render_catalyst_score(item["name"], daily, config)
+    for index, item in enumerate(items):
+        if index:
+            st.divider()
+        try:
+            daily, source, warning = load_or_fetch_daily(item, force_refresh=refresh)
+        except Exception as exc:
+            st.error(f"{item['name']} 日线获取失败：{exc}")
+            continue
+        if warning:
+            st.warning(warning)
+        st.caption(f"来源：{source}")
+        _render_catalyst_score(item["name"], daily, config)
 
 
 with catalyst_tab:
