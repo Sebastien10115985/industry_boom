@@ -221,7 +221,13 @@ class BullBearAlgorithmTests(unittest.TestCase):
         # 缓存缺失时会回退到随代码分发的副本；下面写入自定义结果覆盖它
         latest_path.write_text(json.dumps({"score": 12.3, "indices": []}), encoding="utf-8")
         pd.DataFrame(
-            {"date": ["2026-01-05", "2026-01-06"], "S": [10.0, 12.3], "state": ["震荡市", "震荡市"]}
+            {
+                "date": ["2026-01-05", "2026-01-06"],
+                "S_上证50": [-12.0, -8.5],
+                "S_沪深300": [5.0, 9.5],
+                "S": [10.0, 12.3],
+                "state": ["震荡市", "震荡市"],
+            }
         ).to_csv(history_path, index=False, encoding="utf-8-sig")
 
         cached = load_cached_report(config_path)
@@ -231,6 +237,8 @@ class BullBearAlgorithmTests(unittest.TestCase):
         self.assertAlmostEqual(float(cached["latest"]["score"]), 12.3)
         self.assertEqual(len(cached["composite"]), 2)
         self.assertIn("score", cached["composite"].columns)
+        self.assertEqual(len(cached["index_history"]), 2)
+        self.assertIn("S_上证50", cached["index_history"].columns)
 
     def test_compute_falls_back_to_cached_report(self) -> None:
         temp_dir = TemporaryDirectory()

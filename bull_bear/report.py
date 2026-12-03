@@ -39,13 +39,19 @@ def latest_table(scores: pd.DataFrame, config: RegimeConfig) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=LATEST_COLUMNS)
 
 
-def save_history(scores: pd.DataFrame, composite: pd.DataFrame, config: RegimeConfig) -> Path:
-    """导出 date + 五个 S_i + S 的历史序列 CSV。"""
+def index_history_frame(scores: pd.DataFrame, config: RegimeConfig) -> pd.DataFrame:
+    """生成 date + 五个 S_i 的宽表，列名沿用缓存中的 S_<指数名>。"""
     wide = scores.pivot(index="date", columns="code", values="score")
     history = pd.DataFrame({"date": wide.index})
     for item in config.indices:
         code = str(item["code"])
         history[f"S_{config.name_of(code)}"] = wide[code].to_numpy() if code in wide.columns else None
+    return history
+
+
+def save_history(scores: pd.DataFrame, composite: pd.DataFrame, config: RegimeConfig) -> Path:
+    """导出 date + 五个 S_i + S 的历史序列 CSV。"""
+    history = index_history_frame(scores, config)
     history["S_base"] = composite["s_base"].to_numpy()
     history["breadth"] = composite["breadth"].to_numpy()
     history["S"] = composite["score"].to_numpy()
@@ -66,6 +72,7 @@ def build_report(
 ) -> dict[str, Any]:
     """组装完整结果，落盘历史序列与最新 JSON。"""
     history_path = save_history(scores, composite, config)
+    index_history = index_history_frame(scores, config)
     latest_date = composite["date"].max()
     last = composite.iloc[-1]
     group_latest: dict[str, dict[str, Any]] = {}
@@ -99,6 +106,7 @@ def build_report(
         "scores": scores,
         "groups": groups,
         "composite": composite,
+        "index_history": index_history,
         "latest": latest,
         "table": latest_table(scores, config),
         "history_path": history_path,

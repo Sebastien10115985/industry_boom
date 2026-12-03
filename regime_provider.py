@@ -77,10 +77,17 @@ def _read_report_from(latest_path: Path, history_path: Path) -> dict[str, Any] |
             history = history.rename(columns={"S": "score"})
         if history.empty or not {"date", "score", "state"}.issubset(history.columns):
             return None
+        index_columns = [column for column in history.columns if str(column).startswith("S_")]
+        index_history = (
+            history[["date", *index_columns]].copy()
+            if index_columns
+            else pd.DataFrame(columns=["date"])
+        )
         return {
             "latest": latest,
             "table": pd.DataFrame(latest.get("indices", []), columns=LATEST_COLUMNS),
             "composite": history[["date", "score", "state"]].copy(),
+            "index_history": index_history,
             "cached": True,
         }
     except Exception:

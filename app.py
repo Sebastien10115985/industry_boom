@@ -1870,6 +1870,58 @@ with risk_tab:
         history_chart = (line + points + rules).properties(height=240, width="container")
         st.altair_chart(history_chart, width="stretch")
 
+        # 五个指数分值曲线仅在页面展示，不加入公众号导出块
+        st.markdown("**五个指数分值曲线**")
+        index_history = regime_report.get("index_history")
+        if index_history is None or getattr(index_history, "empty", True):
+            st.caption("暂无五个指数的历史分值数据。")
+        else:
+            idx_frame = index_history.copy()
+            idx_frame["date"] = pd.to_datetime(idx_frame["date"], errors="coerce")
+            idx_frame = idx_frame.dropna(subset=["date"]).sort_values("date")
+            index_bounds = regime_config.thresholds["index"]
+            index_rules = pd.DataFrame(
+                {"y": [float(index_bounds["bear"]), float(index_bounds["bull"])]}
+            )
+            index_columns = [
+                column for column in idx_frame.columns if str(column).startswith("S_")
+            ]
+            for column in index_columns:
+                label = str(column)[2:]
+                series = (
+                    idx_frame[["date", column]]
+                    .dropna()
+                    .rename(columns={column: "score"})
+                )
+                if series.empty:
+                    continue
+                st.caption(f"{label} 分值曲线")
+                idx_line = (
+                    alt.Chart(series)
+                    .mark_line(color="#2563eb", strokeWidth=1.5)
+                    .encode(
+                        x=alt.X("date:T", title=None),
+                        y=alt.Y(
+                            "score:Q",
+                            title="指数分值",
+                            scale=alt.Scale(domain=[-100, 100]),
+                        ),
+                        tooltip=[
+                            alt.Tooltip("date:T", title="日期"),
+                            alt.Tooltip("score:Q", title="分值", format=".1f"),
+                        ],
+                    )
+                )
+                idx_rules = (
+                    alt.Chart(index_rules)
+                    .mark_rule(color="#6b7280", strokeDash=[4, 3])
+                    .encode(y="y:Q")
+                )
+                st.altair_chart(
+                    (idx_line + idx_rules).properties(height=160, width="container"),
+                    width="stretch",
+                )
+
         st.markdown("**分组状态**")
         group_rows = []
         for key, item in latest["groups"].items():
