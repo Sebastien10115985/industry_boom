@@ -41,6 +41,8 @@ DEFAULT_KEYWORDS: dict[str, list[str]] = {
 }
 
 DAILY_COLUMNS = ["date", "open", "high", "low", "close", "volume", "hold", "settle"]
+# 规则口径变更时递增，让缓存因签名变化自动全量重建提示
+RULE_VERSION = 2
 _COLUMN_MAP = {
     "日期": "date",
     "开盘价": "open",
@@ -321,6 +323,7 @@ def compute_score(daily: pd.DataFrame, config: CatalystConfig) -> pd.DataFrame:
                 "change_pct",
                 "no_new_low_streak",
                 "no_new_high_streak",
+                "failed_high_breakout",
                 "deep_bear_watch",
                 "deep_bull_watch",
             ]
@@ -346,7 +349,17 @@ def compute_score(daily: pd.DataFrame, config: CatalystConfig) -> pd.DataFrame:
     prior_low = frame["low"].rolling(days, min_periods=days).min().shift(1)
     prior_high = frame["high"].rolling(days, min_periods=days).max().shift(1)
     frame["no_new_low_streak"] = _true_streak(frame["low"] > prior_low)
-    frame["no_new_high_streak"] = _true_streak(frame["high"] < prior_high)
+
+    # 主成交区：期货用结算价，股票无结算价时回退收盘价。
+    # 盘中创新高但主成交区与收盘都没站上前高，视为冲高回落，不打断“无新高”连续天数。
+    main_zone = frame["settle"].fillna(frame["close"])
+    frame["failed_high_breakout"] = (
+        frame["high"].gt(prior_high)
+        & main_zone.le(prior_high)
+        & frame["close"].lt(prior_high)
+    )
+    no_new_high = frame["high"].lt(prior_high) | frame["failed_high_breakout"]
+    frame["no_new_high_streak"] = _true_streak(no_new_high)
 
     frame["deep_bear_watch"] = (
         frame["state"].eq("DEEP_BEAR") & frame["drawdown_pct"].ge(config.drawdown_pct)
@@ -442,6 +455,25 @@ def generate_alerts(scored: pd.DataFrame, code: str, config: CatalystConfig) -> 
                 int(index),
             )
 
+    failed_mask = (
+        frame.get("failed_high_breakout", pd.Series(False, index=frame.index))
+        .fillna(False)
+        .astype(bool)
+    )
+    failed_reversals = (
+        previous.eq("DEEP_BULL")
+        & ~frame["state"].eq("DEEP_BULL")
+        & failed_mask
+    )
+    for index in frame.index[failed_reversals]:
+        add(
+            "failed_breakout_reversal",
+            "SHORT",
+            "REVERSAL",
+            "冲高回落且收盘跌回前高下方，深牛反转确认（人工催化待确认）",
+            int(index),
+        )
+
     for side, states, threshold_mask, label in (
         ("LONG", ("BEAR", "DEEP_BEAR"), frame["change_pct"] > config.big_move_pct, "大阳线"),
         ("SHORT", ("BULL", "DEEP_BULL"), frame["change_pct"] < -config.big_move_pct, "大阴线"),
@@ -514,13 +546,20 @@ SCORED_COLUMNS = [
     "change_pct",
     "no_new_low_streak",
     "no_new_high_streak",
+    "failed_high_breakout",
     "deep_bear_watch",
     "deep_bull_watch",
 ]
 _SCORED_NUMERIC_COLUMNS = [
     column
     for column in SCORED_COLUMNS
-    if column not in {"date", "state", "deep_bear_watch", "deep_bull_watch"}
+    if column not in {
+        "date",
+        "state",
+        "failed_high_breakout",
+        "deep_bear_watch",
+        "deep_bull_watch",
+    }
 ]
 
 
@@ -545,6 +584,7 @@ def daily_fingerprint(daily: pd.DataFrame) -> str:
 def config_signature(config: CatalystConfig) -> dict[str, Any]:
     """影响评分与提示规则的参数签名；变化时必须全量重建提示。"""
     return {
+        "rule_version": RULE_VERSION,
         "window": config.window,
         "lookback": config.lookback,
         "bull": config.bull,
@@ -580,10 +620,13 @@ def load_scored(code: str, directory: str | Path = DATA_DIR) -> pd.DataFrame:
         return pd.DataFrame(columns=SCORED_COLUMNS)
     frame["date"] = pd.to_datetime(frame["date"], errors="coerce")
     frame = frame.dropna(subset=["date"])
+    # 兼容旧版分数缓存：新增规则列缺失时按 False 处理，后续由签名变化触发全量重建
+    if "failed_high_breakout" not in frame.columns:
+        frame["failed_high_breakout"] = False
     for column in _SCORED_NUMERIC_COLUMNS:
         if column in frame.columns:
             frame[column] = pd.to_numeric(frame[column], errors="coerce")
-    for column in ("deep_bear_watch", "deep_bull_watch"):
+    for column in ("failed_high_breakout", "deep_bear_watch", "deep_bull_watch"):
         if column in frame.columns:
             frame[column] = frame[column].astype(bool)
     return frame[SCORED_COLUMNS].sort_values("date").reset_index(drop=True)

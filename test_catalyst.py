@@ -56,6 +56,28 @@ class ScoreTests(unittest.TestCase):
         scored = catalyst.compute_score(make_daily(closes, lows), config)
         self.assertGreaterEqual(int(scored["no_new_low_streak"].iloc[-1]), 5)
 
+    def test_failed_high_breakout_keeps_no_new_high_streak(self):
+        config = catalyst.CatalystConfig(window=20, no_new_days=5)
+        rows = []
+        for index in range(30):
+            high = 100.0 if index < 25 else 99.0
+            rows.append(
+                {
+                    "date": pd.Timestamp("2026-01-01") + pd.Timedelta(days=index),
+                    "open": 98.0,
+                    "high": high,
+                    "low": 97.0,
+                    "close": 98.0,
+                    "volume": 1000,
+                    "hold": 100,
+                    "settle": 98.0,
+                }
+            )
+        rows[-1].update({"high": 105.0, "close": 98.5, "settle": 98.5})
+        scored = catalyst.compute_score(pd.DataFrame(rows), config)
+        self.assertTrue(bool(scored["failed_high_breakout"].iloc[-1]))
+        self.assertGreaterEqual(int(scored["no_new_high_streak"].iloc[-1]), 5)
+
 
 class AlertTests(unittest.TestCase):
     def test_transition_and_reversal_alerts(self):
@@ -71,6 +93,7 @@ class AlertTests(unittest.TestCase):
                 "rally_pct": [10.0, 5.0, 2.0, 8.0, 10.0],
                 "no_new_low_streak": [0, 0, 0, 0, 0],
                 "no_new_high_streak": [0, 0, 0, 0, 0],
+                "failed_high_breakout": [False] * 5,
                 "deep_bear_watch": [False] * 5,
                 "deep_bull_watch": [False] * 5,
             }
@@ -80,6 +103,32 @@ class AlertTests(unittest.TestCase):
         self.assertIn("short_entry", kinds)
         self.assertIn("long_entry", kinds)
         self.assertIn("bull_reversal", kinds)
+
+    def test_failed_breakout_reversal_alert_on_deep_bull_exit(self):
+        config = catalyst.CatalystConfig()
+        scored = pd.DataFrame(
+            {
+                "date": pd.date_range("2026-01-01", periods=3),
+                "state": ["DEEP_BULL", "DEEP_BULL", "BULL"],
+                "score": [85.0, 86.0, 76.0],
+                "close": [100.0, 101.0, 99.0],
+                "change_pct": [0.0, 1.0, -2.0],
+                "drawdown_pct": [30.0, 30.0, 30.0],
+                "rally_pct": [40.0, 40.0, 40.0],
+                "no_new_low_streak": [0, 0, 0],
+                "no_new_high_streak": [5, 6, 7],
+                "failed_high_breakout": [False, False, True],
+                "deep_bear_watch": [False] * 3,
+                "deep_bull_watch": [True] * 3,
+            }
+        )
+        alerts = catalyst.generate_alerts(scored, "SC0", config)
+        matches = [item for item in alerts if item["kind"] == "failed_breakout_reversal"]
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["date"], "2026-01-03")
+        self.assertEqual(matches[0]["level"], "REVERSAL")
+        self.assertEqual(matches[0]["side"], "SHORT")
+        self.assertEqual(matches[0]["streak"], 7)
 
     def test_append_alerts_deduplicates(self):
         item = {
