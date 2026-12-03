@@ -3188,41 +3188,49 @@ def _catalyst_state_guides(config: CatalystConfig) -> alt.Chart:
     )
 
 
-def _render_catalyst_alerts(label: str, code: str) -> None:
-    st.subheader(f"{label}价量提示（最近30条）")
-    all_alerts = [
-        alert for alert in load_alerts() if str(alert.get("code")) == str(code)
-    ]
-    all_alerts.sort(key=lambda item: str(item.get("date", "")))
-    recent_alerts = list(reversed(all_alerts[-30:]))
-    if not recent_alerts:
-        st.info("当前还没有触发价量提示。")
-        return
-    alert_frame = pd.DataFrame(recent_alerts)
-    alert_frame["方向"] = alert_frame["side"].map({"LONG": "做多", "SHORT": "做空"})
-    alert_frame = alert_frame.rename(
-        columns={
-            "date": "日期",
-            "code": "标的",
-            "kind": "规则",
-            "level": "级别",
-            "state": "状态",
-            "score": "分数",
-            "close": "收盘",
-            "change_pct": "涨跌%",
-            "drawdown_pct": "回撤%",
-            "rally_pct": "涨幅%",
-            "streak": "连续日",
-            "message": "提示",
-            "catalyst_confirmed": "人工确认",
-        }
-    )
-    alert_columns = [
-        "日期", "标的", "方向", "级别", "规则", "状态", "分数", "收盘",
-        "涨跌%", "回撤%", "涨幅%", "连续日", "人工确认", "提示",
-    ]
-    st.dataframe(alert_frame[alert_columns], width="stretch", hide_index=True)
-    st.caption("提示只依据价量规则生成；“人工确认”列预留给事件催化的人工判断，本模块不填写。")
+def _render_catalyst_alerts(
+    label: str, code: str, *, collapsible: bool = False, expanded: bool = False
+) -> None:
+    title = f"{label}价量提示（最近30条）"
+    if collapsible:
+        container = st.expander(title, expanded=expanded)
+    else:
+        st.subheader(title)
+        container = st.container()
+    with container:
+        all_alerts = [
+            alert for alert in load_alerts() if str(alert.get("code")) == str(code)
+        ]
+        all_alerts.sort(key=lambda item: str(item.get("date", "")))
+        recent_alerts = list(reversed(all_alerts[-30:]))
+        if not recent_alerts:
+            st.info("当前还没有触发价量提示。")
+            return
+        alert_frame = pd.DataFrame(recent_alerts)
+        alert_frame["方向"] = alert_frame["side"].map({"LONG": "做多", "SHORT": "做空"})
+        alert_frame = alert_frame.rename(
+            columns={
+                "date": "日期",
+                "code": "标的",
+                "kind": "规则",
+                "level": "级别",
+                "state": "状态",
+                "score": "分数",
+                "close": "收盘",
+                "change_pct": "涨跌%",
+                "drawdown_pct": "回撤%",
+                "rally_pct": "涨幅%",
+                "streak": "连续日",
+                "message": "提示",
+                "catalyst_confirmed": "人工确认",
+            }
+        )
+        alert_columns = [
+            "日期", "标的", "方向", "级别", "规则", "状态", "分数", "收盘",
+            "涨跌%", "回撤%", "涨幅%", "连续日", "人工确认", "提示",
+        ]
+        st.dataframe(alert_frame[alert_columns], width="stretch", hide_index=True)
+        st.caption("提示只依据价量规则生成；“人工确认”列预留给事件催化的人工判断，本模块不填写。")
 
 
 def _render_catalyst_score(name: str, daily: pd.DataFrame, config: CatalystConfig) -> None:
@@ -3511,9 +3519,11 @@ with catalyst_tab:
                     alt.layer(bands, guides, line).properties(height=320), width="stretch"
                 )
 
-        _render_catalyst_score_group("原油", CATALYST_SCORE_GROUPS["原油"], catalyst_config)
+        _render_catalyst_alerts(
+            "原油期货", str(selected_item.get("code")), collapsible=True
+        )
 
-        _render_catalyst_alerts("原油期货", str(selected_item.get("code")))
+        _render_catalyst_score_group("原油", CATALYST_SCORE_GROUPS["原油"], catalyst_config)
 
         st.subheader("人工事件记录（最近 20 条）")
         manual_events = events_for(selected_code)
