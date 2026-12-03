@@ -222,6 +222,22 @@ def fetch_daily(source_symbol: str, code: str) -> pd.DataFrame:
     return _normalise_daily(raw, code)
 
 
+def fetch_stock_daily(symbol: str, code: str) -> pd.DataFrame:
+    """拉取 A 股前复权日线；补齐期货标准列后复用同一套缓存格式。"""
+    try:
+        import akshare as ak
+    except ImportError as exc:  # pragma: no cover - 依赖缺失路径
+        raise CatalystError("缺少 akshare，请先安装 requirements.txt") from exc
+    try:
+        raw = ak.stock_zh_a_daily(symbol=symbol, adjust="qfq")
+    except Exception as exc:
+        raise CatalystError(f"{code} 股票日线拉取失败：{exc}") from exc
+    data = raw.copy()
+    data["hold"] = pd.NA
+    data["settle"] = pd.NA
+    return _normalise_daily(data, code)
+
+
 def load_daily(code: str, path: str | Path | None = None) -> pd.DataFrame:
     source = Path(path) if path is not None else daily_path(code)
     if not source.exists():
@@ -252,7 +268,8 @@ def load_or_fetch_daily(
     cached = load_daily(code)
     if not force_refresh and not cached.empty:
         return cached, "cache", ""
-    fetch = fetcher or fetch_daily
+    kind = str(item.get("kind", "futures"))
+    fetch = fetcher or (fetch_stock_daily if kind == "stock" else fetch_daily)
     try:
         fresh = fetch(source_symbol, code)
     except Exception as exc:

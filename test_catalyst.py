@@ -304,5 +304,41 @@ class CacheTests(unittest.TestCase):
         self.assertTrue(after)
 
 
+class DailyFetchTests(unittest.TestCase):
+    def test_fetch_stock_daily_normalizes_and_adds_placeholder_columns(self):
+        raw = pd.DataFrame(
+            {
+                "date": ["2026-01-02", "2026-01-01"],
+                "open": [11.0, 10.0],
+                "high": [12.0, 11.0],
+                "low": [10.0, 9.0],
+                "close": [11.5, 10.5],
+                "volume": [100, 200],
+            }
+        )
+        with patch("akshare.stock_zh_a_daily", return_value=raw) as mocked:
+            result = catalyst.fetch_stock_daily("sh601857", "601857")
+        mocked.assert_called_once_with(symbol="sh601857", adjust="qfq")
+        self.assertEqual(list(result.columns), catalyst.DAILY_COLUMNS[1:])
+        self.assertEqual(result.index[0], pd.Timestamp("2026-01-01"))
+        self.assertTrue(result["hold"].isna().all())
+        self.assertTrue(result["settle"].isna().all())
+
+    def test_load_or_fetch_daily_dispatches_stock(self):
+        item = {"code": "601857", "source_symbol": "sh601857", "kind": "stock"}
+        daily = make_daily([10.0, 11.0]).set_index("date")
+        with patch.object(
+            catalyst, "load_daily", return_value=pd.DataFrame(columns=catalyst.DAILY_COLUMNS)
+        ), patch.object(
+            catalyst, "fetch_stock_daily", return_value=daily
+        ) as fetch, patch.object(catalyst, "save_daily") as save:
+            result, source, warning = catalyst.load_or_fetch_daily(item, force_refresh=True)
+        self.assertEqual(source, "akshare")
+        self.assertEqual(warning, "")
+        fetch.assert_called_once_with("sh601857", "601857")
+        self.assertTrue(save.called)
+        self.assertFalse(result.empty)
+
+
 if __name__ == "__main__":
     unittest.main()
