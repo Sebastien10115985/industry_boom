@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,17 @@ import pandas as pd
 
 PROJECT_DIR = Path(__file__).resolve().parent
 DEFAULT_OUTPUT_DIR = PROJECT_DIR / "data" / "export" / "wechat"
-MARKDOWN_NAME = "公众号内容.md"
+MARKDOWN_PREFIX = "A股牛熊-行业景气度-重点出口商品-流动性分析数据"
+
+
+def dated_folder_name(day: date | None = None) -> str:
+    """归档目录名，例如 gzh20261203。"""
+    return f"gzh{(day or date.today()).strftime('%Y%m%d')}"
+
+
+def dated_markdown_name(day: date | None = None) -> str:
+    """带日期的 Markdown 文件名。"""
+    return f"{MARKDOWN_PREFIX}-{(day or date.today()).strftime('%Y%m%d')}.md"
 
 
 def safe_filename(name: str) -> str:
@@ -89,19 +100,24 @@ def frame_to_markdown(frame: pd.DataFrame, max_rows: int = 50) -> str:
 def export_blocks(
     blocks: list[dict[str, Any]],
     output_dir: str | Path = DEFAULT_OUTPUT_DIR,
-    markdown_name: str = MARKDOWN_NAME,
+    markdown_name: str | None = None,
+    subdir: str | None = None,
 ) -> dict[str, Any]:
     """按块导出 Markdown 与图片。
 
     block.kind 支持：heading / text / image / table。
     image 块需提供 ``name`` 与 ``chart``，table 块需提供 ``frame``。
+    ``subdir`` 用于按日期归档，图片与 Markdown 均写入该子目录。
     """
+    md_name = markdown_name or dated_markdown_name()
     target = Path(output_dir)
+    if subdir:
+        target = target / safe_filename(str(subdir))
     target.mkdir(parents=True, exist_ok=True)
     for stale in target.glob("*.png"):
         stale.unlink()
 
-    lines: list[str] = ["# 公众号内容", ""]
+    lines: list[str] = [f"# {Path(md_name).stem}", ""]
     images: list[str] = []
     for block in blocks:
         kind = str(block.get("kind", ""))
@@ -124,7 +140,7 @@ def export_blocks(
             )
         lines.append("")
 
-    markdown_path = target / markdown_name
+    markdown_path = target / md_name
     markdown_path.write_text("\n".join(lines), encoding="utf-8")
     return {
         "markdown": str(markdown_path),

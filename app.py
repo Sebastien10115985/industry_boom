@@ -115,7 +115,12 @@ from prosperity import (
     top_companies_for_industry_ids,
 )
 from admin_auth import verify_admin_key
-from wechat_export import export_blocks as export_wechat_blocks, prepare_chart
+from wechat_export import (
+    dated_folder_name,
+    dated_markdown_name,
+    export_blocks as export_wechat_blocks,
+    prepare_chart,
+)
 from prosperity_mapping import mapped_industry_ids
 from ranking import MODEL_SPECS, model_weight_table, prepare_growth_metrics, score_snapshot, select_snapshot
 from sw_constituents import SNAPSHOT_DATE, constituents_for, industry_coverage
@@ -4180,7 +4185,7 @@ with method_tab:
 
 
 def _export_wechat_content() -> dict[str, Any]:
-    """把已选定的风险预警、流动性、行业内容导出到 data/export/wechat/。"""
+    """把已选定的内容按日期归档导出到 data/export/wechat/gzhYYYYMMDD/。"""
     blocks: list[dict[str, Any]] = []
 
     def add_image(name: str, chart: Any) -> None:
@@ -4405,7 +4410,16 @@ def _export_wechat_content() -> dict[str, Any]:
             prepare_chart(yoy_export_chart, width=900),
         )
 
-    return export_wechat_blocks(blocks)
+    # ---- 风险提示 ----
+    blocks.append({"kind": "heading", "title": "风险提示"})
+    blocks.append({"kind": "text", "content": DISCLAIMER_TEXT.replace("\n", "  \n")})
+
+    export_day = date.today()
+    return export_wechat_blocks(
+        blocks,
+        subdir=dated_folder_name(export_day),
+        markdown_name=dated_markdown_name(export_day),
+    )
 
 
 with st.sidebar:

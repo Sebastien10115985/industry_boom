@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 
 import altair as alt
@@ -16,6 +17,14 @@ class WechatExportTests(unittest.TestCase):
     def test_safe_filename_keeps_chinese_and_replaces_illegal_chars(self):
         self.assertEqual(
             wechat_export.safe_filename('牛熊/曲线:2026?'), "牛熊_曲线_2026"
+        )
+
+    def test_dated_names_use_yyyymmdd(self):
+        day = date(2026, 12, 3)
+        self.assertEqual(wechat_export.dated_folder_name(day), "gzh20261203")
+        self.assertEqual(
+            wechat_export.dated_markdown_name(day),
+            "A股牛熊-行业景气度-重点出口商品-流动性分析数据-20261203.md",
         )
 
     def test_prepare_chart_inlines_named_dataset_and_fixes_width(self):
@@ -75,6 +84,26 @@ class WechatExportTests(unittest.TestCase):
             self.assertIn("说明文字", content)
             self.assertIn("| 指标 | 值 |", content)
             self.assertEqual(len(result["images"]), 1)
+
+    def test_export_blocks_writes_into_dated_subdir(self):
+        day = date(2026, 12, 3)
+        folder = wechat_export.dated_folder_name(day)
+        markdown_name = wechat_export.dated_markdown_name(day)
+        chart = alt.Chart(pd.DataFrame({"x": [1, 2], "y": [2, 1]})).mark_line().encode(
+            x="x:Q", y="y:Q"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            result = wechat_export.export_blocks(
+                [{"kind": "image", "name": "曲线", "chart": chart}],
+                output_dir=directory,
+                subdir=folder,
+                markdown_name=markdown_name,
+            )
+            target = Path(directory) / folder
+            self.assertEqual(Path(result["markdown"]), target / markdown_name)
+            self.assertTrue((target / "曲线.png").exists())
+            content = (target / markdown_name).read_text(encoding="utf-8")
+            self.assertTrue(content.startswith(f"# {Path(markdown_name).stem}"))
 
 
 if __name__ == "__main__":
