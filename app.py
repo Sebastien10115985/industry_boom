@@ -3110,6 +3110,80 @@ CATALYST_SCORE_GROUPS: dict[str, tuple[dict[str, str], ...]] = {
     ),
 }
 
+CATALYST_STATE_COLORS = {
+    "深熊": "#166534",
+    "熊": "#22c55e",
+    "震荡": "#9ca3af",
+    "牛": "#dc2626",
+    "深牛": "#7f1d1d",
+}
+
+
+def _catalyst_state_bands(
+    config: CatalystConfig, dates: pd.Series, y_title: str = "分值"
+) -> alt.Chart:
+    """五档状态背景带：深绿/绿/灰/红/深红，与阈值方向一致。"""
+    start, end = dates.min(), dates.max()
+    spans = (
+        ("深熊", -100.0, float(config.deep_bear)),
+        ("熊", float(config.deep_bear), float(config.bear)),
+        ("震荡", float(config.bear), float(config.bull)),
+        ("牛", float(config.bull), float(config.deep_bull)),
+        ("深牛", float(config.deep_bull), 100.0),
+    )
+    rows: list[dict[str, Any]] = []
+    for state, low, high in spans:
+        rows.extend(
+            [
+                {"date": start, "y0": low, "y1": high, "state": state},
+                {"date": end, "y0": low, "y1": high, "state": state},
+            ]
+        )
+    domain = list(CATALYST_STATE_COLORS)
+    return (
+        alt.Chart(pd.DataFrame(rows))
+        .mark_area(opacity=0.12)
+        .encode(
+            x=alt.X("date:T", title=None),
+            y=alt.Y("y0:Q", title=y_title, scale=alt.Scale(domain=[-100, 100])),
+            y2="y1:Q",
+            color=alt.Color(
+                "state:N",
+                scale=alt.Scale(
+                    domain=domain,
+                    range=[CATALYST_STATE_COLORS[key] for key in domain],
+                ),
+                legend=None,
+            ),
+        )
+    )
+
+
+def _catalyst_state_guides(config: CatalystConfig) -> alt.Chart:
+    """四条阈值线用对应状态色，替代原来的灰色虚线。"""
+    rows = [
+        {"y": float(config.deep_bear), "state": "深熊"},
+        {"y": float(config.bear), "state": "熊"},
+        {"y": float(config.bull), "state": "牛"},
+        {"y": float(config.deep_bull), "state": "深牛"},
+    ]
+    domain = list(CATALYST_STATE_COLORS)
+    return (
+        alt.Chart(pd.DataFrame(rows))
+        .mark_rule(strokeDash=[4, 3], strokeWidth=1.2)
+        .encode(
+            y=alt.Y("y:Q", scale=alt.Scale(domain=[-100, 100])),
+            color=alt.Color(
+                "state:N",
+                scale=alt.Scale(
+                    domain=domain,
+                    range=[CATALYST_STATE_COLORS[key] for key in domain],
+                ),
+                legend=None,
+            ),
+        )
+    )
+
 
 def _render_catalyst_score(name: str, daily: pd.DataFrame, config: CatalystConfig) -> None:
     """按 SC0 同一算法展示滚动百分位映射后的 -100~100 分值曲线。"""
@@ -3133,20 +3207,11 @@ def _render_catalyst_score(name: str, daily: pd.DataFrame, config: CatalystConfi
             alt.Tooltip("state:N", title="状态"),
         ],
     )
-    levels = pd.DataFrame(
-        {
-            "y": [
-                float(config.deep_bull),
-                float(config.bull),
-                float(config.bear),
-                float(config.deep_bear),
-            ]
-        }
+    bands = _catalyst_state_bands(config, curve["date"], y_title="分值")
+    guides = _catalyst_state_guides(config)
+    st.altair_chart(
+        alt.layer(bands, guides, line).properties(height=220), width="stretch"
     )
-    guides = alt.Chart(levels).mark_rule(strokeDash=[4, 3], color="#888888").encode(
-        y=alt.Y("y:Q", scale=alt.Scale(domain=[-100, 100]))
-    )
-    st.altair_chart((line + guides).properties(height=220), width="stretch")
 
 
 def _render_catalyst_score_group(
@@ -3389,20 +3454,13 @@ with catalyst_tab:
                         alt.Tooltip("score:Q", title="分数", format=".1f"),
                     ],
                 )
-                levels = pd.DataFrame(
-                    {
-                        "y": [
-                            float(catalyst_config.deep_bull),
-                            float(catalyst_config.bull),
-                            float(catalyst_config.bear),
-                            float(catalyst_config.deep_bear),
-                        ]
-                    }
+                bands = _catalyst_state_bands(
+                    catalyst_config, curve["date"], y_title="分数"
                 )
-                guides = alt.Chart(levels).mark_rule(strokeDash=[4, 3], color="#888888").encode(
-                    y=alt.Y("y:Q", scale=alt.Scale(domain=[-100, 100]))
+                guides = _catalyst_state_guides(catalyst_config)
+                st.altair_chart(
+                    alt.layer(bands, guides, line).properties(height=320), width="stretch"
                 )
-                st.altair_chart((line + guides).properties(height=320), width="stretch")
 
         _render_catalyst_score_group("原油", CATALYST_SCORE_GROUPS["原油"], catalyst_config)
 
