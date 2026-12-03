@@ -439,6 +439,12 @@ DISCLAIMER_TEXT = (
     "本站点是宏观经济与行业数据观察工具，纯数据展示，无营销、无资金、无中奖领取、无诈骗内容。"
 )
 
+PUBLIC_URL_TEXT = (
+    "本项目数据来源于自研小程序。小程序已经总署在云服务平台， 可以直接公网访问。"
+    "https://industryboom-and-liquidityanalysis-of-china.streamlit.app/  国外的访问有点慢。\n"
+    "https://sebastienkwg-industryboom-and-liquidityanalysis-of.ms.show 国内的。"
+)
+
 RISK_BANNER_HTML = (
     '<div style="margin-top:6px; padding:10px 14px; background:#fff8e6; '
     'width:fit-content; max-width:100%; '
@@ -4461,6 +4467,10 @@ def _export_wechat_content() -> dict[str, Any]:
             "海关重点出口商品累计金额同比曲线",
             prepare_chart(yoy_export_chart, width=900),
         )
+
+    # ---- 公网地址 ----
+    blocks.append({"kind": "heading", "title": "公网地址"})
+    blocks.append({"kind": "text", "content": PUBLIC_URL_TEXT.replace("\n", "  \n")})
 
     # ---- 风险提示 ----
     blocks.append({"kind": "heading", "title": "风险提示"})
