@@ -3527,7 +3527,13 @@ with catalyst_tab:
             "原油期货", str(selected_item.get("code")), collapsible=True
         )
 
-        _render_catalyst_score_group("原油", CATALYST_SCORE_GROUPS["原油"], catalyst_config)
+        _render_catalyst_score_group(
+            "原油",
+            CATALYST_SCORE_GROUPS["原油"],
+            catalyst_config,
+            alert_items=(CATALYST_SCORE_GROUPS["原油"][1],),
+            alert_codes=("600938",),
+        )
 
         st.subheader("人工事件记录（最近 20 条）")
         manual_events = events_for(selected_code)
