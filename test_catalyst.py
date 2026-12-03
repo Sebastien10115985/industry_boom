@@ -106,6 +106,27 @@ class AlertTests(unittest.TestCase):
             catalyst.append_alerts([dict(item)], path, keep=10)
             self.assertEqual(len(catalyst.load_alerts(path)), 1)
 
+    def test_append_alerts_keeps_recent_per_code(self):
+        def alert(alert_id: str, code: str, day: str) -> dict[str, object]:
+            return {
+                "id": alert_id,
+                "code": code,
+                "date": day,
+                "created_at": f"{day}T00:00:00+00:00",
+            }
+
+        items = [
+            alert("s1", "SC0", "2026-01-01"),
+            alert("s2", "SC0", "2026-01-02"),
+            alert("s3", "SC0", "2026-01-03"),
+            alert("c1", "CU0", "2026-01-04"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "alerts.json"
+            catalyst.append_alerts(items, path, keep=2)
+            saved = catalyst.load_alerts(path)
+        self.assertEqual({str(item["id"]) for item in saved}, {"s2", "s3", "c1"})
+
 
 class ConfigTests(unittest.TestCase):
     def test_multi_symbol_config_round_trip(self):

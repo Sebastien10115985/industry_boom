@@ -480,10 +480,23 @@ def append_alerts(
             continue
         merged.append(item)
         seen.add(str(item.get("id")))
-    merged.sort(key=lambda item: str(item.get("created_at", "")))
-    merged = merged[-max(1, int(keep)) :]
-    _atomic_write_json({"alerts": merged}, path)
-    return merged
+    # 按标的分别保留最近 keep 条，避免某个标的生成大量提示时把其它标的挤出缓存
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for item in merged:
+        grouped.setdefault(str(item.get("code", "")), []).append(item)
+    limited: list[dict[str, Any]] = []
+    limit = max(1, int(keep))
+    for items in grouped.values():
+        items.sort(
+            key=lambda item: (
+                str(item.get("created_at", "")),
+                str(item.get("date", "")),
+            )
+        )
+        limited.extend(items[-limit:])
+    limited.sort(key=lambda item: str(item.get("created_at", "")))
+    _atomic_write_json({"alerts": limited}, path)
+    return limited
 
 
 # ---- 分数曲线缓存：日线与参数指纹命中时直接读回，避免每次打开重算 ----
