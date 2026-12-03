@@ -91,6 +91,7 @@ from catalyst import (
     STATE_LABELS as CATALYST_STATE_LABELS,
     add_event,
     build_symbol_report,
+    compute_score,
     delete_event,
     events_for,
     fetch_finance_news,
@@ -3086,7 +3087,7 @@ with liquidity_tab:
             st.caption(MANUAL_IMPORT_NOTE)
 
 
-CATALYST_KLINE_GROUPS: dict[str, tuple[dict[str, str], ...]] = {
+CATALYST_SCORE_GROUPS: dict[str, tuple[dict[str, str], ...]] = {
     "原油": (
         {"code": "601857", "name": "中国石油", "source_symbol": "sh601857", "kind": "stock"},
         {"code": "600938", "name": "中国海油", "source_symbol": "sh600938", "kind": "stock"},
@@ -3104,71 +3105,51 @@ CATALYST_KLINE_GROUPS: dict[str, tuple[dict[str, str], ...]] = {
 }
 
 
-def _render_catalyst_kline(name: str, daily: pd.DataFrame) -> None:
-    """在消息催化页展示单个标的近 120 个交易日的日K线与成交量。"""
-    frame = daily.reset_index() if isinstance(daily.index, pd.DatetimeIndex) else daily.copy()
-    frame["date"] = pd.to_datetime(frame["date"], errors="coerce")
-    frame = frame.dropna(subset=["date"]).sort_values("date").tail(120).reset_index(drop=True)
-    if frame.empty:
-        st.info(f"{name} 暂无日线数据。")
+def _render_catalyst_score(name: str, daily: pd.DataFrame, config: CatalystConfig) -> None:
+    """按 SC0 同一算法展示滚动百分位映射后的 -100~100 分值曲线。"""
+    scored = compute_score(daily, config)
+    curve = scored.dropna(subset=["score"])[["date", "score", "state"]].copy()
+    if curve.empty:
+        st.info(f"{name} 暂无足够样本计算分值。")
         return
-    frame["ema20"] = frame["close"].ewm(span=20, adjust=False).mean()
-    latest = frame.iloc[-1]
-    previous = frame.iloc[-2] if len(frame) > 1 else None
-    change = None
-    if previous is not None and float(previous["close"]):
-        change = float(latest["close"]) / float(previous["close"]) - 1
-    st.metric(
-        f"{name} 最新收盘",
-        f"{float(latest['close']):,.2f}",
-        None if change is None else f"{change:+.2%}",
+    curve["state"] = curve["state"].map(CATALYST_STATE_LABELS).fillna(curve["state"])
+    latest = curve.iloc[-1]
+    st.metric(f"{name} 最新分值", f"{float(latest['score']):.1f}")
+    st.caption(
+        f"{latest['state']}；数据截至 {pd.Timestamp(latest['date']):%Y-%m-%d}。"
     )
-    base = alt.Chart(frame).encode(x=alt.X("date:T", title=None))
-    candle_range = base.mark_bar(size=4).encode(
-        y=alt.Y("low:Q", title=None, scale=alt.Scale(zero=False)),
-        y2="high:Q",
-    )
-    candle_body = base.mark_bar(size=3).encode(
-        y=alt.Y("open:Q", scale=alt.Scale(zero=False)),
-        y2="close:Q",
-        color=alt.condition(
-            alt.datum.close >= alt.datum.open,
-            alt.value("#e05a4e"),
-            alt.value("#3d9c5f"),
-        ),
-    )
-    ema_line = base.mark_line(color="#c98a1c", size=1.5).encode(
-        y=alt.Y("ema20:Q", scale=alt.Scale(zero=False)),
+    line = alt.Chart(curve).mark_line(color="#1f77b4", strokeWidth=1.5).encode(
+        x=alt.X("date:T", title=None),
+        y=alt.Y("score:Q", title="分值", scale=alt.Scale(domain=[-100, 100])),
         tooltip=[
             alt.Tooltip("date:T", title="日期"),
-            alt.Tooltip("ema20:Q", title="20日EMA", format=",.2f"),
+            alt.Tooltip("score:Q", title="分值", format=".1f"),
+            alt.Tooltip("state:N", title="状态"),
         ],
     )
-    price_chart = (candle_range + candle_body + ema_line).properties(
-        width="container", height=220
+    levels = pd.DataFrame(
+        {
+            "y": [
+                float(config.deep_bull),
+                float(config.bull),
+                float(config.bear),
+                float(config.deep_bear),
+            ]
+        }
     )
-    volume_chart = alt.Chart(frame).mark_bar(color="#9fb3c8").encode(
-        x=alt.X("date:T", title="日期"),
-        y=alt.Y("volume:Q", title="成交量"),
-        tooltip=[
-            alt.Tooltip("date:T", title="日期"),
-            alt.Tooltip("open:Q", title="开盘", format=",.2f"),
-            alt.Tooltip("high:Q", title="最高", format=",.2f"),
-            alt.Tooltip("low:Q", title="最低", format=",.2f"),
-            alt.Tooltip("close:Q", title="收盘", format=",.2f"),
-            alt.Tooltip("volume:Q", title="成交量", format=","),
-        ],
+    guides = alt.Chart(levels).mark_rule(strokeDash=[4, 3], color="#888888").encode(
+        y=alt.Y("y:Q", scale=alt.Scale(domain=[-100, 100]))
     )
-    st.altair_chart(
-        alt.vconcat(price_chart, volume_chart).resolve_scale(y="independent"),
-        width="stretch",
-    )
+    st.altair_chart((line + guides).properties(height=220), width="stretch")
 
 
-def _render_catalyst_kline_group(title: str, items: tuple[dict[str, str], ...]) -> None:
-    st.markdown(f"**{title}相关日K线**")
+def _render_catalyst_score_group(
+    title: str, items: tuple[dict[str, str], ...], config: CatalystConfig
+) -> None:
+    st.markdown(f"**{title}相关品种分值曲线**")
+    st.caption("算法与 SC0 一致：收盘价滚动分位 p → 200p−100，取值 −100~100。")
     refresh = st.button(
-        f"更新{title}日线", key=f"catalyst_kline_refresh_{title}", type="primary"
+        f"更新{title}日线", key=f"catalyst_score_refresh_{title}", type="primary"
     )
     columns = st.columns(len(items))
     for column, item in zip(columns, items):
@@ -3181,10 +3162,11 @@ def _render_catalyst_kline_group(title: str, items: tuple[dict[str, str], ...]) 
             if warning:
                 st.warning(warning)
             st.caption(f"来源：{source}")
-            _render_catalyst_kline(item["name"], daily)
+            _render_catalyst_score(item["name"], daily, config)
 
 
 with catalyst_tab:
+    catalyst_config = load_catalyst_config()
     oil_tab, copper_tab, lithium_tab = st.tabs(["原油", "铜", "锂"])
     with oil_tab:
         st.caption(
@@ -3192,8 +3174,6 @@ with catalyst_tab:
             "按价量规则生成做空/做多、深牛深熊观察、不再新高/新低与 3% 大涨大跌提示。"
             "政治、政策、地缘等事件由人工判断，本页不检索、不解读此类内容。"
         )
-
-        catalyst_config = load_catalyst_config()
 
         with st.expander("参数设置（独立于宽基牛熊参数）", expanded=False):
             st.caption(
@@ -3418,7 +3398,7 @@ with catalyst_tab:
                 )
                 st.altair_chart((line + guides).properties(height=320), width="stretch")
 
-        _render_catalyst_kline_group("原油", CATALYST_KLINE_GROUPS["原油"])
+        _render_catalyst_score_group("原油", CATALYST_SCORE_GROUPS["原油"], catalyst_config)
 
         st.subheader("价量提示（最近 30 条）")
         all_alerts = [
@@ -3542,10 +3522,10 @@ with catalyst_tab:
 
 
     with copper_tab:
-        _render_catalyst_kline_group("铜", CATALYST_KLINE_GROUPS["铜"])
+        _render_catalyst_score_group("铜", CATALYST_SCORE_GROUPS["铜"], catalyst_config)
 
     with lithium_tab:
-        _render_catalyst_kline_group("锂", CATALYST_KLINE_GROUPS["锂"])
+        _render_catalyst_score_group("锂", CATALYST_SCORE_GROUPS["锂"], catalyst_config)
 
 with detail_tab:
     st.caption(
