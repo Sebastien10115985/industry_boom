@@ -3185,6 +3185,43 @@ def _catalyst_state_guides(config: CatalystConfig) -> alt.Chart:
     )
 
 
+def _render_catalyst_alerts(label: str, code: str) -> None:
+    st.subheader(f"{label}价量提示（最近30条）")
+    all_alerts = [
+        alert for alert in load_alerts() if str(alert.get("code")) == str(code)
+    ]
+    all_alerts.sort(key=lambda item: str(item.get("date", "")))
+    recent_alerts = list(reversed(all_alerts[-30:]))
+    if not recent_alerts:
+        st.info("当前还没有触发价量提示。")
+        return
+    alert_frame = pd.DataFrame(recent_alerts)
+    alert_frame["方向"] = alert_frame["side"].map({"LONG": "做多", "SHORT": "做空"})
+    alert_frame = alert_frame.rename(
+        columns={
+            "date": "日期",
+            "code": "标的",
+            "kind": "规则",
+            "level": "级别",
+            "state": "状态",
+            "score": "分数",
+            "close": "收盘",
+            "change_pct": "涨跌%",
+            "drawdown_pct": "回撤%",
+            "rally_pct": "涨幅%",
+            "streak": "连续日",
+            "message": "提示",
+            "catalyst_confirmed": "人工确认",
+        }
+    )
+    alert_columns = [
+        "日期", "标的", "方向", "级别", "规则", "状态", "分数", "收盘",
+        "涨跌%", "回撤%", "涨幅%", "连续日", "人工确认", "提示",
+    ]
+    st.dataframe(alert_frame[alert_columns], width="stretch", hide_index=True)
+    st.caption("提示只依据价量规则生成；“人工确认”列预留给事件催化的人工判断，本模块不填写。")
+
+
 def _render_catalyst_score(name: str, daily: pd.DataFrame, config: CatalystConfig) -> None:
     """按 SC0 同一算法展示滚动百分位映射后的 -100~100 分值曲线。"""
     scored = compute_score(daily, config)
@@ -3222,6 +3259,14 @@ def _render_catalyst_score_group(
     refresh = st.button(
         f"更新{title}日线", key=f"catalyst_score_refresh_{title}", type="primary"
     )
+    future_item = next(
+        (item for item in items if str(item.get("kind")) == "futures"), None
+    )
+    if future_item is not None:
+        try:
+            build_symbol_report(future_item, config, force_refresh=refresh)
+        except Exception as exc:
+            st.error(f"{future_item['name']} 价量提示重算失败：{exc}")
     for index, item in enumerate(items):
         if index:
             st.divider()
@@ -3464,56 +3509,7 @@ with catalyst_tab:
 
         _render_catalyst_score_group("原油", CATALYST_SCORE_GROUPS["原油"], catalyst_config)
 
-        st.subheader("价量提示（最近 30 条）")
-        all_alerts = [
-            alert
-            for alert in load_alerts()
-            if alert.get("code") == str(selected_item.get("code"))
-        ]
-        all_alerts.sort(key=lambda item: str(item.get("date", "")))
-        recent_alerts = list(reversed(all_alerts[-30:]))
-        if not recent_alerts:
-            st.info("当前还没有触发价量提示。")
-        else:
-            alert_frame = pd.DataFrame(recent_alerts)
-            alert_frame["方向"] = alert_frame["side"].map({"LONG": "做多", "SHORT": "做空"})
-            alert_frame = alert_frame.rename(
-                columns={
-                    "date": "日期",
-                    "code": "标的",
-                    "kind": "规则",
-                    "level": "级别",
-                    "state": "状态",
-                    "score": "分数",
-                    "close": "收盘",
-                    "change_pct": "涨跌%",
-                    "drawdown_pct": "回撤%",
-                    "rally_pct": "涨幅%",
-                    "streak": "连续日",
-                    "message": "提示",
-                    "catalyst_confirmed": "人工确认",
-                }
-            )
-            alert_columns = [
-                "日期",
-                "标的",
-                "方向",
-                "级别",
-                "规则",
-                "状态",
-                "分数",
-                "收盘",
-                "涨跌%",
-                "回撤%",
-                "涨幅%",
-                "连续日",
-                "人工确认",
-                "提示",
-            ]
-            st.dataframe(
-                alert_frame[alert_columns], width="stretch", hide_index=True
-            )
-            st.caption("提示只依据价量规则生成；“人工确认”列预留给事件催化的人工判断，本模块不填写。")
+        _render_catalyst_alerts("原油期货", str(selected_item.get("code")))
 
         st.subheader("人工事件记录（最近 20 条）")
         manual_events = events_for(selected_code)
@@ -3587,9 +3583,11 @@ with catalyst_tab:
 
     with copper_tab:
         _render_catalyst_score_group("铜", CATALYST_SCORE_GROUPS["铜"], catalyst_config)
+        _render_catalyst_alerts("沪铜", "CU0")
 
     with lithium_tab:
         _render_catalyst_score_group("锂", CATALYST_SCORE_GROUPS["锂"], catalyst_config)
+        _render_catalyst_alerts("碳酸锂期货", "LC0")
 
 with detail_tab:
     st.caption(
