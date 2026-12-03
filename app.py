@@ -3268,6 +3268,7 @@ def _render_catalyst_score_group(
     config: CatalystConfig,
     *,
     alert_items: tuple[dict[str, str], ...] = (),
+    alert_codes: tuple[str, ...] = (),
 ) -> None:
     st.markdown(f"**{title}相关品种分值曲线**")
     st.caption("算法与 SC0 一致：收盘价滚动分位 p → 200p−100，取值 −100~100。")
@@ -3279,6 +3280,7 @@ def _render_catalyst_score_group(
             build_symbol_report(item, config, force_refresh=refresh)
         except Exception as exc:
             st.error(f"{item['name']} 价量提示重算失败：{exc}")
+    alert_code_set = {str(code) for code in alert_codes}
     for index, item in enumerate(items):
         if index:
             st.divider()
@@ -3291,6 +3293,8 @@ def _render_catalyst_score_group(
             st.warning(warning)
         st.caption(f"来源：{source}")
         _render_catalyst_score(item["name"], daily, config)
+        if str(item["code"]) in alert_code_set:
+            _render_catalyst_alerts(item["name"], str(item["code"]), collapsible=True)
 
 
 with catalyst_tab:
@@ -3601,9 +3605,8 @@ with catalyst_tab:
             CATALYST_SCORE_GROUPS["铜"],
             catalyst_config,
             alert_items=CATALYST_SCORE_GROUPS["铜"][:2],
+            alert_codes=("CU0", "601899"),
         )
-        _render_catalyst_alerts("沪铜", "CU0")
-        _render_catalyst_alerts("紫金矿业", "601899")
 
     with lithium_tab:
         _render_catalyst_score_group(
@@ -3611,10 +3614,8 @@ with catalyst_tab:
             CATALYST_SCORE_GROUPS["锂"],
             catalyst_config,
             alert_items=CATALYST_SCORE_GROUPS["锂"][:3],
+            alert_codes=("LC0", "300750", "300274"),
         )
-        _render_catalyst_alerts("碳酸锂期货", "LC0")
-        _render_catalyst_alerts("宁德时代", "300750")
-        _render_catalyst_alerts("阳光电源", "300274")
 
 with detail_tab:
     st.caption(
