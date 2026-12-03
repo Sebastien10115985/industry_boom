@@ -106,5 +106,76 @@ class WechatExportTests(unittest.TestCase):
             self.assertTrue(content.startswith(f"# {Path(markdown_name).stem}"))
 
 
+    def test_daily_cache_status_uses_previous_business_day(self):
+        monday = date(2026, 12, 7)
+        self.assertEqual(wechat_export.previous_business_day(monday), date(2026, 12, 4))
+        self.assertEqual(wechat_export.previous_business_day(date(2026, 12, 5)), date(2026, 12, 4))
+        stale, detail = wechat_export.daily_cache_status("2026-12-03", today=monday)
+        self.assertTrue(stale)
+        self.assertIn("2026-12-04", detail)
+        stale, _ = wechat_export.daily_cache_status(pd.Timestamp("2026-12-04"), today=monday)
+        self.assertFalse(stale)
+
+    def test_monthly_cache_status_respects_release_day(self):
+        late_day = date(2026, 12, 20)
+        self.assertEqual(
+            wechat_export.expected_report_month(late_day, release_day=18), "2026-11"
+        )
+        stale, detail = wechat_export.monthly_cache_status(
+            "2026-10", release_day=18, today=late_day
+        )
+        self.assertTrue(stale)
+        self.assertIn("2026-11", detail)
+        stale, _ = wechat_export.monthly_cache_status(
+            "2026-11-01", release_day=18, today=late_day
+        )
+        self.assertFalse(stale)
+        stale, _ = wechat_export.monthly_cache_status(
+            "2026-10", release_day=18, today=date(2026, 12, 3)
+        )
+        self.assertFalse(stale)
+
+    def test_refresh_stale_sources_updates_only_stale_and_continues_on_failure(self):
+        day = date(2026, 12, 7)
+        state = {"latest": "2026-12-03"}
+        calls: list[str] = []
+
+        def stale_check():
+            return wechat_export.daily_cache_status(state["latest"], today=day)
+
+        def update_a():
+            calls.append("A")
+            state["latest"] = "2026-12-04"
+
+        def update_c():
+            calls.append("C")
+            raise RuntimeError("网络失败")
+
+        sources = [
+            {"name": "A", "check": stale_check, "update": update_a},
+            {"name": "B", "check": lambda: (False, "本地截至 2026-12-04"), "update": lambda: calls.append("B")},
+            {"name": "C", "check": lambda: (True, "本地无缓存"), "update": update_c},
+        ]
+        results = wechat_export.refresh_stale_sources(sources)
+        self.assertEqual(calls, ["A", "C"])
+        self.assertEqual([item["status"] for item in results], ["updated", "current", "failed"])
+        self.assertIn("更新后：本地截至 2026-12-04", results[0]["detail"])
+        self.assertIn("沿用缓存", results[2]["detail"])
+        self.assertIn("网络失败", results[2]["detail"])
+
+
+    def test_refresh_marks_still_stale_source_as_attempted(self):
+        sources = [
+            {
+                "name": "仍滞后",
+                "check": lambda: (True, "本地截至 2026-11-27"),
+                "update": lambda: None,
+            }
+        ]
+        results = wechat_export.refresh_stale_sources(sources)
+        self.assertEqual(results[0]["status"], "updated_stale")
+        self.assertIn("仍未到最新周期", results[0]["detail"])
+
+
 if __name__ == "__main__":
     unittest.main()

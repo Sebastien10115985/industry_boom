@@ -118,10 +118,13 @@ from prosperity import (
 )
 from admin_auth import verify_admin_key
 from wechat_export import (
+    daily_cache_status,
     dated_folder_name,
     dated_markdown_name,
     export_blocks as export_wechat_blocks,
+    monthly_cache_status,
     prepare_chart,
+    refresh_stale_sources,
 )
 from prosperity_mapping import mapped_industry_ids
 from ranking import MODEL_SPECS, model_weight_table, prepare_growth_metrics, score_snapshot, select_snapshot
@@ -4405,6 +4408,79 @@ with method_tab:
     )
 
 
+def _export_preflight_sources() -> list[dict[str, str]]:
+    """导出前逐源核对缓存是否已到最新周期，未到则调用既有更新函数补一次。"""
+    today = date.today()
+
+    def regime_check() -> tuple[bool, str]:
+        report = load_cached_report() or {}
+        latest = report.get("latest") or {}
+        return daily_cache_status(latest.get("date"), today=today)
+
+    def if_check() -> tuple[bool, str]:
+        frame = load_if_daily()
+        latest = frame["date"].max() if not frame.empty else None
+        return daily_cache_status(latest, today=today)
+
+    def nbs_check() -> tuple[bool, str]:
+        frame = load_history()
+        latest = frame["month"].max() if not frame.empty else None
+        return monthly_cache_status(latest, release_day=15, today=today)
+
+    def customs_check() -> tuple[bool, str]:
+        frame = load_customs()
+        latest = frame["month"].max() if not frame.empty else None
+        return monthly_cache_status(latest, release_day=18, today=today)
+
+    def liquidity_check() -> tuple[bool, str]:
+        stale_notes: list[str] = []
+        fresh_notes: list[str] = []
+        for metric_id, spec in SOURCE_REGISTRY.items():
+            frame = load_cached_metric(metric_id)
+            latest = frame["date"].max() if not frame.empty else None
+            if str(spec.get("frequency", "")).startswith("月"):
+                stale, note = monthly_cache_status(latest, release_day=10, today=today)
+            else:
+                stale, note = daily_cache_status(latest, today=today)
+            label = METRIC_LABELS.get(metric_id, metric_id)
+            if stale:
+                stale_notes.append(f"{label}：{note}")
+            else:
+                fresh_notes.append(label)
+        if stale_notes:
+            return True, "、".join(stale_notes)
+        return False, f"{len(fresh_notes)} 项流动性指标均已覆盖最新周期"
+
+    sources = [
+        {
+            "name": "五宽基指数日线与牛熊估算",
+            "check": regime_check,
+            "update": lambda: compute_or_cached_report(force_refresh=True),
+        },
+        {
+            "name": "中金所 IF 主力连续日线",
+            "check": if_check,
+            "update": lambda: update_if_daily(months=3),
+        },
+        {
+            "name": "国家统计局月度景气数据",
+            "check": nbs_check,
+            "update": lambda: update_history(months=6),
+        },
+        {
+            "name": "海关总署重点出口商品量值",
+            "check": customs_check,
+            "update": lambda: update_customs(months=13),
+        },
+        {
+            "name": "流动性指标（DR007/国债/两融/M1M2/社融）",
+            "check": liquidity_check,
+            "update": lambda: update_liquidity_cache(),
+        },
+    ]
+    return refresh_stale_sources(sources)
+
+
 def _export_wechat_content() -> dict[str, Any]:
     """把已选定的内容按日期归档导出到 data/export/wechat/gzhYYYYMMDD/。"""
     blocks: list[dict[str, Any]] = []
@@ -4651,6 +4727,22 @@ with st.sidebar:
     if st.session_state.get("is_admin", False):
         st.divider()
         if st.button("输出公众号内容", key="wechat_export_button", width="stretch", type="primary"):
+            with st.spinner("正在核对并补齐导出数据…"):
+                st.session_state["wechat_export_preflight"] = _export_preflight_sources()
+            st.rerun()
+
+        preflight = st.session_state.pop("wechat_export_preflight", None)
+        if preflight is not None:
+            status_labels = {
+                "current": "最新",
+                "updated": "已补更",
+                "updated_stale": "已尝试补更",
+                "failed": "失败",
+            }
+            with st.expander("导出前数据校验", expanded=False):
+                for item in preflight:
+                    label = status_labels.get(item["status"], item["status"])
+                    st.caption(f"[{label}] {item['name']}：{item['detail']}")
             with st.spinner("正在生成 Markdown 与图片…"):
                 try:
                     export_result = _export_wechat_content()

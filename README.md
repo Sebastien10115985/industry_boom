@@ -345,6 +345,27 @@ python -c "from regime_provider import compute_or_cached_report; print(compute_o
 
 相关模块：`catalyst.py`（日线采集、分位评分、状态判定、提示生成、关键词与人工事件存储、通用财经快讯获取）、`test_catalyst.py`（单元测试）。
 
+## 数据源与官方更新周期
+
+下表按当前实际拉取的数据源列出官方常见更新节奏。具体发布时间会受节假日、口径调整或官网改版影响，程序按缓存中的最新日期/月份判断是否已到应有周期；遇到尚未发布的情况会保留现有缓存并在页面提示。
+
+| 数据源 | 官方更新周期 | 项目中的更新入口 |
+| --- | --- | --- |
+| 巨潮资讯正式定期报告（年报/半年报/一季报/三季报） | 每年 4 期，披露高峰在 4 月底、8 月底、10 月底 | `industry_pipeline.sync_industry_reports()`、`disclosure_pipeline.sync_official_reports()` |
+| 申万三级行业成分 | 静态快照 `SNAPSHOT_DATE = "2026-11-12"`；官方指数成分通常半年调整，另有临时调整 | `tools/freeze_sw_constituents.py` 手动刷新快照 |
+| 国家统计局规模以上工业增加值、利润总额与营业收入 | 月度；增加值多在次月中旬，利润多在次月下旬 | `nbs_provider.update_history()` |
+| 海关总署重点出口商品量值 | 月度公报，通常在次月 18 日前后 | `customs_provider.update_customs()` |
+| 中金所 IF 主力连续日线 | 交易日每日，官网按月发布历史数据包 | `cffex_provider.update_if_daily()` |
+| FDR007（银行间存款 7 天回购定盘利率） | 交易日每日，约 11:30 发布 | `liquidity_sources.update_liquidity_cache()` |
+| 两融余额、十年期国债收益率 | 交易日每日，收盘后更新 | `liquidity_sources.update_liquidity_cache()` |
+| M1/M2、社融存量与存量同比 | 月度，通常在次月 10 日前后 | `liquidity_sources.update_liquidity_cache()` |
+| 五个宽基指数日线（上证50、沪深300、中证500、创业板指、科创50） | 交易日每日 | `regime_provider.compute_or_cached_report(force_refresh=True)` |
+| 消息催化期货/股票日线 | 交易日每日 | `catalyst.build_symbol_report()`、`load_or_fetch_daily()` |
+| 个股市值行情 | 行情快照，项目按最大 1 天陈旧度使用 | `market_cap_provider.sync_market_caps()` |
+| 财经快讯 | 7×24 滚动；页面手动获取，不进入导出，也不做自动解读 | `catalyst.fetch_finance_news()` |
+
+管理员点击「输出公众号内容」时，会先逐源核对导出涉及的五宽基指数、IF 日线、国家统计局景气、海关商品量值和流动性指标：日频数据至少覆盖最近一个工作日，月频数据覆盖按官方通常发布日推算的最新月份；未到最新周期的源会调用现有更新函数补一次。单个源校验或更新失败时继续使用缓存，不阻断导出，校验结果会展示在侧边栏「导出前数据校验」中。
+
 ## 公众号内容导出（管理员）
 
 管理员登录后，侧边栏出现「输出公众号内容」按钮。点击后按当天日期归档到 `data/export/wechat/gzhYYYYMMDD/`：

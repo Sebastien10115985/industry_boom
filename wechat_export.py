@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,116 @@ def dated_folder_name(day: date | None = None) -> str:
 def dated_markdown_name(day: date | None = None) -> str:
     """带日期的 Markdown 文件名。"""
     return f"{MARKDOWN_PREFIX}-{(day or date.today()).strftime('%Y%m%d')}.md"
+
+
+def previous_business_day(day: date | None = None) -> date:
+    """返回今天之前最近一个工作日（仅排除周末，法定假日由更新函数自行处理）。"""
+    cursor = (day or date.today()) - timedelta(days=1)
+    while cursor.weekday() >= 5:
+        cursor -= timedelta(days=1)
+    return cursor
+
+
+def expected_report_month(day: date | None = None, *, release_day: int = 10) -> str:
+    """按官方通常发布日推算应已发布的最新月份，如 YYYY-MM。"""
+    today = day or date.today()
+    first = today.replace(day=1)
+    latest = first - timedelta(days=1)
+    if today.day < release_day:
+        latest = latest.replace(day=1) - timedelta(days=1)
+    return latest.strftime("%Y-%m")
+
+
+def _latest_day_text(value: Any) -> str:
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return ""
+    try:
+        stamp = pd.Timestamp(value)
+    except (TypeError, ValueError):
+        return ""
+    return "" if pd.isna(stamp) else stamp.date().isoformat()
+
+
+def _latest_month_text(value: Any) -> str:
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return ""
+    match = re.search(r"(\d{4})-(\d{1,2})", str(value))
+    return f"{match.group(1)}-{int(match.group(2)):02d}" if match else ""
+
+
+def daily_cache_status(latest: Any, *, today: date | None = None) -> tuple[bool, str]:
+    """日频缓存是否至少覆盖最后一个工作日；返回 (是否陈旧, 说明)。"""
+    expected = previous_business_day(today).isoformat()
+    current = _latest_day_text(latest)
+    if not current:
+        return True, f"本地无缓存，应至少至 {expected}"
+    if current < expected:
+        return True, f"本地截至 {current}，应至少至 {expected}"
+    return False, f"本地截至 {current}"
+
+
+def monthly_cache_status(
+    latest: Any, *, release_day: int = 10, today: date | None = None
+) -> tuple[bool, str]:
+    """月频缓存是否覆盖官方通常已发布的最新月份；返回 (是否陈旧, 说明)。"""
+    expected = expected_report_month(today, release_day=release_day)
+    current = _latest_month_text(latest)
+    if not current:
+        return True, f"本地无缓存，应至少至 {expected}"
+    if current < expected:
+        return True, f"本地截至 {current}，应至少至 {expected}"
+    return False, f"本地截至 {current}"
+
+
+def refresh_stale_sources(sources: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """逐源校验，只对陈旧数据调用更新函数；单个源失败不影响其它源。
+
+    每个 source 需提供 ``name``、``check``（返回 ``(是否陈旧, 说明)``），
+    陈旧时还需提供 ``update``。返回结果中的 ``status`` 为
+    ``current`` / ``updated`` / ``updated_stale`` / ``failed``。
+    """
+    results: list[dict[str, str]] = []
+    for source in sources:
+        name = str(source.get("name", "未命名数据源"))
+        try:
+            stale, detail = source["check"]()
+        except Exception as exc:  # noqa: BLE001 - 校验失败不能阻断导出
+            results.append(
+                {"name": name, "status": "failed", "detail": f"校验失败（沿用缓存）：{exc}"}
+            )
+            continue
+        if not stale:
+            results.append({"name": name, "status": "current", "detail": str(detail)})
+            continue
+        update = source.get("update")
+        if update is None:
+            results.append(
+                {"name": name, "status": "failed", "detail": f"{detail}；未提供更新方法，沿用缓存"}
+            )
+            continue
+        try:
+            update()
+        except Exception as exc:  # noqa: BLE001 - 单个源失败不能阻断导出
+            results.append(
+                {"name": name, "status": "failed", "detail": f"{detail}；更新失败（沿用缓存）：{exc}"}
+            )
+            continue
+        try:
+            still_stale, after_detail = source["check"]()
+        except Exception as exc:  # noqa: BLE001
+            results.append(
+                {"name": name, "status": "updated", "detail": f"{detail}；已更新，复核失败：{exc}"}
+            )
+            continue
+        suffix = "（更新后仍未到最新周期）" if still_stale else ""
+        results.append(
+            {
+                "name": name,
+                "status": "updated_stale" if still_stale else "updated",
+                "detail": f"{detail}；更新后：{after_detail}{suffix}",
+            }
+        )
+    return results
 
 
 def safe_filename(name: str) -> str:
