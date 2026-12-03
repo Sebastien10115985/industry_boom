@@ -38,6 +38,8 @@ DEFAULT_SYMBOLS: list[dict[str, str]] = [
 # 默认关键词只覆盖供需、库存、价格与宏观数据口径，不含政治/政策/地缘类词。
 DEFAULT_KEYWORDS: dict[str, list[str]] = {
     "SC0": ["原油库存", "炼厂开工率", "美国产量", "美元指数", "全球需求", "成品油裂解价差"],
+    "CU0": ["铜库存", "铜精矿", "冶炼厂开工", "沪铜", "铜价", "电网投资"],
+    "LC0": ["碳酸锂", "锂矿", "锂盐", "动力电池", "新能源车", "储能需求"],
 }
 
 DAILY_COLUMNS = ["date", "open", "high", "low", "close", "volume", "hold", "settle"]
@@ -774,10 +776,10 @@ def fetch_finance_news(
     fetcher: Callable[[], pd.DataFrame] | None = None,
     keyword_json_path: str | Path = "", # 相对路径，根目录
 ) -> list[dict[str, Any]]:
-    """手动拉取最新通用财经快讯。
+    """手动拉取财经快讯，可按关键词 JSON 过滤标题与摘要。
 
-    只取 akshare ``stock_info_global_em`` 的原始字段，不按用户关键词过滤，
-    不调用 AI、不做摘要、不做情绪或事件判断。
+    只取 akshare ``stock_info_global_em`` 的原始字段；不调用 AI、不做摘要、
+    不做情绪或事件判断。关键词只用于本地文本匹配，且仅在手动点击按钮时生效。
     """
     if fetcher is None:
         try:

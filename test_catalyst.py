@@ -283,6 +283,24 @@ class FinanceNewsTests(unittest.TestCase):
         self.assertEqual(items[0]["time"], "2026-12-01 10:14:00")
         self.assertEqual(set(items[0]), {"time", "title", "summary", "link"})
 
+    def test_fetch_finance_news_filters_by_keywords(self):
+        raw = pd.DataFrame(
+            {
+                "标题": ["铜价上涨", "原油回落"],
+                "摘要": ["库存下降", "需求走弱"],
+                "发布时间": ["2026-12-01 10:00:00", "2026-12-01 09:00:00"],
+                "链接": ["https://example.com/1", "https://example.com/2"],
+            }
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "keywords.json"
+            path.write_text(json.dumps({"keywords": ["铜价"]}), encoding="utf-8")
+            items = catalyst.fetch_finance_news(
+                limit=50, fetcher=lambda: raw, keyword_json_path=path
+            )
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["title"], "铜价上涨")
+
     def test_fetch_finance_news_rejects_unexpected_columns(self):
         with self.assertRaises(catalyst.CatalystError):
             catalyst.fetch_finance_news(fetcher=lambda: pd.DataFrame({"a": [1]}))

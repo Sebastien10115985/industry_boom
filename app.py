@@ -89,13 +89,11 @@ from bull_bear.scoring import STATE_LABELS
 from catalyst import (
     CatalystConfig,
     STATE_LABELS as CATALYST_STATE_LABELS,
-    add_event,
     build_symbol_report,
     compute_score,
-    delete_event,
-    events_for,
     fetch_finance_news,
     keywords_for,
+    keywords_path,
     load_alerts,
     load_config as load_catalyst_config,
     load_or_fetch_daily,
@@ -3233,6 +3231,64 @@ def _render_catalyst_alerts(
         st.caption("提示只依据价量规则生成；“人工确认”列预留给事件催化的人工判断，本模块不填写。")
 
 
+def _render_catalyst_news_panel(
+    code: str, label: str, *, limit: int = 50, button_label: str | None = None
+) -> None:
+    """按板块展示关键词编辑与手动财经快讯，关键词只在点击按钮时用于本地筛选。"""
+    code = str(code)
+    with st.expander("事件关键词（人工检索备忘）", expanded=False):
+        st.caption(
+            "关键词按板块保存在 `data/catalyst/keywords/<代码>.json`；"
+            "只在点击下面的快讯按钮时用于本地文本筛选，不联网检索、不调用 AI、不摘要、不解读。"
+        )
+        current_keywords = keywords_for(code)
+        keyword_text = st.text_area(
+            "关键词（每行一个）",
+            value="\n".join(current_keywords),
+            height=120,
+            key=f"catalyst_keyword_text_{code}",
+        )
+        if st.button("保存关键词", key=f"catalyst_save_keywords_{code}", type="primary"):
+            try:
+                saved_keywords = save_keywords_for(code, keyword_text)
+                st.success(f"已保存 {len(saved_keywords)} 个关键词。")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"关键词保存失败：{exc}")
+        st.caption("当前关键词：" + ("、".join(current_keywords) if current_keywords else "暂无"))
+
+    st.subheader(f"{label}财经快讯（手动获取）")
+    st.caption(
+        f"点击按钮从 akshare 拉取最多 {limit} 条快讯，按上方关键词筛选后展示原文；"
+        "不调用 AI、不摘要、不解读。"
+    )
+    if st.button(
+        button_label or f"获取{label}相关最新财经快讯",
+        key=f"catalyst_fetch_news_{code}",
+        type="primary",
+    ):
+        with st.spinner("正在获取财经快讯…"):
+            try:
+                st.session_state[f"catalyst_news_{code}"] = fetch_finance_news(
+                    limit, keyword_json_path=keywords_path(code)
+                )
+            except Exception as exc:
+                st.error(f"获取失败：{exc}")
+    news_items = st.session_state.get(f"catalyst_news_{code}", [])
+    if news_items:
+        news_frame = pd.DataFrame(news_items).rename(
+            columns={"time": "发布时间", "title": "标题", "summary": "摘要", "link": "链接"}
+        )
+        st.dataframe(
+            news_frame,
+            column_config={"链接": st.column_config.LinkColumn("链接")},
+            width="stretch",
+            hide_index=True,
+        )
+    else:
+        st.caption("尚未获取快讯。")
+
+
 def _render_catalyst_score(name: str, daily: pd.DataFrame, config: CatalystConfig) -> None:
     """按 SC0 同一算法展示滚动百分位映射后的 -100~100 分值曲线。"""
     scored = compute_score(daily, config)
@@ -3385,84 +3441,8 @@ with catalyst_tab:
                 except Exception as exc:
                     st.error(f"参数保存失败：{exc}")
 
-        symbols = catalyst_config.symbols
-        symbol_labels = [f"{item.get('name', item['code'])}（{item['code']}）" for item in symbols]
-        selected_symbol = st.selectbox(
-            "标的",
-            options=list(range(len(symbols))),
-            format_func=lambda index: symbol_labels[index],
-            key="catalyst_symbol",
-        )
-        selected_item = symbols[int(selected_symbol)]
-        selected_code = str(selected_item.get("code"))
-        st.caption("更多标的可在 `config/catalyst.json` 的 `symbols` 中追加代码与名称。")
-
-        with st.expander("事件关键词（人工检索备忘）", expanded=False):
-            st.caption(
-                "关键词按标的保存在 `data/catalyst/keywords/<代码>.json` 并随仓库分发，"
-                "供你人工检索时参考；系统不会据此联网搜索、调用 AI 或做摘要判断。"
-            )
-            current_keywords = keywords_for(selected_code)
-            keyword_text = st.text_area(
-                "关键词（每行一个）",
-                value="\n".join(current_keywords),
-                height=130,
-                key=f"catalyst_keyword_text_{selected_code}",
-            )
-            if st.button("保存关键词", key=f"catalyst_save_keywords_{selected_code}", type="primary"):
-                try:
-                    saved_keywords = save_keywords_for(selected_code, keyword_text)
-                    st.success(f"已保存 {len(saved_keywords)} 个关键词。")
-                    st.rerun()
-                except Exception as exc:
-                    st.error(f"关键词保存失败：{exc}")
-            st.caption("当前关键词：" + ("、".join(current_keywords) if current_keywords else "暂无"))
-
-        with st.expander("人工事件记录", expanded=False):
-            st.caption(
-                "由你自行检索并判断后填写；系统只存储和展示，不联网、不检索、不解读。"
-            )
-            with st.form(key=f"catalyst_event_form_{selected_code}"):
-                event_date = st.date_input(
-                    "事件日期",
-                    value=date.today(),
-                    max_value=date(2100, 12, 31),
-                    key=f"catalyst_event_date_{selected_code}",
-                )
-                event_title = st.text_input(
-                    "标题/摘要", key=f"catalyst_event_title_{selected_code}"
-                )
-                event_link = st.text_input(
-                    "链接（可选）", key=f"catalyst_event_link_{selected_code}"
-                )
-                event_direction = st.selectbox(
-                    "方向",
-                    options=["中性", "利多", "利空"],
-                    key=f"catalyst_event_direction_{selected_code}",
-                )
-                event_confirmed = st.checkbox(
-                    "作为确认催化", key=f"catalyst_event_confirmed_{selected_code}"
-                )
-                event_note = st.text_area(
-                    "备注（可选）", height=60, key=f"catalyst_event_note_{selected_code}"
-                )
-                if st.form_submit_button("保存事件"):
-                    try:
-                        add_event(
-                            {
-                                "code": selected_code,
-                                "date": event_date,
-                                "title": event_title,
-                                "link": event_link,
-                                "direction": event_direction,
-                                "catalyst_confirmed": event_confirmed,
-                                "note": event_note,
-                            }
-                        )
-                        st.success("事件已保存。")
-                        st.rerun()
-                    except Exception as exc:
-                        st.error(f"事件保存失败：{exc}")
+        selected_item = catalyst_config.symbol_by_code("SC0")
+        selected_code = "SC0"
 
         update_col, _ = st.columns([1, 4])
         if update_col.button("更新日线并重算", key="catalyst_update", type="primary"):
@@ -3484,6 +3464,7 @@ with catalyst_tab:
                 catalyst_report = None
 
         if catalyst_report is not None and catalyst_report.get("latest"):
+            st.markdown(f"**{selected_item.get('name', selected_code)}（{selected_code}）**")
             latest = catalyst_report["latest"]
             if latest.get("warning"):
                 st.warning(latest["warning"])
@@ -3535,74 +3516,9 @@ with catalyst_tab:
             alert_codes=("600938",),
         )
 
-        st.subheader("人工事件记录（最近 20 条）")
-        manual_events = events_for(selected_code)
-        if not manual_events:
-            st.info("还没有人工事件记录。可在上方「人工事件记录」中填写。")
-        else:
-            event_frame = pd.DataFrame(list(reversed(manual_events[-20:])))
-            event_frame = event_frame.rename(
-                columns={
-                    "date": "日期",
-                    "direction": "方向",
-                    "catalyst_confirmed": "确认催化",
-                    "title": "标题/摘要",
-                    "link": "链接",
-                    "note": "备注",
-                }
-            )
-            event_frame = event_frame[
-                ["日期", "方向", "确认催化", "标题/摘要", "链接", "备注"]
-            ]
-            st.dataframe(
-                event_frame,
-                column_config={"链接": st.column_config.LinkColumn("链接")},
-                width="stretch",
-                hide_index=True,
-            )
-            with st.popover("删除事件记录"):
-                event_map = {str(item.get("id")): item for item in manual_events}
-                target_id = st.selectbox(
-                    "选择要删除的记录",
-                    options=list(event_map),
-                    format_func=lambda item_id: (
-                        f"{event_map[item_id].get('date', '')} "
-                        f"{str(event_map[item_id].get('title', ''))[:40]}"
-                    ),
-                )
-                if st.button("删除", key="catalyst_delete_event", type="primary"):
-                    if delete_event(target_id):
-                        st.success("记录已删除。")
-                        st.rerun()
-                    st.error("未找到该记录。")
-
-        st.subheader("财经快讯（手动获取）")
-        st.caption(
-            "点击按钮从 akshare 拉取最新 10 条通用财经快讯。"
-            "本功能不按上面的关键词过滤，不调用 AI，不摘要、不解读，只作原文展示。"
+        _render_catalyst_news_panel(
+            "SC0", "原油", limit=50, button_label="获取原油相关最新财经快讯"
         )
-        if st.button("获取最新10条财经快讯", key="catalyst_fetch_news", type="primary"):
-            with st.spinner("正在获取财经快讯…"):
-                try:
-                    st.session_state["catalyst_news"] = fetch_finance_news(10, keyword_json_path="./data/catalyst/keywords/SC0.json")
-                except Exception as exc:
-                    st.error(f"获取失败：{exc}")
-        news_items = st.session_state.get("catalyst_news", [])
-        if news_items:
-            news_frame = pd.DataFrame(news_items).rename(
-                columns={
-                    "time": "发布时间",
-                    "title": "标题",
-                    "summary": "摘要",
-                    "link": "链接",
-                }
-            )
-            st.dataframe(
-                news_frame,
-                column_config={"链接": st.column_config.LinkColumn("链接")},
-                width="stretch",
-                hide_index=True,
-            )
 
 
     with copper_tab:
@@ -3613,6 +3529,7 @@ with catalyst_tab:
             alert_items=CATALYST_SCORE_GROUPS["铜"][:2],
             alert_codes=("CU0", "601899"),
         )
+        _render_catalyst_news_panel("CU0", "铜", limit=50)
 
     with lithium_tab:
         _render_catalyst_score_group(
@@ -3622,6 +3539,7 @@ with catalyst_tab:
             alert_items=CATALYST_SCORE_GROUPS["锂"][:3],
             alert_codes=("LC0", "300750", "300274"),
         )
+        _render_catalyst_news_panel("LC0", "锂", limit=50)
 
 with detail_tab:
     st.caption(
