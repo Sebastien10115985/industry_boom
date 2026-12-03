@@ -4403,8 +4403,6 @@ with method_tab:
 再在每个三级行业内部各自按最新共同报告期转成百分位分。
 """
     )
-    weights = model_weight_table().copy()
-    weights["weight"] = (weights["weight"] * 100).round(1).astype(str) + "%"
 
 
 def _export_wechat_content() -> dict[str, Any]:
@@ -4661,4 +4659,3 @@ with st.sidebar:
                     )
                 except Exception as exc:
                     st.error(f"导出失败：{exc}")
-    st.dataframe(weights, width="stretch", hide_index=True)
