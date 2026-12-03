@@ -3325,11 +3325,14 @@ def _render_catalyst_score_group(
     *,
     alert_items: tuple[dict[str, str], ...] = (),
     alert_codes: tuple[str, ...] = (),
+    show_refresh_button: bool = True,
 ) -> None:
     st.markdown(f"**{title}相关品种分值曲线**")
     st.caption("算法与 SC0 一致：收盘价滚动分位 p → 200p−100，取值 −100~100。")
-    refresh = st.button(
-        f"更新{title}日线", key=f"catalyst_score_refresh_{title}", type="primary"
+    refresh = (
+        st.button(f"更新{title}日线", key=f"catalyst_score_refresh_{title}", type="primary")
+        if show_refresh_button
+        else False
     )
     for item in alert_items:
         try:
@@ -3444,24 +3447,23 @@ with catalyst_tab:
         selected_item = catalyst_config.symbol_by_code("SC0")
         selected_code = "SC0"
 
-        update_col, _ = st.columns([1, 4])
-        if update_col.button("更新日线并重算", key="catalyst_update", type="primary"):
-            with st.spinner("正在拉取日线并计算分数曲线…"):
+        if st.button(
+            "更新原油版块日线并重算", key="catalyst_oil_refresh_all", type="primary"
+        ):
+            with st.spinner("正在更新 SC0、中国石油、中国海油的日线并重算提示…"):
                 try:
-                    catalyst_report = build_symbol_report(
-                        selected_item, catalyst_config, force_refresh=True
-                    )
+                    for item in (selected_item, *CATALYST_SCORE_GROUPS["原油"]):
+                        build_symbol_report(item, catalyst_config, force_refresh=True)
+                    st.success("原油版块三个标的的日线与提示已更新。")
                 except Exception as exc:
                     st.error(f"更新失败：{exc}")
-                    catalyst_report = None
-        else:
-            try:
-                catalyst_report = build_symbol_report(
-                    selected_item, catalyst_config, force_refresh=False
-                )
-            except Exception as exc:
-                st.error(f"计算失败：{exc}")
-                catalyst_report = None
+        try:
+            catalyst_report = build_symbol_report(
+                selected_item, catalyst_config, force_refresh=False
+            )
+        except Exception as exc:
+            st.error(f"计算失败：{exc}")
+            catalyst_report = None
 
         if catalyst_report is not None and catalyst_report.get("latest"):
             st.markdown(f"**{selected_item.get('name', selected_code)}（{selected_code}）**")
@@ -3514,6 +3516,7 @@ with catalyst_tab:
             catalyst_config,
             alert_items=(CATALYST_SCORE_GROUPS["原油"][1],),
             alert_codes=("600938",),
+            show_refresh_button=False,
         )
 
         _render_catalyst_news_panel(

@@ -27,6 +27,9 @@ data/industries/_search_log.csv
 # 访问统计：运行台账（访客哈希指纹与每日访问量），不入库
 data/visit_stats.json
 
+# 交易日后台刷新状态：运行台账，不入库
+data/daily_refresh_status.json
+
 # 用户互动运行时数据（含用户 IP 与会话，隐私数据不入库；云端实例各自维护）
 data/prosperity/macro_risk_votes.json
 data/prosperity/macro_comments.json

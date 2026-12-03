@@ -331,7 +331,7 @@ python -c "from regime_provider import compute_or_cached_report; print(compute_o
 
 ## 消息催化（纯技术提示）
 
-「消息催化」页签只做行情与价量规则，**不检索、不解读任何政治、政策或地缘事件**；这类催化完全由人工判断，系统不再提供事件录入。页内按品种分为原油、铜、锂三个子tab：原油沿用现有 SC 原油连续评分与提示，并另列中国石油、中国海油分值曲线；铜列沪铜、紫金矿业、洛阳钼业分值曲线；锂列碳酸锂期货、宁德时代、阳光电源分值曲线。新增标的与 SC0 使用同一套滚动百分位映射，最终取值 −100~100。
+「消息催化」页签只做行情与价量规则，**不检索、不解读任何政治、政策或地缘事件**；这类催化完全由人工判断，系统不再提供事件录入。页内按品种分为原油、铜、锂三个子tab：原油沿用现有 SC 原油连续评分与提示，并另列中国石油、中国海油分值曲线，原油版块用「更新原油版块日线并重算」一次更新三个标的；铜列沪铜、紫金矿业、洛阳钼业分值曲线，保留独立的铜日线更新按钮；锂列碳酸锂期货、宁德时代、阳光电源分值曲线。新增标的与 SC0 使用同一套滚动百分位映射，最终取值 −100~100。
 
 - 数据源：期货用 akshare `futures_zh_daily_sina`，股票用 `stock_zh_a_daily` 前复权；日线缓存于 `data/catalyst/<代码>_daily.csv`，提示落盘 `data/catalyst/alerts.json`。
 - 分数与提示缓存：`data/catalyst/score_<代码>.csv` 缓存分数曲线，`data/catalyst/meta_<代码>.json` 记录日线指纹与参数签名。日线和参数都没变时直接读缓存，不重新算分与提示；日线更新但参数不变时只对新增日期生成提示并追加；参数变化时清空该标的旧提示后全量重建。以上缓存均为运行台账，不入库。
@@ -364,6 +364,22 @@ python -c "from regime_provider import compute_or_cached_report; print(compute_o
 | 财经快讯 | 7×24 滚动；页面手动获取，不进入导出，也不做自动解读 | `catalyst.fetch_finance_news()` |
 
 管理员点击「输出公众号内容」时，会先逐源核对导出涉及的五宽基指数、IF 日线、国家统计局景气、海关商品量值和流动性指标：日频数据至少覆盖最近一个工作日，月频数据覆盖按官方通常发布日推算的最新月份；未到最新周期的源会调用现有更新函数补一次。单个源校验或更新失败时继续使用缓存，不阻断导出，校验结果会展示在侧边栏「导出前数据校验」中。
+
+## 交易日后台自动刷新
+
+`daily_refresh.py` 是收盘后的统一刷新入口。它按缓存最新日期/月份逐源核对五宽基指数、IF 日线、国家统计局景气、海关商品量值、流动性指标、消息催化页 9 个标的日线和个股市值；只有陈旧数据才调用既有更新函数，单个源失败不影响其它源。结果写入 `data/daily_refresh_status.json`（运行台账，不入库），页面下次打开即读取更新后的缓存并展示。
+
+默认跳过周六、周日；法定节假日由各数据源按“无新数据”处理。手动测试可执行：
+
+```powershell
+python daily_refresh.py --force
+```
+
+Windows 任务计划程序可每天 16:00 后台触发（路径按实际安装位置调整；调试时把 `pythonw.exe` 换成 `python.exe` 可看到控制台输出）：
+
+```powershell
+schtasks /Create /TN "IndustryBoomDailyRefresh" /TR "\"C:\kwg\IndustryBoom\.venv\Scripts\pythonw.exe\" \"C:\kwg\IndustryBoom\daily_refresh.py\"" /SC DAILY /ST 16:00 /F
+```
 
 ## 公众号内容导出（管理员）
 
