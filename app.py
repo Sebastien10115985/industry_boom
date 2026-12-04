@@ -3125,7 +3125,7 @@ CATALYST_STATE_COLORS = {
     "熊": "#22c55e",
     "震荡": "#9ca3af",
     "牛": "#dc2626",
-    "深牛": "#b91c1c",
+    "深牛": "#ff4b4b",
 }
 
 CATALYST_STATE_BAND_OPACITY = {
@@ -3133,14 +3133,25 @@ CATALYST_STATE_BAND_OPACITY = {
     "熊": 0.14,
     "震荡": 0.12,
     "牛": 0.14,
-    "深牛": 0.45,
+    "深牛": 0.8,
 }
+
+
+def _blend_with_white(color: str, alpha: float) -> str:
+    """把颜色按 alpha 与白底预混，避免面积图 opacity 编码渲染失真。"""
+    value = str(color).lstrip("#")
+    channels = [int(value[index:index + 2], 16) for index in (0, 2, 4)]
+    blended = [
+        max(0, min(255, round(channel * float(alpha) + 255 * (1 - float(alpha)))))
+        for channel in channels
+    ]
+    return "#" + "".join(f"{channel:02x}" for channel in blended)
 
 
 def _catalyst_state_bands(
     config: CatalystConfig, dates: pd.Series, y_title: str = "分值"
 ) -> alt.Chart:
-    """五档状态背景带：深绿/绿/灰/红/深红，与阈值方向一致。"""
+    """五档状态背景带：按透明度预先与白底混色，避免面积图 opacity 编码失真。"""
     start, end = dates.min(), dates.max()
     spans = (
         ("深熊", -100.0, float(config.deep_bear)),
@@ -3158,6 +3169,10 @@ def _catalyst_state_bands(
             ]
         )
     domain = list(CATALYST_STATE_COLORS)
+    band_colors = [
+        _blend_with_white(CATALYST_STATE_COLORS[key], CATALYST_STATE_BAND_OPACITY[key])
+        for key in domain
+    ]
     return (
         alt.Chart(pd.DataFrame(rows))
         .mark_area()
@@ -3167,18 +3182,7 @@ def _catalyst_state_bands(
             y2="y1:Q",
             color=alt.Color(
                 "state:N",
-                scale=alt.Scale(
-                    domain=domain,
-                    range=[CATALYST_STATE_COLORS[key] for key in domain],
-                ),
-                legend=None,
-            ),
-            opacity=alt.Opacity(
-                "state:N",
-                scale=alt.Scale(
-                    domain=domain,
-                    range=[CATALYST_STATE_BAND_OPACITY[key] for key in domain],
-                ),
+                scale=alt.Scale(domain=domain, range=band_colors),
                 legend=None,
             ),
         )
@@ -3193,20 +3197,11 @@ def _catalyst_state_guides(config: CatalystConfig) -> alt.Chart:
         {"y": float(config.bull), "state": "牛"},
         {"y": float(config.deep_bull), "state": "深牛"},
     ]
-    domain = list(CATALYST_STATE_COLORS)
     return (
         alt.Chart(pd.DataFrame(rows))
-        .mark_rule(strokeDash=[4, 3], strokeWidth=1.2)
+        .mark_rule(color="#374151", strokeDash=[5, 3], strokeWidth=1.6)
         .encode(
             y=alt.Y("y:Q", scale=alt.Scale(domain=[-100, 100])),
-            color=alt.Color(
-                "state:N",
-                scale=alt.Scale(
-                    domain=domain,
-                    range=[CATALYST_STATE_COLORS[key] for key in domain],
-                ),
-                legend=None,
-            ),
         )
     )
 
