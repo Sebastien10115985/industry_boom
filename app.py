@@ -117,8 +117,8 @@ from prosperity import (
 )
 from admin_auth import verify_admin_key
 from wechat_export import (
-    COMMODITY_PRICE_SERIES,
-    build_commodity_price_chart,
+    COMMODITY_SCORE_NOTE,
+    COMMODITY_SCORE_SERIES,
     daily_cache_status,
     dated_folder_name,
     dated_markdown_name,
@@ -3309,19 +3309,15 @@ def _render_catalyst_news_panel(
         st.caption("尚未获取快讯。")
 
 
-def _render_catalyst_score(name: str, daily: pd.DataFrame, config: CatalystConfig) -> None:
-    """按 SC0 同一算法展示滚动百分位映射后的 -100~100 分值曲线。"""
+def _build_catalyst_score_chart(
+    name: str, daily: pd.DataFrame, config: CatalystConfig
+) -> tuple[alt.Chart | None, pd.DataFrame]:
+    """构造与页面一致的滚动百分位分值曲线，返回（图表, 分值序列）。"""
     scored = compute_score(daily, config)
     curve = scored.dropna(subset=["score"])[["date", "score", "state"]].copy()
     if curve.empty:
-        st.info(f"{name} 暂无足够样本计算分值。")
-        return
+        return None, curve
     curve["state"] = curve["state"].map(CATALYST_STATE_LABELS).fillna(curve["state"])
-    latest = curve.iloc[-1]
-    st.metric(f"{name} 最新分值", f"{float(latest['score']):.1f}")
-    st.caption(
-        f"{latest['state']}；数据截至 {pd.Timestamp(latest['date']):%Y-%m-%d}。"
-    )
     line = alt.Chart(curve).mark_line(color="#1f77b4", strokeWidth=1.5).encode(
         x=alt.X("date:T", title=None),
         y=alt.Y("score:Q", title="分值", scale=alt.Scale(domain=[-100, 100])),
@@ -3333,9 +3329,22 @@ def _render_catalyst_score(name: str, daily: pd.DataFrame, config: CatalystConfi
     )
     bands = _catalyst_state_bands(config, curve["date"], y_title="分值")
     guides = _catalyst_state_guides(config)
-    st.altair_chart(
-        alt.layer(bands, guides, line).properties(height=220), width="stretch"
+    chart = alt.layer(bands, guides, line).properties(height=220)
+    return chart, curve
+
+
+def _render_catalyst_score(name: str, daily: pd.DataFrame, config: CatalystConfig) -> None:
+    """按 SC0 同一算法展示滚动百分位映射后的 -100~100 分值曲线。"""
+    chart, curve = _build_catalyst_score_chart(name, daily, config)
+    if chart is None:
+        st.info(f"{name} 暂无足够样本计算分值。")
+        return
+    latest = curve.iloc[-1]
+    st.metric(f"{name} 最新分值", f"{float(latest['score']):.1f}")
+    st.caption(
+        f"{latest['state']}；数据截至 {pd.Timestamp(latest['date']):%Y-%m-%d}。"
     )
+    st.altair_chart(chart, width="stretch")
 
 
 def _render_catalyst_score_group(
@@ -4387,7 +4396,7 @@ with method_tab:
     )
 
 
-def _commodity_price_items() -> list[dict[str, str]]:
+def _commodity_score_items() -> list[dict[str, str]]:
     """公众号大宗商品价格曲线对应的五个日线项。"""
     config = globals().get("catalyst_config") or load_catalyst_config()
     return [
@@ -4477,8 +4486,8 @@ def _export_preflight_sources() -> list[dict[str, str]]:
             "update": lambda: update_liquidity_cache(),
         },
     ]
-    commodity_names = {str(item["code"]): str(item["name"]) for item in COMMODITY_PRICE_SERIES}
-    for item in _commodity_price_items():
+    commodity_names = {str(item["code"]): str(item["name"]) for item in COMMODITY_SCORE_SERIES}
+    for item in _commodity_score_items():
         code = str(item["code"])
         sources.append(
             {
@@ -4718,30 +4727,23 @@ def _export_wechat_content() -> dict[str, Any]:
 
     # ---- 大宗商品价格 ----
     blocks.append({"kind": "heading", "title": "大宗商品价格"})
-    blocks.append(
-        {
-            "kind": "text",
-            "content": (
-                "大宗商品价格取消息催化模块本地日线的收盘价，展示最近 120 个交易日；"
-                "油、铜、金、银、碳酸锂分别按各自合约报价，计量单位不同，不做同轴比较。"
-            ),
-        }
-    )
+    blocks.append({"kind": "text", "content": COMMODITY_SCORE_NOTE})
+    score_config = globals().get("catalyst_config") or load_catalyst_config()
     commodity_frames: dict[str, Any] = {}
-    for item in _commodity_price_items():
+    for item in _commodity_score_items():
         try:
             frame, _, _ = load_or_fetch_daily(item, force_refresh=False)
         except Exception:  # noqa: BLE001 - 单个源失败不能阻断导出
             continue
         commodity_frames[str(item["code"])] = frame
-    for spec in COMMODITY_PRICE_SERIES:
+    for spec in COMMODITY_SCORE_SERIES:
         frame = commodity_frames.get(str(spec["code"]))
         if frame is None:
             continue
-        chart = build_commodity_price_chart(
-            str(spec["name"]), frame, window=120, color=str(spec["color"])
-        )
-        add_image(f"{spec['name']}价格曲线", prepare_chart(chart, width=900))
+        chart, _ = _build_catalyst_score_chart(str(spec["name"]), frame, score_config)
+        if chart is None:
+            continue
+        add_image(f"{spec['name']}分值曲线", prepare_chart(chart, width=900))
 
     # ---- 公网地址 ----
     blocks.append({"kind": "heading", "title": "公网地址"})

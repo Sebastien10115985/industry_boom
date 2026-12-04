@@ -19,13 +19,22 @@ PROJECT_DIR = Path(__file__).resolve().parent
 DEFAULT_OUTPUT_DIR = PROJECT_DIR / "data" / "export" / "wechat"
 MARKDOWN_PREFIX = "A股牛熊-行业景气度-重点出口商品-流动性分析数据"
 
-# 公众号新增的大宗商品价格曲线：顺序与用户口径一致，颜色仅用于区分单图。
-COMMODITY_PRICE_SERIES = (
-    {"code": "SC0", "name": "原油", "color": "#0f766e"},
-    {"code": "CU0", "name": "铜", "color": "#b45309"},
-    {"code": "AU0", "name": "黄金", "color": "#ca8a04"},
-    {"code": "AG0", "name": "白银", "color": "#64748b"},
-    {"code": "LC0", "name": "碳酸锂", "color": "#7c3aed"},
+# 公众号大宗商品分值曲线：顺序与用户口径一致，图形直接复用项目页面。
+COMMODITY_SCORE_SERIES = (
+    {"code": "SC0", "name": "原油"},
+    {"code": "CU0", "name": "铜"},
+    {"code": "AU0", "name": "黄金"},
+    {"code": "AG0", "name": "白银"},
+    {"code": "LC0", "name": "碳酸锂"},
+)
+
+COMMODITY_SCORE_NOTE = (
+    "本节图片直把油、铜、金、银、碳酸锂的日线收盘价"
+    "在滚动窗口内换算为百分位 p，再线性映射为 score = 200p − 100，取值 −100~100；"
+    "默认窗口 250 个交易日，参数按项目配置执行。分值表示价格相对自身历史区间的位置，"
+    ">80 为深牛、>50 为牛、−50~50 为震荡、<−50 为熊、<−80 为深熊；"
+    "背景色对应五档状态，深灰虚线为阈值线。导出前会按最近工作日校验并补齐日线；"
+    "分值只适合同一品种纵向比较，不同品种之间不可直接横向比较。"
 )
 
 
@@ -198,7 +207,13 @@ def prepare_chart(chart: alt.Chart | None, *, width: int | None = None) -> alt.C
     """把页面图表规格转成可离线 PNG 渲染的规格：内联数据、固定宽度、剥离 config。"""
     if chart is None:
         return None
-    spec = chart.to_dict()
+    previous_transformer = alt.data_transformers.active
+    # 长历史分值曲线可能超过 5000 行，序列化阶段先放开 Altair 默认上限。
+    alt.data_transformers.enable("default", max_rows=None)
+    try:
+        spec = chart.to_dict()
+    finally:
+        alt.data_transformers.enable(previous_transformer)
     for key in ("config", "$schema"):
         spec.pop(key, None)
     datasets = spec.pop("datasets", None) or {}
@@ -215,68 +230,6 @@ def prepare_chart(chart: alt.Chart | None, *, width: int | None = None) -> alt.C
     if width is not None:
         spec["width"] = int(width)
     return alt.Chart.from_dict(spec)
-
-
-def build_commodity_price_chart(
-    name: str,
-    frame: pd.DataFrame | None,
-    *,
-    window: int = 120,
-    color: str = "#1f77b4",
-) -> alt.Chart | None:
-    """把单个商品日线整理成最近 window 个交易日的收盘价曲线。"""
-    if frame is None or getattr(frame, "empty", False):
-        return None
-    data = frame.copy()
-    if "date" not in data.columns:
-        data = data.reset_index()
-        if "date" not in data.columns and "index" in data.columns:
-            data = data.rename(columns={"index": "date"})
-    price_column = "close" if "close" in data.columns else "settle"
-    if "date" not in data.columns or price_column not in data.columns:
-        return None
-    data = pd.DataFrame(
-        {
-            "date": pd.to_datetime(data["date"], errors="coerce"),
-            "价格": pd.to_numeric(data[price_column], errors="coerce"),
-        }
-    ).dropna().sort_values("date").tail(int(window))
-    if data.empty:
-        return None
-
-    low, high = float(data["价格"].min()), float(data["价格"].max())
-    pad = max((high - low) * 0.12, abs(high) * 0.005, 0.01)
-    last = data.iloc[-1]
-    title = (
-        f"{name}收盘价（截至 {last['date']:%Y-%m-%d}，"
-        f"{float(last['价格']):,.2f}）"
-    )
-    base = alt.Chart(data).encode(
-        x=alt.X("date:T", title="日期"),
-        y=alt.Y(
-            "价格:Q",
-            title="收盘价",
-            scale=alt.Scale(domain=[low - pad, high + pad], zero=False),
-        ),
-        tooltip=[
-            alt.Tooltip("date:T", title="日期", format="%Y-%m-%d"),
-            alt.Tooltip("价格:Q", title="收盘价", format=",.2f"),
-        ],
-    )
-    line = base.mark_line(color=color, strokeWidth=2.2)
-    latest = (
-        alt.Chart(data.tail(1))
-        .mark_point(filled=True, size=70, color=color)
-        .encode(
-            x=alt.X("date:T", title=None),
-            y=alt.Y("价格:Q", title=None),
-            tooltip=[
-                alt.Tooltip("date:T", title="日期", format="%Y-%m-%d"),
-                alt.Tooltip("价格:Q", title="收盘价", format=",.2f"),
-            ],
-        )
-    )
-    return alt.layer(line, latest).properties(height=220, width=900, title=title)
 
 
 def _cell(value: Any) -> str:
@@ -331,26 +284,32 @@ def export_blocks(
 
     lines: list[str] = [f"# {Path(md_name).stem}", ""]
     images: list[str] = []
-    for block in blocks:
-        kind = str(block.get("kind", ""))
-        if kind == "heading":
-            lines.append(f"## {block.get('title', '')}")
-        elif kind == "text":
-            lines.append(str(block.get("content", "")))
-        elif kind == "image":
-            name = str(block.get("name", "未命名"))
-            chart = block.get("chart")
-            if chart is None:
-                continue
-            filename = f"{safe_filename(name)}.png"
-            chart.save(str(target / filename), format="png", scale=2)
-            lines.append(f"![{name}]({filename})")
-            images.append(filename)
-        elif kind == "table":
-            lines.append(
-                frame_to_markdown(block.get("frame"), max_rows=int(block.get("max_rows", 50)))
-            )
-        lines.append("")
+    previous_transformer = alt.data_transformers.active
+    # 导出图片已内联数据；放开 Altair 默认 5000 行限制，避免长历史分值曲线被截断。
+    alt.data_transformers.enable("default", max_rows=None)
+    try:
+        for block in blocks:
+            kind = str(block.get("kind", ""))
+            if kind == "heading":
+                lines.append(f"## {block.get('title', '')}")
+            elif kind == "text":
+                lines.append(str(block.get("content", "")))
+            elif kind == "image":
+                name = str(block.get("name", "未命名"))
+                chart = block.get("chart")
+                if chart is None:
+                    continue
+                filename = f"{safe_filename(name)}.png"
+                chart.save(str(target / filename), format="png", scale=2)
+                lines.append(f"![{name}]({filename})")
+                images.append(filename)
+            elif kind == "table":
+                lines.append(
+                    frame_to_markdown(block.get("frame"), max_rows=int(block.get("max_rows", 50)))
+                )
+            lines.append("")
+    finally:
+        alt.data_transformers.enable(previous_transformer)
 
     markdown_path = target / md_name
     markdown_path.write_text("\n".join(lines), encoding="utf-8")

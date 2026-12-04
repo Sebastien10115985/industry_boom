@@ -50,29 +50,31 @@ class WechatExportTests(unittest.TestCase):
         self.assertEqual(len(values), 2)
         self.assertIn("date", values[0])
 
-    def test_commodity_price_series_order_and_chart(self):
+    def test_commodity_score_series_and_note(self):
         self.assertEqual(
-            [item["code"] for item in wechat_export.COMMODITY_PRICE_SERIES],
+            [item["code"] for item in wechat_export.COMMODITY_SCORE_SERIES],
             ["SC0", "CU0", "AU0", "AG0", "LC0"],
         )
+        note = wechat_export.COMMODITY_SCORE_NOTE
+        self.assertIn("200p − 100", note)
+        self.assertIn("250 个交易日", note)
+        self.assertIn("深灰虚线", note)
+
+    def test_prepare_chart_inlines_nested_layer_datasets(self):
         frame = pd.DataFrame(
             {
-                "date": pd.to_datetime(["2026-11-30", "2026-12-01", "2026-12-02"]),
-                "close": [100.0, 101.5, 99.8],
-                "settle": [99.0, 100.0, 98.0],
+                "date": pd.to_datetime(["2026-12-01", "2026-12-02"]),
+                "value": [1.0, 2.0],
             }
-        ).set_index("date")
-        chart = wechat_export.build_commodity_price_chart(
-            "原油", frame, window=2, color="#0f766e"
         )
-        self.assertIsNotNone(chart)
+        line = alt.Chart(frame).mark_line().encode(x="date:T", y="value:Q")
+        point = alt.Chart(frame.tail(1)).mark_point().encode(x="date:T", y="value:Q")
+        chart = alt.layer(line, point).properties(height=150)
         prepared = wechat_export.prepare_chart(chart, width=640)
         spec = prepared.to_dict()
         self.assertEqual(len(spec.get("layer", [])), 2)
-        line_values = spec["layer"][0]["data"]["values"]
-        self.assertEqual([row["价格"] for row in line_values], [101.5, 99.8])
-        self.assertIn("原油收盘价（截至 2026-12-02，99.80）", spec.get("title", ""))
-        self.assertIsNone(wechat_export.build_commodity_price_chart("铜", pd.DataFrame()))
+        self.assertEqual(len(spec["layer"][0]["data"]["values"]), 2)
+        self.assertEqual(len(spec["layer"][1]["data"]["values"]), 1)
 
     def test_frame_to_markdown_escapes_and_limits_rows(self):
         frame = pd.DataFrame(
