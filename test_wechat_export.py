@@ -50,6 +50,30 @@ class WechatExportTests(unittest.TestCase):
         self.assertEqual(len(values), 2)
         self.assertIn("date", values[0])
 
+    def test_commodity_price_series_order_and_chart(self):
+        self.assertEqual(
+            [item["code"] for item in wechat_export.COMMODITY_PRICE_SERIES],
+            ["SC0", "CU0", "AU0", "AG0", "LC0"],
+        )
+        frame = pd.DataFrame(
+            {
+                "date": pd.to_datetime(["2026-11-30", "2026-12-01", "2026-12-02"]),
+                "close": [100.0, 101.5, 99.8],
+                "settle": [99.0, 100.0, 98.0],
+            }
+        ).set_index("date")
+        chart = wechat_export.build_commodity_price_chart(
+            "原油", frame, window=2, color="#0f766e"
+        )
+        self.assertIsNotNone(chart)
+        prepared = wechat_export.prepare_chart(chart, width=640)
+        spec = prepared.to_dict()
+        self.assertEqual(len(spec.get("layer", [])), 2)
+        line_values = spec["layer"][0]["data"]["values"]
+        self.assertEqual([row["价格"] for row in line_values], [101.5, 99.8])
+        self.assertIn("原油收盘价（截至 2026-12-02，99.80）", spec.get("title", ""))
+        self.assertIsNone(wechat_export.build_commodity_price_chart("铜", pd.DataFrame()))
+
     def test_frame_to_markdown_escapes_and_limits_rows(self):
         frame = pd.DataFrame(
             {

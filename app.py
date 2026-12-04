@@ -96,6 +96,7 @@ from catalyst import (
     keywords_path,
     load_alerts,
     load_config as load_catalyst_config,
+    load_daily,
     load_or_fetch_daily,
     save_config as save_catalyst_config,
     save_keywords_for,
@@ -116,6 +117,8 @@ from prosperity import (
 )
 from admin_auth import verify_admin_key
 from wechat_export import (
+    COMMODITY_PRICE_SERIES,
+    build_commodity_price_chart,
     daily_cache_status,
     dated_folder_name,
     dated_markdown_name,
@@ -4389,6 +4392,18 @@ with method_tab:
     )
 
 
+def _commodity_price_items() -> list[dict[str, str]]:
+    """公众号大宗商品价格曲线对应的五个日线项。"""
+    config = globals().get("catalyst_config") or load_catalyst_config()
+    return [
+        config.symbol_by_code("SC0"),
+        CATALYST_SCORE_GROUPS["铜"][0],
+        CATALYST_SCORE_GROUPS["金银"][0],
+        CATALYST_SCORE_GROUPS["金银"][1],
+        CATALYST_SCORE_GROUPS["锂"][0],
+    ]
+
+
 def _export_preflight_sources() -> list[dict[str, str]]:
     """导出前逐源核对缓存是否已到最新周期，未到则调用既有更新函数补一次。"""
     today = date.today()
@@ -4432,6 +4447,14 @@ def _export_preflight_sources() -> list[dict[str, str]]:
             return True, "、".join(stale_notes)
         return False, f"{len(fresh_notes)} 项流动性指标均已覆盖最新周期"
 
+    def commodity_check(item: dict[str, str]):
+        def check() -> tuple[bool, str]:
+            frame = load_daily(str(item["code"]))
+            latest = frame.index.max() if not frame.empty else None
+            return daily_cache_status(latest, today=today)
+
+        return check
+
     sources = [
         {
             "name": "五宽基指数日线与牛熊估算",
@@ -4459,6 +4482,16 @@ def _export_preflight_sources() -> list[dict[str, str]]:
             "update": lambda: update_liquidity_cache(),
         },
     ]
+    commodity_names = {str(item["code"]): str(item["name"]) for item in COMMODITY_PRICE_SERIES}
+    for item in _commodity_price_items():
+        code = str(item["code"])
+        sources.append(
+            {
+                "name": f"{commodity_names.get(code, code)}日线",
+                "check": commodity_check(item),
+                "update": lambda item=item: load_or_fetch_daily(item, force_refresh=True),
+            }
+        )
     return refresh_stale_sources(sources)
 
 
@@ -4687,6 +4720,33 @@ def _export_wechat_content() -> dict[str, Any]:
             "海关重点出口商品累计金额同比曲线",
             prepare_chart(yoy_export_chart, width=900),
         )
+
+    # ---- 大宗商品价格 ----
+    blocks.append({"kind": "heading", "title": "大宗商品价格"})
+    blocks.append(
+        {
+            "kind": "text",
+            "content": (
+                "大宗商品价格取消息催化模块本地日线的收盘价，展示最近 120 个交易日；"
+                "油、铜、金、银、碳酸锂分别按各自合约报价，计量单位不同，不做同轴比较。"
+            ),
+        }
+    )
+    commodity_frames: dict[str, Any] = {}
+    for item in _commodity_price_items():
+        try:
+            frame, _, _ = load_or_fetch_daily(item, force_refresh=False)
+        except Exception:  # noqa: BLE001 - 单个源失败不能阻断导出
+            continue
+        commodity_frames[str(item["code"])] = frame
+    for spec in COMMODITY_PRICE_SERIES:
+        frame = commodity_frames.get(str(spec["code"]))
+        if frame is None:
+            continue
+        chart = build_commodity_price_chart(
+            str(spec["name"]), frame, window=120, color=str(spec["color"])
+        )
+        add_image(f"{spec['name']}价格曲线", prepare_chart(chart, width=900))
 
     # ---- 公网地址 ----
     blocks.append({"kind": "heading", "title": "公网地址"})
