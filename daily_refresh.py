@@ -52,6 +52,10 @@ CATALYST_SYMBOLS: tuple[dict[str, str], ...] = (
     {"code": "LC0", "name": "碳酸锂期货", "source_symbol": "LC0", "kind": "futures"},
     {"code": "300750", "name": "宁德时代", "source_symbol": "sz300750", "kind": "stock"},
     {"code": "300274", "name": "阳光电源", "source_symbol": "sz300274", "kind": "stock"},
+    {"code": "AU0", "name": "黄金期货", "source_symbol": "AU0", "kind": "futures"},
+    {"code": "AG0", "name": "白银期货", "source_symbol": "AG0", "kind": "futures"},
+    {"code": "600547", "name": "山东黄金", "source_symbol": "sh600547", "kind": "stock"},
+    {"code": "600531", "name": "豫光金铅", "source_symbol": "sh600531", "kind": "stock"},
 )
 
 

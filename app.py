@@ -3109,6 +3109,12 @@ CATALYST_SCORE_GROUPS: dict[str, tuple[dict[str, str], ...]] = {
         {"code": "300750", "name": "宁德时代", "source_symbol": "sz300750", "kind": "stock"},
         {"code": "300274", "name": "阳光电源", "source_symbol": "sz300274", "kind": "stock"},
     ),
+    "贵金属": (
+        {"code": "AU0", "name": "黄金期货", "source_symbol": "AU0", "kind": "futures"},
+        {"code": "AG0", "name": "白银期货", "source_symbol": "AG0", "kind": "futures"},
+        {"code": "600547", "name": "山东黄金", "source_symbol": "sh600547", "kind": "stock"},
+        {"code": "600531", "name": "豫光金铅", "source_symbol": "sh600531", "kind": "stock"},
+    ),
 }
 
 CATALYST_STATE_COLORS = {
@@ -3358,7 +3364,7 @@ def _render_catalyst_score_group(
 
 with catalyst_tab:
     catalyst_config = load_catalyst_config()
-    oil_tab, copper_tab, lithium_tab = st.tabs(["原油", "铜", "锂"])
+    oil_tab, copper_tab, lithium_tab, precious_tab = st.tabs(["原油", "铜", "锂", "贵金属"])
     with oil_tab:
         st.caption(
             "纯技术模块：用期货连续合约日线计算价格滚动分位分数曲线与牛熊状态，"
@@ -3543,6 +3549,27 @@ with catalyst_tab:
             alert_codes=("LC0", "300750", "300274"),
         )
         _render_catalyst_news_panel("LC0", "锂", limit=50)
+
+    with precious_tab:
+        if st.button(
+            "更新贵金属版块日线并重算", key="catalyst_precious_refresh_all", type="primary"
+        ):
+            with st.spinner("正在更新黄金、白银、山东黄金、豫光金铅的日线并重算提示…"):
+                try:
+                    for item in CATALYST_SCORE_GROUPS["贵金属"]:
+                        build_symbol_report(item, catalyst_config, force_refresh=True)
+                    st.success("贵金属版块四个标的的日线与提示已更新。")
+                except Exception as exc:
+                    st.error(f"更新失败：{exc}")
+        _render_catalyst_score_group(
+            "贵金属",
+            CATALYST_SCORE_GROUPS["贵金属"],
+            catalyst_config,
+            alert_items=CATALYST_SCORE_GROUPS["贵金属"],
+            alert_codes=("AU0", "AG0", "600547", "600531"),
+            show_refresh_button=False,
+        )
+        _render_catalyst_news_panel("AU0", "贵金属", limit=50)
 
 with detail_tab:
     st.caption(
