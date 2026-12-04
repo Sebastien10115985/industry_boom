@@ -238,6 +238,10 @@ class ManualEventTests(unittest.TestCase):
         self.assertEqual(len(parsed), 50)
         self.assertEqual(len(set(parsed)), 50)
 
+    def test_parse_keywords_accepts_chinese_enumeration_comma(self):
+        parsed = catalyst.parse_keywords("库存、 产量 、库存\n开工率")
+        self.assertEqual(parsed, ["库存", "产量", "开工率"])
+
     def test_add_event_deduplicates_and_delete(self):
         record = {
             "code": "SC0",

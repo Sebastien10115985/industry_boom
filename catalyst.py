@@ -665,10 +665,10 @@ def load_keywords(code: str, directory: str | Path = KEYWORDS_DIR) -> list[str]:
 
 
 def parse_keywords(text: str) -> list[str]:
-    """把多行文本整理为去重关键词，最多 50 个、每个不超过 40 字。"""
+    """把顿号或换行分隔的文本整理为去重关键词，最多 50 个、每个不超过 40 字。"""
     result: list[str] = []
     seen: set[str] = set()
-    for line in str(text).splitlines():
+    for line in str(text).replace("、", "\n").splitlines():
         word = line.strip()[:40]
         if not word or word in seen:
             continue

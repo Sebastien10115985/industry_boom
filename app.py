@@ -3109,7 +3109,7 @@ CATALYST_SCORE_GROUPS: dict[str, tuple[dict[str, str], ...]] = {
         {"code": "300750", "name": "宁德时代", "source_symbol": "sz300750", "kind": "stock"},
         {"code": "300274", "name": "阳光电源", "source_symbol": "sz300274", "kind": "stock"},
     ),
-    "贵金属": (
+    "金银": (
         {"code": "AU0", "name": "黄金期货", "source_symbol": "AU0", "kind": "futures"},
         {"code": "AG0", "name": "白银期货", "source_symbol": "AG0", "kind": "futures"},
         {"code": "600547", "name": "山东黄金", "source_symbol": "sh600547", "kind": "stock"},
@@ -3118,11 +3118,19 @@ CATALYST_SCORE_GROUPS: dict[str, tuple[dict[str, str], ...]] = {
 }
 
 CATALYST_STATE_COLORS = {
-    "深熊": "#166534",
+    "深熊": "#15803d",
     "熊": "#22c55e",
     "震荡": "#9ca3af",
     "牛": "#dc2626",
-    "深牛": "#7f1d1d",
+    "深牛": "#b91c1c",
+}
+
+CATALYST_STATE_BAND_OPACITY = {
+    "深熊": 0.30,
+    "熊": 0.14,
+    "震荡": 0.12,
+    "牛": 0.14,
+    "深牛": 0.45,
 }
 
 
@@ -3149,7 +3157,7 @@ def _catalyst_state_bands(
     domain = list(CATALYST_STATE_COLORS)
     return (
         alt.Chart(pd.DataFrame(rows))
-        .mark_area(opacity=0.12)
+        .mark_area()
         .encode(
             x=alt.X("date:T", title=None),
             y=alt.Y("y0:Q", title=y_title, scale=alt.Scale(domain=[-100, 100])),
@@ -3159,6 +3167,14 @@ def _catalyst_state_bands(
                 scale=alt.Scale(
                     domain=domain,
                     range=[CATALYST_STATE_COLORS[key] for key in domain],
+                ),
+                legend=None,
+            ),
+            opacity=alt.Opacity(
+                "state:N",
+                scale=alt.Scale(
+                    domain=domain,
+                    range=[CATALYST_STATE_BAND_OPACITY[key] for key in domain],
                 ),
                 legend=None,
             ),
@@ -3249,8 +3265,8 @@ def _render_catalyst_news_panel(
         )
         current_keywords = keywords_for(code)
         keyword_text = st.text_area(
-            "关键词（每行一个）",
-            value="\n".join(current_keywords),
+            "关键词（用中文顿号“、”分隔）",
+            value="、".join(current_keywords),
             height=120,
             key=f"catalyst_keyword_text_{code}",
         )
@@ -3364,7 +3380,7 @@ def _render_catalyst_score_group(
 
 with catalyst_tab:
     catalyst_config = load_catalyst_config()
-    oil_tab, copper_tab, lithium_tab, precious_tab = st.tabs(["原油", "铜", "锂", "贵金属"])
+    oil_tab, copper_tab, lithium_tab, precious_tab = st.tabs(["原油", "铜", "锂", "金银"])
     with oil_tab:
         st.caption(
             "纯技术模块：用期货连续合约日线计算价格滚动分位分数曲线与牛熊状态，"
@@ -3552,24 +3568,24 @@ with catalyst_tab:
 
     with precious_tab:
         if st.button(
-            "更新贵金属版块日线并重算", key="catalyst_precious_refresh_all", type="primary"
+            "更新金银版块日线并重算", key="catalyst_precious_refresh_all", type="primary"
         ):
             with st.spinner("正在更新黄金、白银、山东黄金、豫光金铅的日线并重算提示…"):
                 try:
-                    for item in CATALYST_SCORE_GROUPS["贵金属"]:
+                    for item in CATALYST_SCORE_GROUPS["金银"]:
                         build_symbol_report(item, catalyst_config, force_refresh=True)
-                    st.success("贵金属版块四个标的的日线与提示已更新。")
+                    st.success("金银版块四个标的的日线与提示已更新。")
                 except Exception as exc:
                     st.error(f"更新失败：{exc}")
         _render_catalyst_score_group(
-            "贵金属",
-            CATALYST_SCORE_GROUPS["贵金属"],
+            "金银",
+            CATALYST_SCORE_GROUPS["金银"],
             catalyst_config,
-            alert_items=CATALYST_SCORE_GROUPS["贵金属"],
+            alert_items=CATALYST_SCORE_GROUPS["金银"],
             alert_codes=("AU0", "AG0", "600547", "600531"),
             show_refresh_button=False,
         )
-        _render_catalyst_news_panel("AU0", "贵金属", limit=50)
+        _render_catalyst_news_panel("AU0", "金银", limit=50)
 
 with detail_tab:
     st.caption(
