@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Callable
 
@@ -64,6 +64,63 @@ def _normalise(frame: pd.DataFrame, code: str) -> pd.DataFrame:
     return data[INDEX_COLUMNS]
 
 
+def _sina_spot_daily(code: str, target: date, last_close: float) -> pd.DataFrame | None:
+    """收盘后用新浪实时快照补一根日线；快照与上一交易日收盘不匹配时返回 None。"""
+    if target.weekday() >= 5 or datetime.now().hour < 15:
+        return None
+    try:
+        import akshare as ak
+
+        spot = ak.stock_zh_index_spot_sina()
+    except Exception:
+        return None
+    row = spot.loc[spot["代码"].astype(str).eq(_sina_symbol(code))]
+    if row.empty:
+        return None
+    row = row.iloc[0]
+    try:
+        previous = float(row["昨收"])
+        base = float(last_close)
+    except (TypeError, ValueError):
+        return None
+    if not base or abs(previous - base) / max(abs(base), 1.0) > 0.001:
+        return None
+    snapshot = pd.DataFrame(
+        [
+            {
+                "date": pd.Timestamp(target),
+                "开盘": row["今开"],
+                "最高": row["最高"],
+                "最低": row["最低"],
+                "收盘": row["最新价"],
+                "成交量": row["成交量"],
+            }
+        ]
+    )
+    try:
+        frame = _normalise(snapshot, code)
+    except IndexDataError:
+        return None
+    if frame[INDEX_COLUMNS].isna().any().any():
+        return None
+    return frame
+
+
+def _append_spot_if_needed(
+    frame: pd.DataFrame, code: str, end_date: str
+) -> pd.DataFrame:
+    """当日线尚未覆盖目标日期时，尝试用收盘快照补齐最后一根 K 线。"""
+    target = pd.Timestamp(end_date).date()
+    if frame.empty or frame.index.max().date() >= target:
+        return frame
+    spot_frame = _sina_spot_daily(code, target, float(frame["close"].iloc[-1]))
+    if spot_frame is None or spot_frame.index.max().date() != target:
+        return frame
+    combined = pd.concat([frame, spot_frame]).sort_index()
+    combined.attrs["source"] = f"{frame.attrs.get('source', '')}+spot"
+    return combined
+
+
 def default_fetcher(code: str, start_date: str, end_date: str | None = None) -> pd.DataFrame:
     """优先东方财富指数日线；限流或失败时自动切到新浪日线。
 
@@ -84,7 +141,7 @@ def default_fetcher(code: str, start_date: str, end_date: str | None = None) -> 
         )
         result = _normalise(frame, code)
         result.attrs["source"] = "eastmoney"
-        return result
+        return _append_spot_if_needed(result, code, end)
     except Exception as east_error:
         # 东方财富 push2 常被临时限流，直接切新浪，不再反复重试
         pass
@@ -101,7 +158,7 @@ def default_fetcher(code: str, start_date: str, end_date: str | None = None) -> 
         if result.empty:
             raise IndexDataError(f"新浪日线在 {start_date}~{end} 区间没有数据")
         result.attrs["source"] = "sina"
-        return result
+        return _append_spot_if_needed(result, code, end)
     except Exception as sina_error:
         raise IndexDataError(
             f"东方财富接口失败：{east_error}；新浪接口也失败：{sina_error}"
@@ -216,8 +273,13 @@ def load_prices(
 
         try:
             frame = fetch(code, fetch_start, end)
-            if str(frame.attrs.get("source", "")) == "sina":
+            source = str(frame.attrs.get("source", ""))
+            if source == "sina":
                 warnings.append(f"{label} 东方财富行情暂不可用，已自动切换新浪日线")
+            elif "spot" in source:
+                warnings.append(
+                    f"{label} 日线接口尚未发布当日数据，已用新浪收盘快照补充 {end} K线"
+                )
         except Exception as exc:
             if not cached.empty:
                 raw[code] = cached

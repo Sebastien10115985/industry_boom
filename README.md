@@ -358,7 +358,7 @@ python -c "from regime_provider import compute_or_cached_report; print(compute_o
 | FDR007（银行间存款 7 天回购定盘利率） | 交易日每日，约 11:30 发布 | `liquidity_sources.update_liquidity_cache()` |
 | 两融余额、十年期国债收益率 | 交易日每日，收盘后更新 | `liquidity_sources.update_liquidity_cache()` |
 | M1/M2、社融存量与存量同比 | 月度，通常在次月 10 日前后 | `liquidity_sources.update_liquidity_cache()` |
-| 五个宽基指数日线（上证50、沪深300、中证500、创业板指、科创50） | 交易日每日 | `regime_provider.compute_or_cached_report(force_refresh=True)` |
+| 五个宽基指数日线（上证50、沪深300、中证500、创业板指、科创50） | 交易日每日；收盘后日线接口未出当日数据时，按昨收匹配用新浪快照补一根 K 线 | `regime_provider.compute_or_cached_report(force_refresh=True)` |
 | 消息催化期货/股票日线 | 交易日每日 | `catalyst.build_symbol_report()`、`load_or_fetch_daily()` |
 | 个股市值行情 | 行情快照，项目按最大 1 天陈旧度使用 | `market_cap_provider.sync_market_caps()` |
 | 财经快讯 | 7×24 滚动；页面手动获取，不进入导出，也不做自动解读 | `catalyst.fetch_finance_news()` |

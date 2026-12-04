@@ -28,6 +28,7 @@ from bull_bear import (  # noqa: E402
     ruler_bands,
     state_of,
 )
+from bull_bear.data_loader import _append_spot_if_needed  # noqa: E402
 from regime_provider import (  # noqa: E402
     _restore_cache_from_bundled,
     compute_or_cached_report,
@@ -185,6 +186,49 @@ class BullBearAlgorithmTests(unittest.TestCase):
         with self.assertRaises(IndexDataError) as context:
             load_prices(empty_config, force_refresh=True, fetcher=broken, check_names=False)
         self.assertIn("`000016`（上证50） 行情拉取失败", str(context.exception))
+
+    def test_spot_snapshot_appends_only_when_previous_close_matches(self) -> None:
+        daily = pd.DataFrame(
+            {
+                "open": [99.0],
+                "high": [101.0],
+                "low": [98.0],
+                "close": [100.0],
+                "volume": [1000.0],
+            },
+            index=pd.to_datetime(["2026-12-03"]),
+        )
+        daily.attrs["source"] = "sina"
+        spot = pd.DataFrame(
+            [
+                {
+                    "代码": "sh000016",
+                    "昨收": 100.0,
+                    "今开": 101.0,
+                    "最高": 102.0,
+                    "最低": 99.0,
+                    "最新价": 101.5,
+                    "成交量": 1234.0,
+                }
+            ]
+        )
+        with patch("bull_bear.data_loader.datetime") as clock, patch(
+            "akshare.stock_zh_index_spot_sina", return_value=spot
+        ):
+            clock.now.return_value.hour = 16
+            appended = _append_spot_if_needed(daily, "000016", "20261204")
+        self.assertEqual(appended.index.max().date(), pd.Timestamp("2026-12-04").date())
+        self.assertEqual(float(appended["close"].iloc[-1]), 101.5)
+        self.assertEqual(appended.attrs["source"], "sina+spot")
+
+        spot["昨收"] = 90.0
+        with patch("bull_bear.data_loader.datetime") as clock, patch(
+            "akshare.stock_zh_index_spot_sina", return_value=spot
+        ):
+            clock.now.return_value.hour = 16
+            skipped = _append_spot_if_needed(daily, "000016", "20261204")
+        self.assertEqual(skipped.index.max().date(), pd.Timestamp("2026-12-03").date())
+        self.assertEqual(skipped.attrs["source"], "sina")
 
     def test_ruler_bands_follow_target_shares(self) -> None:
         config = replace(
