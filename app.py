@@ -121,12 +121,12 @@ from wechat_export import (
     BOTTOM_VOLUME_NOTE,
     COMMODITY_SCORE_NOTE,
     COMMODITY_SCORE_SERIES,
-    build_bottom_volume_table_chart,
     daily_cache_status,
     dated_folder_name,
     dated_markdown_name,
     export_blocks as export_wechat_blocks,
     format_bottom_volume_frame,
+    LIQUIDITY_COMPONENT_NOTES,
     monthly_cache_status,
     prepare_chart,
     prosperity_export_frame,
@@ -3074,7 +3074,8 @@ with liquidity_tab:
                 custom_weights,
             )
             st.dataframe(short_term_components, width="stretch", hide_index=True)
-            st.caption("「最新值」为原始单位：银行间存款7天回购利率DR007、两融余额同比为 %，两融余额为亿元。")
+            for note in LIQUIDITY_COMPONENT_NOTES:
+                st.caption(note)
 
             st.divider()
             st.subheader("信用货币长期利率与增速")
@@ -4577,10 +4578,10 @@ def _export_wechat_content() -> dict[str, Any]:
         if chart is not None:
             blocks.append({"kind": "image", "name": name, "chart": chart})
 
-    def add_table(title: str, frame: Any) -> None:
+    def add_table(title: str, frame: Any, *, max_rows: int = 60) -> None:
         if frame is not None and not getattr(frame, "empty", False):
             blocks.append({"kind": "heading", "title": title})
-            blocks.append({"kind": "table", "frame": frame, "max_rows": 60})
+            blocks.append({"kind": "table", "frame": frame, "max_rows": max_rows})
 
     # ---- 风险预警 ----
     blocks.append({"kind": "heading", "title": "风险预警"})
@@ -4687,6 +4688,8 @@ def _export_wechat_content() -> dict[str, Any]:
             add_image("流动性三条曲线", prepare_chart(liquidity_chart, width=900))
     add_table("成分参数及权重", globals().get("liquidity_weight_table"))
     add_table("短期成分表", globals().get("short_term_components"))
+    for note in LIQUIDITY_COMPONENT_NOTES:
+        blocks.append({"kind": "text", "content": note})
     add_table("长期成分表", globals().get("money_components"))
 
     raw_charts = globals().get("liquidity_raw_charts") or []
@@ -4776,31 +4779,8 @@ def _export_wechat_content() -> dict[str, Any]:
                 "content": "本次导出未附带底部放量标的池：请先在观察库页点击「底部放量观察」完成扫描。",
             }
         )
-    elif len(pool_frame) <= 20:
-        add_table("底部放量观察标的池", pool_frame)
     else:
-        chunk_size = 40
-        chunks = [
-            pool_frame.iloc[start : start + chunk_size]
-            for start in range(0, len(pool_frame), chunk_size)
-        ]
-        blocks.append(
-            {
-                "kind": "text",
-                "content": (
-                    f"标的池共 {len(pool_frame)} 只，表项较长，改用图片列出，"
-                    f"共 {len(chunks)} 张。"
-                ),
-            }
-        )
-        for index, chunk in enumerate(chunks, start=1):
-            chart = build_bottom_volume_table_chart(chunk, max_rows=chunk_size)
-            name = (
-                "底部放量观察标的池"
-                if len(chunks) == 1
-                else f"底部放量观察标的池_{index}"
-            )
-            add_image(name, prepare_chart(chart, width=None))
+        add_table("底部放量观察标的池", pool_frame, max_rows=len(pool_frame))
 
     # ---- 海关数据 ----
     blocks.append({"kind": "heading", "title": "海关数据"})

@@ -86,6 +86,20 @@ class WechatExportTests(unittest.TestCase):
         self.assertIn("数据说明", frame.columns)
         self.assertIsNone(wechat_export.prosperity_export_frame(None))
 
+    def test_liquidity_component_notes_include_z_definition(self):
+        notes = wechat_export.LIQUIDITY_COMPONENT_NOTES
+        self.assertEqual(len(notes), 4)
+        joined = "\n".join(notes)
+        for fragment in (
+            "Z = (x − 滚动均值) / 滚动标准差",
+            "68% / 95% / 99.7%",
+            "不是概率或分位数",
+            "52 周（最少 26 周）",
+            "36 个月（最少 18 个月）",
+            "长期利率增速，下同。",
+        ):
+            self.assertIn(fragment, joined)
+
     def test_bottom_volume_note_and_columns(self):
         note = wechat_export.BOTTOM_VOLUME_NOTE
         for fragment in ("250 个交易日", "15%", "40 个交易日", "成交额代理", "连续 3 日"):
@@ -119,32 +133,6 @@ class WechatExportTests(unittest.TestCase):
         self.assertEqual(result.iloc[0]["连续放量天数"], "3")
         self.assertEqual(result.iloc[0]["近5日日均成交额(亿元)"], "1.23")
         self.assertTrue(wechat_export.format_bottom_volume_frame(None).empty)
-
-    def test_build_bottom_volume_table_chart_serializes_cells(self):
-        frame = pd.DataFrame(
-            {
-                "证券代码": ["600001.SH"],
-                "公司名称": ["甲"],
-                "综合得分": [88.0],
-                "最新价": [50.0],
-                "250日价格分位": [0.123],
-                "筑底交易日": [59],
-                "连续放量天数": [3],
-                "近5日日均成交额(亿元)": [1.2345],
-                "数据日期": ["2026-12-04"],
-            }
-        )
-        chart = wechat_export.build_bottom_volume_table_chart(frame, max_rows=2)
-        self.assertIsNotNone(chart)
-        prepared = wechat_export.prepare_chart(chart, width=None)
-        spec = prepared.to_dict()
-        self.assertIn("text", str(spec.get("mark")))
-        data = spec.get("data") or {}
-        datasets = spec.get("datasets") or {}
-        values = data.get("values") if "values" in data else datasets.get(data.get("name"), [])
-        self.assertEqual(len(values), 2 * len(wechat_export.BOTTOM_VOLUME_TABLE_COLUMNS))
-        self.assertTrue(any(cell["text"] == "证券代码" for cell in values))
-        self.assertTrue(any(cell["text"] == "600001.SH" for cell in values))
 
     def test_prepare_chart_inlines_nested_layer_datasets(self):
         frame = pd.DataFrame(

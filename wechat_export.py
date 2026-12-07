@@ -54,6 +54,20 @@ BOTTOM_VOLUME_NOTE = (
     "命中的股票作为投机观察标的池列出。"
 )
 
+# 流动性成分表注释：页面与公众号共用，避免两处口径不一致。
+LIQUIDITY_COMPONENT_NOTES = (
+    "当前值（表中「最新值」）为最近一期原始值：DR007、两融余额同比为 %，两融余额为亿元。",
+    "Z值为同向化后的滚动标准化值：Z = (x − 滚动均值) / 滚动标准差，"
+    "标准差按样本口径计算（ddof=1）。正值为相对自身历史偏宽松，负值为偏紧；"
+    "标准差为 0 时显示「—」。",
+    "统计含义：当前观测值距离其参考窗口均值有多少个标准差。"
+    "若近似正态分布，|Z|≤1 / 2 / 3 分别覆盖约 68% / 95% / 99.7% 的常见波动；"
+    "但金融序列不严格正态，Z值更宜理解为相对最近自身历史的偏离程度，"
+    "不是概率或分位数。",
+    "滚动周期：周度指标用 52 周（最少 26 周），月度指标用 36 个月（最少 18 个月）。"
+    "长期利率增速，下同。",
+)
+
 BOTTOM_VOLUME_TABLE_COLUMNS = (
     "证券代码",
     "公司名称",
@@ -306,58 +320,6 @@ def format_bottom_volume_frame(frame: pd.DataFrame | None) -> pd.DataFrame:
             lambda value: "" if pd.isna(value) else str(value)
         )
     return shown
-
-
-def _display_width(value: Any) -> int:
-    return sum(2 if ord(char) > 127 else 1 for char in str(value))
-
-
-def build_bottom_volume_table_chart(
-    frame: pd.DataFrame, *, max_rows: int = 40
-) -> alt.Chart | None:
-    """标的池太长时改成 Altair 文本表格图，交给 vl-convert 保存 PNG。"""
-    shown = format_bottom_volume_frame(frame).head(int(max_rows))
-    if shown.empty:
-        return None
-    columns = list(shown.columns)
-    widths: list[float] = []
-    for column in columns:
-        width = max([_display_width(column)] + [_display_width(value) for value in shown[column]])
-        widths.append(min(max(width * 7 + 18, 72), 220))
-    positions: list[float] = []
-    cursor = 0.0
-    for width in widths:
-        positions.append(cursor + width / 2)
-        cursor += width
-
-    cells: list[dict[str, Any]] = []
-    for index, column in enumerate(columns):
-        cells.append({"x": positions[index], "y": 0, "text": column, "header": True})
-    for row_index, (_, row) in enumerate(shown.iterrows(), start=1):
-        for col_index, column in enumerate(columns):
-            cells.append(
-                {
-                    "x": positions[col_index],
-                    "y": row_index,
-                    "text": str(row[column]),
-                    "header": False,
-                }
-            )
-    return (
-        alt.Chart(pd.DataFrame(cells))
-        .mark_text(align="center", baseline="middle", fontSize=10)
-        .encode(
-            x=alt.X("x:Q", scale=alt.Scale(domain=[0, cursor], zero=False), axis=None),
-            y=alt.Y(
-                "y:Q",
-                scale=alt.Scale(domain=[len(shown) + 0.5, -0.5], zero=False),
-                axis=None,
-            ),
-            text=alt.Text("text:N"),
-            color=alt.condition("datum.header", alt.value("#111827"), alt.value("#374151")),
-        )
-        .properties(width=cursor, height=(len(shown) + 1) * 22 + 12)
-    )
 
 
 def frame_to_markdown(frame: pd.DataFrame, max_rows: int = 50) -> str:
