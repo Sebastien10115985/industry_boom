@@ -4852,8 +4852,8 @@ def _export_wechat_content() -> dict[str, Any]:
     blocks.append({"kind": "heading", "title": "公网地址"})
     blocks.append({"kind": "text", "content": PUBLIC_URL_TEXT.replace("\n", "  \n")})
 
-    # ---- 风险提示 ----
-    blocks.append({"kind": "heading", "title": "风险提示"})
+    # ---- 免责声明 ----
+    blocks.append({"kind": "heading", "title": "免责声明"})
     blocks.append({"kind": "text", "content": DISCLAIMER_TEXT.replace("\n", "  \n")})
 
     export_day = date.today()
