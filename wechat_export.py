@@ -1,14 +1,17 @@
-"""管理员「输出公众号内容」：把选定图表与表格导出为 Markdown + PNG。
+"""管理员「输出公众号内容」：把选定图表与表格导出为 Markdown + PNG + 自包含 HTML。
 
 图片复用页面已有的 Altair 图表，通过 vl-convert-python 保存为 PNG。
 Markdown 中图片占位格式为 ``![图名](图名.png)``，图片名同名于图表名。
+HTML 把同一批 PNG 以 Base64 data URI 内嵌，浏览器打开后可整页复制到公众号后台。
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 from datetime import date, timedelta
+from html import escape as html_escape
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +39,8 @@ COMMODITY_SCORE_NOTE = (
     "背景色对应五档状态，深灰虚线为阈值线。导出前会按最近工作日校验并补齐日线；"
     "分值只适合同一品种纵向比较，不同品种之间不可直接横向比较。"
 )
+
+CUSTOMS_EXPORT_NOTE = "海关总署月度公报出口商品数据，9种重点商品累计金额同比走势图。"
 
 # 公众号景气排名表只保留这六列，顺序与用户口径一致；页面展示列不受影响。
 PROSPERITY_EXPORT_COLUMNS = (
@@ -361,27 +366,96 @@ def frame_to_markdown(frame: pd.DataFrame, max_rows: int = 50) -> str:
     return "\n".join(lines)
 
 
+_HTML_BODY_STYLE = (
+    "margin:0;padding:24px;background:#fff;color:#1f2937;"
+    "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;"
+    "line-height:1.75;"
+)
+_HTML_H1_STYLE = "font-size:24px;line-height:1.4;margin:24px 0 16px;color:#111827;"
+_HTML_H2_STYLE = (
+    "font-size:20px;line-height:1.4;margin:28px 0 12px;padding-left:10px;"
+    "border-left:4px solid #2563eb;color:#111827;"
+)
+_HTML_P_STYLE = "margin:10px 0;font-size:15px;word-break:break-word;"
+_HTML_IMG_STYLE = "display:block;max-width:100%;height:auto;margin:14px 0;"
+_HTML_TABLE_STYLE = "width:100%;border-collapse:collapse;margin:12px 0;font-size:13px;"
+_HTML_TH_STYLE = (
+    "border:1px solid #d1d5db;padding:6px 8px;background:#f3f4f6;"
+    "text-align:left;white-space:nowrap;"
+)
+_HTML_TD_STYLE = "border:1px solid #d1d5db;padding:6px 8px;vertical-align:top;"
+
+
+def _html_text(value: Any) -> str:
+    text = html_escape(str(value), quote=False)
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
+
+
+def frame_to_html(frame: pd.DataFrame | None, max_rows: int = 50) -> str:
+    """DataFrame 转 HTML 表格，供自包含导出文档使用。"""
+    if frame is None or frame.empty:
+        return f'<p style="{_HTML_P_STYLE}"><em>（无数据）</em></p>'
+    shown = frame.copy()
+    truncated = False
+    if max_rows and len(shown) > max_rows:
+        shown = shown.head(max_rows)
+        truncated = True
+    columns = [str(column) for column in shown.columns]
+    header = "".join(
+        f'<th style="{_HTML_TH_STYLE}">{html_escape(column)}</th>' for column in columns
+    )
+    rows = []
+    for row in shown.itertuples(index=False, name=None):
+        cells = "".join(f'<td style="{_HTML_TD_STYLE}">{_html_text(value)}</td>' for value in row)
+        rows.append(f"<tr>{cells}</tr>")
+    html = (
+        f'<table style="{_HTML_TABLE_STYLE}">'
+        f"<thead><tr>{header}</tr></thead><tbody>{''.join(rows)}</tbody></table>"
+    )
+    if truncated:
+        html += (
+            f'<p style="{_HTML_P_STYLE}"><em>'
+            f"（仅展示前 {max_rows} 行，共 {len(frame)} 行）"
+            "</em></p>"
+        )
+    return html
+
+
 def export_blocks(
     blocks: list[dict[str, Any]],
     output_dir: str | Path = DEFAULT_OUTPUT_DIR,
     markdown_name: str | None = None,
     subdir: str | None = None,
 ) -> dict[str, Any]:
-    """按块导出 Markdown 与图片。
+    """按块导出 Markdown、PNG 与自包含 HTML。
 
     block.kind 支持：heading / text / image / table。
     image 块需提供 ``name`` 与 ``chart``，table 块需提供 ``frame``。
-    ``subdir`` 用于按日期归档，图片与 Markdown 均写入该子目录。
+    ``subdir`` 用于按日期归档；Markdown、PNG 与 HTML 均写入该子目录。
+    HTML 与 Markdown 同名（扩展名 .html），图片用 Base64 data URI 内嵌。
     """
     md_name = markdown_name or dated_markdown_name()
+    title = Path(md_name).stem
     target = Path(output_dir)
     if subdir:
         target = target / safe_filename(str(subdir))
     target.mkdir(parents=True, exist_ok=True)
-    for stale in target.glob("*.png"):
-        stale.unlink()
+    for pattern in ("*.png", "*.html"):
+        for stale in target.glob(pattern):
+            stale.unlink()
 
-    lines: list[str] = [f"# {Path(md_name).stem}", ""]
+    lines: list[str] = [f"# {title}", ""]
+    html_parts: list[str] = [
+        "<!doctype html>",
+        '<html lang="zh-CN">',
+        "<head>",
+        '<meta charset="utf-8">',
+        f"<title>{html_escape(title)}</title>",
+        "</head>",
+        f'<body style="{_HTML_BODY_STYLE}">',
+        '<article style="max-width:900px;margin:0 auto;">',
+        f'<h1 style="{_HTML_H1_STYLE}">{html_escape(title)}</h1>',
+    ]
     images: list[str] = []
     previous_transformer = alt.data_transformers.active
     # 导出图片已内联数据；放开 Altair 默认 5000 行限制，避免长历史分值曲线被截断。
@@ -390,9 +464,13 @@ def export_blocks(
         for block in blocks:
             kind = str(block.get("kind", ""))
             if kind == "heading":
-                lines.append(f"## {block.get('title', '')}")
+                heading = str(block.get("title", ""))
+                lines.append(f"## {heading}")
+                html_parts.append(f'<h2 style="{_HTML_H2_STYLE}">{html_escape(heading)}</h2>')
             elif kind == "text":
-                lines.append(str(block.get("content", "")))
+                content = str(block.get("content", ""))
+                lines.append(content)
+                html_parts.append(f'<p style="{_HTML_P_STYLE}">{_html_text(content)}</p>')
             elif kind == "image":
                 name = str(block.get("name", "未命名"))
                 chart = block.get("chart")
@@ -400,20 +478,30 @@ def export_blocks(
                     continue
                 filename = f"{safe_filename(name)}.png"
                 chart.save(str(target / filename), format="png", scale=2)
+                encoded = base64.b64encode((target / filename).read_bytes()).decode("ascii")
                 lines.append(f"![{name}]({filename})")
+                html_parts.append(
+                    f'<img src="data:image/png;base64,{encoded}" '
+                    f'alt="{html_escape(name)}" style="{_HTML_IMG_STYLE}">'
+                )
                 images.append(filename)
             elif kind == "table":
-                lines.append(
-                    frame_to_markdown(block.get("frame"), max_rows=int(block.get("max_rows", 50)))
-                )
+                max_rows = int(block.get("max_rows", 50))
+                frame = block.get("frame")
+                lines.append(frame_to_markdown(frame, max_rows=max_rows))
+                html_parts.append(frame_to_html(frame, max_rows=max_rows))
             lines.append("")
     finally:
         alt.data_transformers.enable(previous_transformer)
 
+    html_parts.extend(["</article>", "</body>", "</html>"])
     markdown_path = target / md_name
     markdown_path.write_text("\n".join(lines), encoding="utf-8")
+    html_path = target / f"{title}.html"
+    html_path.write_text("\n".join(html_parts), encoding="utf-8")
     return {
         "markdown": str(markdown_path),
+        "html": str(html_path),
         "images": images,
         "blocks": len(blocks),
     }

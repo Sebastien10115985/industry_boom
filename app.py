@@ -121,6 +121,7 @@ from wechat_export import (
     BOTTOM_VOLUME_NOTE,
     COMMODITY_SCORE_NOTE,
     COMMODITY_SCORE_SERIES,
+    CUSTOMS_EXPORT_NOTE,
     daily_cache_status,
     dated_folder_name,
     dated_markdown_name,
@@ -2129,6 +2130,10 @@ with risk_tab:
         )
         volume_panel = volume_chart.add_params(zoom).properties(width="container", height=110)
         if_chart = alt.vconcat(candle_panel, volume_panel)
+        if_export_chart = alt.vconcat(
+            prepare_chart(candle_panel, width=900),
+            prepare_chart(volume_panel, width=900),
+        )
         st.altair_chart(if_chart, width="stretch")
         st.caption(
             f"共 {len(window)} 个交易日（{window['date'].min():%Y-%m-%d} ~ {window['date'].max():%Y-%m-%d}），"
@@ -4603,8 +4608,8 @@ def _export_wechat_content() -> dict[str, Any]:
             ),
         }
     )
-    add_image("牛熊游标卡尺", globals().get("regime_chart"))
-    add_image("历史综合分曲线", globals().get("history_chart"))
+    add_image("牛熊游标卡尺", prepare_chart(globals().get("regime_chart"), width=900))
+    add_image("历史综合分曲线", prepare_chart(globals().get("history_chart"), width=900))
     add_table("分组状态", globals().get("group_table"))
     add_table("当日五指数明细", globals().get("five_index_table"))
     factor_weights = globals().get("factor_weights") or {}
@@ -4632,7 +4637,10 @@ def _export_wechat_content() -> dict[str, Any]:
                 ),
             }
         )
-    add_image("沪深300期货指数IF主力K线与成交量", globals().get("if_chart"))
+    add_image(
+        "沪深300期货指数IF主力K线与成交量",
+        globals().get("if_export_chart") or globals().get("if_chart"),
+    )
 
     # ---- 流动性分析 ----
     blocks.append({"kind": "heading", "title": "流动性分析"})
@@ -4798,6 +4806,7 @@ def _export_wechat_content() -> dict[str, Any]:
 
     # ---- 海关数据 ----
     blocks.append({"kind": "heading", "title": "海关数据"})
+    blocks.append({"kind": "text", "content": CUSTOMS_EXPORT_NOTE})
     yoy_frame = globals().get("yoy_long")
     if yoy_frame is None or getattr(yoy_frame, "empty", True):
         customs_frame = globals().get("customs_frame")
@@ -4884,11 +4893,12 @@ with st.sidebar:
                 for item in preflight:
                     label = status_labels.get(item["status"], item["status"])
                     st.caption(f"[{label}] {item['name']}：{item['detail']}")
-            with st.spinner("正在生成 Markdown 与图片…"):
+            with st.spinner("正在生成 Markdown、图片与自包含 HTML…"):
                 try:
                     export_result = _export_wechat_content()
                     st.success(
-                        f"已生成 {export_result['markdown']}，图片 {len(export_result['images'])} 张。"
+                        f"已生成 {export_result['markdown']}，图片 {len(export_result['images'])} 张；"
+                        f"自包含 HTML：{export_result['html']}（浏览器打开后可整页复制到公众号后台）。"
                     )
                 except Exception as exc:
                     st.error(f"导出失败：{exc}")

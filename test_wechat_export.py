@@ -60,6 +60,12 @@ class WechatExportTests(unittest.TestCase):
         self.assertIn("250 个交易日", note)
         self.assertIn("深灰虚线", note)
 
+    def test_customs_export_note(self):
+        self.assertEqual(
+            wechat_export.CUSTOMS_EXPORT_NOTE,
+            "海关总署月度公报出口商品数据，9种重点商品累计金额同比走势图。",
+        )
+
     def test_prosperity_export_frame_keeps_only_requested_columns(self):
         frame = pd.DataFrame(
             {
@@ -176,6 +182,20 @@ class WechatExportTests(unittest.TestCase):
         self.assertIn("换行 测试", markdown)
         self.assertIn("仅展示前 2 行", markdown)
 
+    def test_frame_to_html_escapes_and_limits_rows(self):
+        frame = pd.DataFrame(
+            {
+                "名称": ["<b>A&B</b>", "换行\n测试", "第三行"],
+                "数值": [1, 2, 3],
+            }
+        )
+        html = wechat_export.frame_to_html(frame, max_rows=2)
+        self.assertIn("<table", html)
+        self.assertIn("&lt;b&gt;A&amp;B&lt;/b&gt;", html)
+        self.assertIn("换行<br>测试", html)
+        self.assertIn("仅展示前 2 行，共 3 行", html)
+        self.assertNotIn("第三行", html)
+
     def test_export_blocks_writes_markdown_and_images(self):
         frame = pd.DataFrame({"指标": ["分数"], "值": [12.3]})
         chart = (
@@ -199,6 +219,29 @@ class WechatExportTests(unittest.TestCase):
             self.assertIn("| 指标 | 值 |", content)
             self.assertEqual(len(result["images"]), 1)
 
+            html_path = Path(result["html"])
+            self.assertEqual(html_path, markdown_path.with_suffix(".html"))
+            html = html_path.read_text(encoding="utf-8")
+            self.assertTrue(html.startswith("<!doctype html>"))
+            self.assertIn("风险预警</h2>", html)
+            self.assertIn("说明文字", html)
+            self.assertIn("<table", html)
+            self.assertIn("data:image/png;base64,", html)
+            self.assertIn('alt="历史综合分曲线"', html)
+
+    def test_export_blocks_removes_stale_html_and_png(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            (target / "stale.html").write_text("旧文件", encoding="utf-8")
+            (target / "stale.png").write_bytes(b"old")
+            result = wechat_export.export_blocks(
+                [], output_dir=directory, markdown_name="empty.md"
+            )
+            self.assertEqual(result["html"], str(target / "empty.html"))
+            self.assertFalse((target / "stale.html").exists())
+            self.assertFalse((target / "stale.png").exists())
+            self.assertTrue((target / "empty.html").exists())
+
     def test_export_blocks_writes_into_dated_subdir(self):
         day = date(2026, 12, 3)
         folder = wechat_export.dated_folder_name(day)
@@ -215,6 +258,9 @@ class WechatExportTests(unittest.TestCase):
             )
             target = Path(directory) / folder
             self.assertEqual(Path(result["markdown"]), target / markdown_name)
+            self.assertEqual(
+                Path(result["html"]), target / f"{Path(markdown_name).stem}.html"
+            )
             self.assertTrue((target / "曲线.png").exists())
             content = (target / markdown_name).read_text(encoding="utf-8")
             self.assertTrue(content.startswith(f"# {Path(markdown_name).stem}"))
