@@ -15,7 +15,6 @@ from streamlit.components.v1 import html as components_html
 
 from financing_dividend_provider import attach_financing_dividend
 from data_io import (
-    dataframe_to_excel_bytes,
     normalize_input,
 )
 from disclosure_pipeline import DEFAULT_DATA_PATH, load_online_financials
@@ -98,6 +97,8 @@ from catalyst import (
     load_config as load_catalyst_config,
     load_daily,
     load_or_fetch_daily,
+    screen_bottom_volume,
+    stock_source_symbol,
     save_config as save_catalyst_config,
     save_keywords_for,
 )
@@ -117,18 +118,29 @@ from prosperity import (
 )
 from admin_auth import verify_admin_key
 from wechat_export import (
+    BOTTOM_VOLUME_NOTE,
     COMMODITY_SCORE_NOTE,
     COMMODITY_SCORE_SERIES,
+    build_bottom_volume_table_chart,
     daily_cache_status,
     dated_folder_name,
     dated_markdown_name,
     export_blocks as export_wechat_blocks,
+    format_bottom_volume_frame,
     monthly_cache_status,
     prepare_chart,
+    prosperity_export_frame,
     refresh_stale_sources,
 )
 from prosperity_mapping import mapped_industry_ids
-from ranking import MODEL_SPECS, model_weight_table, prepare_growth_metrics, score_snapshot, select_snapshot
+from ranking import (
+    MODEL_SPECS,
+    model_weight_table,
+    prepare_growth_metrics,
+    score_snapshot,
+    select_snapshot,
+    select_watchlist,
+)
 from sw_constituents import SNAPSHOT_DATE, constituents_for, industry_coverage
 
 st.set_page_config(page_title="宏观与行业景气动态观察看板", page_icon=None, layout="wide")
@@ -784,7 +796,7 @@ except Exception as exc:
     st.error(f"计算排名失败：{exc}")
     st.stop()
 
-watchlist = ranking[ranking["in_watchlist"]].copy()
+watchlist = select_watchlist(ranking, min_score=60.0)
 industry_count = ranking["industry_l3_id"].nunique() if not ranking.empty else 0
 eligible_count = int(ranking["eligible"].sum()) if not ranking.empty else 0
 
@@ -2241,6 +2253,7 @@ with risk_tab:
 
 with watch_tab:
     st.info("当前使用巨潮资讯正式定期报告的本地提取缓存。")
+    st.caption("观察库口径：命中行业排名，且综合得分严格大于 60。")
     watch_metric_columns = st.columns(4)
     watch_metric_columns[0].metric("三级行业", f"{industry_count}")
     watch_metric_columns[1].metric("本期已公告公司", f"{len(ranking)}")
@@ -2278,15 +2291,72 @@ with watch_tab:
         _render_company_trend_chart(all_industry_financials, company_id, company_label)
     else:
         st.caption("提示：点击表格行首复选框，或使用上方「查看大图」下拉框，查看历史趋势曲线。")
-    excel_bytes = dataframe_to_excel_bytes(ranking, watchlist, model_weight_table())
-    st.download_button(
-        "下载本期观察库与完整排名",
-        data=excel_bytes,
-        file_name=f"industry_watchlist_{pd.Timestamp(report_period):%Y%m%d}_asof_{as_of:%Y%m%d}.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        width="stretch",
-        type="primary",
-    )
+    if st.button("底部放量观察", key="bottom_volume_scan", width="stretch", type="primary"):
+        scan_warnings: list[str] = []
+
+        def _load_watch_daily(company_id: str) -> pd.DataFrame:
+            code = str(company_id).strip().upper()
+            plain_code = code.split(".")[0]
+            item = {
+                "code": plain_code,
+                "source_symbol": stock_source_symbol(code),
+                "kind": "stock",
+            }
+            frame, _, warning = load_or_fetch_daily(item, force_refresh=False)
+            if warning:
+                scan_warnings.append(warning)
+            expected = pd.Timestamp.today().normalize() - pd.offsets.BDay(1)
+            latest = pd.Timestamp(frame.index[-1]).normalize() if len(frame.index) else pd.NaT
+            if pd.isna(latest) or latest < expected:
+                frame, _, warning = load_or_fetch_daily(item, force_refresh=True)
+                if warning:
+                    scan_warnings.append(warning)
+            return frame
+
+        with st.spinner("正在扫描全量观察库并补齐个股日线…"):
+            progress = st.progress(0.0)
+
+            def _advance(done: int, total: int) -> None:
+                progress.progress(done / total if total else 1.0)
+
+            pool, failed = screen_bottom_volume(
+                watchlist,
+                daily_loader=_load_watch_daily,
+                progress=_advance,
+                max_workers=4,
+            )
+        failed.extend(scan_warnings)
+        st.session_state["bottom_volume_pool"] = pool
+        st.session_state["bottom_volume_failures"] = sorted(set(failed))
+        st.success(
+            f"扫描完成：共 {len(watchlist)} 只，命中 {len(pool)} 只，"
+            f"失败 {len(set(failed))} 只。"
+        )
+
+    st.markdown("**底部放量观察标的池**")
+    pool = st.session_state.get("bottom_volume_pool")
+    failed = st.session_state.get("bottom_volume_failures", [])
+    if pool is None:
+        st.caption("点击「底部放量观察」后，符合条件的股票会列在下方，作为投机观察标的池。")
+    elif pool.empty:
+        st.info("本次扫描未发现符合条件的股票。")
+    else:
+        st.caption(
+            "筛选口径：近 250 个交易日价格分位 ≤ 15%；近 40 个交易日（约两个月）"
+            "未创 250 日新低；近 5 个交易日内成交额代理（收盘价×成交量）至少连续 3 日递增。"
+        )
+        display_pool = pool.copy()
+        display_pool["250日价格分位"] = display_pool["250日价格分位"].map(lambda value: f"{value:.1%}")
+        display_pool["综合得分"] = display_pool["综合得分"].map(lambda value: f"{value:.2f}")
+        display_pool["最新价"] = display_pool["最新价"].map(lambda value: f"{value:.2f}")
+        display_pool["近5日日均成交额(亿元)"] = display_pool["近5日日均成交额(亿元)"].map(
+            lambda value: f"{value:.2f}"
+        )
+        st.dataframe(display_pool, width="stretch", hide_index=True)
+    if failed:
+        with st.expander(f"扫描失败明细（{len(failed)} 只）", expanded=False):
+            for item in failed:
+                st.caption(item)
 
 with prosperity_tab:
     st.caption(
@@ -4644,7 +4714,9 @@ def _export_wechat_content() -> dict[str, Any]:
             ),
         }
     )
-    add_table("景气排名表", globals().get("prosperity_rank_table"))
+    add_table(
+        "景气排名表", prosperity_export_frame(globals().get("prosperity_rank_table"))
+    )
     rank_frame = globals().get("prosperity_rank_table")
     top_frame = globals().get("top_table")
     top_key = ""
@@ -4692,6 +4764,43 @@ def _export_wechat_content() -> dict[str, Any]:
             else alt.vconcat(*export_charts).resolve_scale(y="independent")
         )
         add_image("单行业景气趋势", trend_combined)
+
+    # ---- 底部放量观察 ----
+    blocks.append({"kind": "heading", "title": "底部放量观察"})
+    blocks.append({"kind": "text", "content": BOTTOM_VOLUME_NOTE})
+    pool_frame = format_bottom_volume_frame(st.session_state.get("bottom_volume_pool"))
+    if pool_frame.empty:
+        blocks.append(
+            {
+                "kind": "text",
+                "content": "本次导出未附带底部放量标的池：请先在观察库页点击「底部放量观察」完成扫描。",
+            }
+        )
+    elif len(pool_frame) <= 20:
+        add_table("底部放量观察标的池", pool_frame)
+    else:
+        chunk_size = 40
+        chunks = [
+            pool_frame.iloc[start : start + chunk_size]
+            for start in range(0, len(pool_frame), chunk_size)
+        ]
+        blocks.append(
+            {
+                "kind": "text",
+                "content": (
+                    f"标的池共 {len(pool_frame)} 只，表项较长，改用图片列出，"
+                    f"共 {len(chunks)} 张。"
+                ),
+            }
+        )
+        for index, chunk in enumerate(chunks, start=1):
+            chart = build_bottom_volume_table_chart(chunk, max_rows=chunk_size)
+            name = (
+                "底部放量观察标的池"
+                if len(chunks) == 1
+                else f"底部放量观察标的池_{index}"
+            )
+            add_image(name, prepare_chart(chart, width=None))
 
     # ---- 海关数据 ----
     blocks.append({"kind": "heading", "title": "海关数据"})

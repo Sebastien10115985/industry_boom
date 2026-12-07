@@ -379,6 +379,16 @@ def score_snapshot(
     ).reset_index(drop=True)
 
 
+def select_watchlist(ranking: pd.DataFrame, min_score: float = 60.0) -> pd.DataFrame:
+    """观察库口径：命中行业排名，且综合得分严格大于阈值。"""
+    missing = {"in_watchlist", "weighted_score"}.difference(ranking.columns)
+    if missing:
+        raise ValueError(f"缺少观察库字段：{', '.join(sorted(missing))}")
+    return ranking[
+        ranking["in_watchlist"] & ranking["weighted_score"].gt(float(min_score))
+    ].copy()
+
+
 def model_weight_table() -> pd.DataFrame:
     rows = []
     for model, spec in MODEL_SPECS.items():

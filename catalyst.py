@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,6 +46,27 @@ DEFAULT_KEYWORDS: dict[str, list[str]] = {
 }
 
 DAILY_COLUMNS = ["date", "open", "high", "low", "close", "volume", "hold", "settle"]
+
+# 观察库「底部放量观察」口径：250 日 15% 分位以下、约两个月不创新低、近 3~5 日流动性递增。
+BOTTOM_PRICE_WINDOW = 250
+BOTTOM_PRICE_QUANTILE = 0.15
+BOTTOMING_DAYS = 40
+VOLUME_LOOKBACK_DAYS = 5
+VOLUME_STREAK_DAYS = 3
+BOTTOM_VOLUME_RESULT_COLUMNS = (
+    "证券代码",
+    "公司名称",
+    "三级行业",
+    "模型",
+    "综合得分",
+    "最新价",
+    "250日价格分位",
+    "筑底交易日",
+    "连续放量天数",
+    "近5日日均成交额(亿元)",
+    "数据日期",
+)
+
 # 规则口径变更时递增，让缓存因签名变化自动全量重建提示
 RULE_VERSION = 2
 _COLUMN_MAP = {
@@ -284,6 +306,185 @@ def load_or_fetch_daily(
         raise
     save_daily(code, fresh)
     return fresh, "akshare", ""
+
+
+def stock_source_symbol(company_id: object) -> str:
+    """把 000612.SZ / 600938.SH 转成新浪日线需要的 sz000612 / sh600938。"""
+    text = str(company_id).strip().upper()
+    code, _, market = text.partition(".")
+    code = code.zfill(6)
+    if not market:
+        if code.startswith(("6", "9")):
+            market = "SH"
+        elif code.startswith(("0", "2", "3")):
+            market = "SZ"
+        elif code.startswith(("4", "8")):
+            market = "BJ"
+        else:
+            market = "SH"
+    prefix = {"SH": "sh", "SZ": "sz", "BJ": "bj"}.get(market, "sh")
+    return f"{prefix}{code}"
+
+
+def _trailing_increase_days(values: pd.Series, lookback: int) -> int:
+    """末尾连续递增的交易日数（含最后一日），不足两日视为无放量。"""
+    tail = pd.to_numeric(values, errors="coerce").dropna().tail(int(lookback)).tolist()
+    if len(tail) < 2:
+        return 0
+    streak = 1
+    for index in range(len(tail) - 1, 0, -1):
+        if float(tail[index]) > float(tail[index - 1]):
+            streak += 1
+        else:
+            break
+    return streak if streak >= 2 else 0
+
+
+def _bottoming_day_count(low: pd.Series, window: int) -> int:
+    """距上一次创 window 日新低的交易日数，越大表示筑底越久。"""
+    values = pd.to_numeric(low, errors="coerce")
+    if values.empty:
+        return 0
+    rolling_min = values.rolling(int(window), min_periods=1).min()
+    new_low = values < rolling_min.shift(1) - 1e-9
+    new_low.iloc[0] = True
+    last_pos = new_low[new_low.fillna(False)].index[-1]
+    return int(len(values) - 1 - values.index.get_loc(last_pos))
+
+
+def bottom_volume_signal(
+    daily: pd.DataFrame,
+    *,
+    price_window: int = BOTTOM_PRICE_WINDOW,
+    max_quantile: float = BOTTOM_PRICE_QUANTILE,
+    bottoming_days: int = BOTTOMING_DAYS,
+    volume_lookback: int = VOLUME_LOOKBACK_DAYS,
+    volume_streak_days: int = VOLUME_STREAK_DAYS,
+) -> dict[str, Any] | None:
+    """判断是否低位、长期筑底且流动性连续放大；不满足返回 None。"""
+    frame = daily
+    if "date" in frame.columns:
+        frame = _normalise_daily(frame, "screen")
+    frame = frame.dropna(subset=["close", "low", "volume"])
+    if len(frame) < price_window:
+        return None
+
+    recent = frame.tail(price_window)
+    price_pct = float(recent["close"].rank(pct=True).iloc[-1])
+    if price_pct > max_quantile:
+        return None
+
+    bottom_days = _bottoming_day_count(frame["low"], price_window)
+    if bottom_days < bottoming_days:
+        return None
+
+    close = pd.to_numeric(frame["close"], errors="coerce")
+    volume = pd.to_numeric(frame["volume"], errors="coerce")
+    amount = close * volume
+    streak = _trailing_increase_days(amount, volume_lookback)
+    if streak < volume_streak_days:
+        return None
+
+    latest = frame.iloc[-1]
+    last_date = frame.index[-1]
+    date_text = last_date.date().isoformat() if hasattr(last_date, "date") else str(last_date)[:10]
+    return {
+        "最新价": float(close.iloc[-1]),
+        "250日价格分位": price_pct,
+        "筑底交易日": bottom_days,
+        "连续放量天数": streak,
+        "近5日日均成交额(亿元)": float(amount.tail(volume_lookback).mean()) / 1e8,
+        "数据日期": date_text,
+    }
+
+
+def screen_bottom_volume(
+    watchlist: pd.DataFrame,
+    *,
+    daily_loader: Callable[[str], pd.DataFrame],
+    progress: Callable[[int, int], None] | None = None,
+    max_workers: int = 4,
+    price_window: int = BOTTOM_PRICE_WINDOW,
+    max_quantile: float = BOTTOM_PRICE_QUANTILE,
+    bottoming_days: int = BOTTOMING_DAYS,
+    volume_lookback: int = VOLUME_LOOKBACK_DAYS,
+    volume_streak_days: int = VOLUME_STREAK_DAYS,
+) -> tuple[pd.DataFrame, list[str]]:
+    """遍历观察库，返回底部放量标的池与逐只失败原因。"""
+    required = {"company_id", "company_name", "weighted_score"}
+    missing = required.difference(watchlist.columns)
+    if missing:
+        raise ValueError(f"缺少观察库字段：{', '.join(sorted(missing))}")
+    if watchlist.empty:
+        return pd.DataFrame(columns=BOTTOM_VOLUME_RESULT_COLUMNS), []
+
+    criteria = {
+        "price_window": price_window,
+        "max_quantile": max_quantile,
+        "bottoming_days": bottoming_days,
+        "volume_lookback": volume_lookback,
+        "volume_streak_days": volume_streak_days,
+    }
+    rows = watchlist.to_dict("records")
+    total = len(rows)
+    records: list[dict[str, Any]] = []
+    failures: list[str] = []
+
+    def scan(row: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+        code = str(row.get("company_id") or "").strip()
+        label = str(row.get("company_name") or "").strip()
+        if not code:
+            return None, "空证券代码"
+        try:
+            daily = daily_loader(code)
+            signal = bottom_volume_signal(daily, **criteria)
+        except Exception as exc:
+            return None, f"{code} {label}".strip() + f"：{exc}"
+        if signal is None:
+            return None, ""
+        score = pd.to_numeric(pd.Series([row.get("weighted_score")]), errors="coerce").iloc[0]
+        return {
+            "证券代码": code,
+            "公司名称": label,
+            "三级行业": str(row.get("industry_l3_name") or ""),
+            "模型": str(row.get("rank_model_label") or ""),
+            "综合得分": float(score) if pd.notna(score) else float("nan"),
+            **signal,
+        }, ""
+
+    workers = max(1, int(max_workers or 1))
+    if workers == 1:
+        for index, row in enumerate(rows, start=1):
+            record, error = scan(row)
+            if record:
+                records.append(record)
+            if error:
+                failures.append(error)
+            if progress:
+                progress(index, total)
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {pool.submit(scan, row): row for row in rows}
+            for index, future in enumerate(as_completed(futures), start=1):
+                record, error = future.result()
+                if record:
+                    records.append(record)
+                if error:
+                    failures.append(error)
+                if progress:
+                    progress(index, total)
+
+    if not records:
+        return pd.DataFrame(columns=BOTTOM_VOLUME_RESULT_COLUMNS), sorted(failures)
+    result = pd.DataFrame(records).reindex(columns=BOTTOM_VOLUME_RESULT_COLUMNS)
+    return (
+        result.sort_values(
+            ["连续放量天数", "250日价格分位", "综合得分"],
+            ascending=[False, True, False],
+            na_position="last",
+        ).reset_index(drop=True),
+        sorted(failures),
+    )
 
 
 def state_of(value: float, config: CatalystConfig) -> str:

@@ -11,6 +11,7 @@ from ranking import (
     prepare_growth_metrics,
     score_snapshot,
     select_snapshot,
+    select_watchlist,
 )
 
 
@@ -39,6 +40,18 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(ranked.loc["C", "industry_rank"], 3)
         self.assertTrue(ranked.loc["A", "in_watchlist"])
         self.assertFalse(ranked.loc["C", "in_watchlist"])
+
+    def test_select_watchlist_requires_score_above_sixty(self) -> None:
+        frame = pd.DataFrame(
+            {
+                "company_id": ["A", "B", "C", "D"],
+                "in_watchlist": [True, True, True, False],
+                "weighted_score": [60.0, 60.01, 59.99, 99.0],
+            }
+        )
+        result = select_watchlist(frame)
+        self.assertEqual(result["company_id"].tolist(), ["B"])
+        self.assertTrue((result["weighted_score"] > 60).all())
 
     def test_snapshot_excludes_future_announcement(self) -> None:
         frame = pd.DataFrame(

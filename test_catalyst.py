@@ -14,6 +14,14 @@ import pandas as pd
 import catalyst
 
 
+def make_volume_daily(
+    closes: list[float], lows: list[float], volumes: list[float]
+) -> pd.DataFrame:
+    frame = make_daily(closes, lows)
+    frame["volume"] = volumes
+    return frame.set_index("date")
+
+
 def make_daily(closes: list[float], lows: list[float] | None = None) -> pd.DataFrame:
     dates = pd.date_range("2026-01-01", periods=len(closes), freq="D")
     lows = lows or [value - 1.0 for value in closes]
@@ -430,6 +438,83 @@ class DailyFetchTests(unittest.TestCase):
         fetch.assert_called_once_with("sh601857", "601857")
         self.assertTrue(save.called)
         self.assertFalse(result.empty)
+
+
+class BottomVolumeTests(unittest.TestCase):
+    @staticmethod
+    def candidate_daily() -> pd.DataFrame:
+        closes = [200.0 - index * 0.4 for index in range(240)] + [50.0] * 60
+        lows = [value - 1.0 for value in closes]
+        volumes = [1000.0] * 300
+        volumes[-3:] = [1000.0, 2000.0, 4000.0]
+        return make_volume_daily(closes, lows, volumes)
+
+    def test_stock_source_symbol_conversion(self):
+        self.assertEqual(catalyst.stock_source_symbol("000612.SZ"), "sz000612")
+        self.assertEqual(catalyst.stock_source_symbol("600938.SH"), "sh600938")
+        self.assertEqual(catalyst.stock_source_symbol("830001"), "bj830001")
+        self.assertEqual(catalyst.stock_source_symbol("300750"), "sz300750")
+
+    def test_bottom_volume_signal_accepts_low_bottoming_and_rising_liquidity(self):
+        signal = catalyst.bottom_volume_signal(self.candidate_daily())
+        self.assertIsNotNone(signal)
+        self.assertLessEqual(signal["250日价格分位"], 0.15)
+        self.assertGreaterEqual(signal["筑底交易日"], 40)
+        self.assertEqual(signal["连续放量天数"], 3)
+        self.assertAlmostEqual(signal["最新价"], 50.0)
+
+    def test_bottom_volume_signal_rejects_high_price_short_bottom_and_flat_volume(self):
+        base = self.candidate_daily()
+
+        rising = make_volume_daily(
+            [float(value) for value in range(1, 301)],
+            [float(value) - 1 for value in range(1, 301)],
+            [1000.0] * 297 + [1000.0, 2000.0, 4000.0],
+        )
+        self.assertIsNone(catalyst.bottom_volume_signal(rising))
+
+        short_bottom = base.copy()
+        short_bottom.iloc[-5, short_bottom.columns.get_loc("low")] = 48.0
+        self.assertIsNone(catalyst.bottom_volume_signal(short_bottom))
+
+        flat_volume = base.copy()
+        flat_volume["volume"] = 1000.0
+        self.assertIsNone(catalyst.bottom_volume_signal(flat_volume))
+
+    def test_screen_bottom_volume_returns_hits_and_failure_details(self):
+        watchlist = pd.DataFrame(
+            {
+                "company_id": ["600001.SH", "000002.SZ", "300003.SZ"],
+                "company_name": ["甲", "乙", "丙"],
+                "weighted_score": [88.0, 77.0, 91.0],
+                "industry_l3_name": ["行业A", "行业B", "行业C"],
+                "rank_model_label": ["成长", "价值", "成长"],
+            }
+        )
+        rising = make_volume_daily(
+            [float(value) for value in range(1, 301)],
+            [float(value) - 1 for value in range(1, 301)],
+            [1000.0] * 297 + [1000.0, 2000.0, 4000.0],
+        )
+
+        def loader(code: str) -> pd.DataFrame:
+            if code == "600001.SH":
+                return self.candidate_daily()
+            if code == "000002.SZ":
+                raise RuntimeError("网络失败")
+            return rising
+
+        progress: list[tuple[int, int]] = []
+        result, failures = catalyst.screen_bottom_volume(
+            watchlist,
+            daily_loader=loader,
+            progress=lambda done, total: progress.append((done, total)),
+            max_workers=1,
+        )
+        self.assertEqual(result["证券代码"].tolist(), ["600001.SH"])
+        self.assertEqual(result.iloc[0]["综合得分"], 88.0)
+        self.assertTrue(any("网络失败" in item for item in failures))
+        self.assertEqual(progress, [(1, 3), (2, 3), (3, 3)])
 
 
 if __name__ == "__main__":

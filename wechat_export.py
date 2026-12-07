@@ -37,6 +37,36 @@ COMMODITY_SCORE_NOTE = (
     "分值只适合同一品种纵向比较，不同品种之间不可直接横向比较。"
 )
 
+# 公众号景气排名表只保留这六列，顺序与用户口径一致；页面展示列不受影响。
+PROSPERITY_EXPORT_COLUMNS = (
+    "统计行业大类",
+    "景气度",
+    "营业收入（亿元）",
+    "营收增长率（最新月）",
+    "利润增长率（最新月）",
+    "工业增加值增长率（最新月）",
+)
+
+BOTTOM_VOLUME_NOTE = (
+    "底部放量观察扫描全量观察库（不受页面行业筛选影响），观察库只取综合得分大于 60 的股票。"
+    "筛选口径：近 250 个交易日价格分位 ≤ 15%；近 40 个交易日（约两个月）未创 250 日新低；"
+    "近 5 个交易日内，成交额代理（收盘价 × 成交量）至少连续 3 日递增。"
+    "命中的股票作为投机观察标的池列出。"
+)
+
+BOTTOM_VOLUME_TABLE_COLUMNS = (
+    "证券代码",
+    "公司名称",
+    "三级行业",
+    "综合得分",
+    "最新价",
+    "250日价格分位",
+    "筑底交易日",
+    "连续放量天数",
+    "近5日日均成交额(亿元)",
+    "数据日期",
+)
+
 
 def dated_folder_name(day: date | None = None) -> str:
     """归档目录名，例如 gzh20261203。"""
@@ -239,6 +269,95 @@ def _cell(value: Any) -> str:
         return value.strftime("%Y-%m-%d %H:%M:%S")
     text = str(value)
     return text.replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
+def prosperity_export_frame(frame: pd.DataFrame | None) -> pd.DataFrame | None:
+    """把页面景气排名表整理为公众号导出的六列，不改动原始页面表格。"""
+    if frame is None:
+        return None
+    return frame.reindex(columns=PROSPERITY_EXPORT_COLUMNS).copy()
+
+
+def _format_number(value: Any, spec: str) -> str:
+    number = pd.to_numeric(value, errors="coerce")
+    return "" if pd.isna(number) else format(float(number), spec)
+
+
+def format_bottom_volume_frame(frame: pd.DataFrame | None) -> pd.DataFrame:
+    """底部放量标的池统一列顺序与显示格式。"""
+    columns = list(BOTTOM_VOLUME_TABLE_COLUMNS)
+    if frame is None or getattr(frame, "empty", False):
+        return pd.DataFrame(columns=columns)
+    shown = frame.reindex(columns=columns).copy()
+    shown["综合得分"] = shown["综合得分"].map(lambda value: _format_number(value, ".2f"))
+    shown["最新价"] = shown["最新价"].map(lambda value: _format_number(value, ".2f"))
+    shown["250日价格分位"] = shown["250日价格分位"].map(
+        lambda value: _format_number(value, ".1%")
+    )
+    shown["近5日日均成交额(亿元)"] = shown["近5日日均成交额(亿元)"].map(
+        lambda value: _format_number(value, ".2f")
+    )
+    for column in ("筑底交易日", "连续放量天数"):
+        shown[column] = shown[column].map(
+            lambda value: "" if pd.isna(value) else str(int(value))
+        )
+    for column in columns:
+        shown[column] = shown[column].map(
+            lambda value: "" if pd.isna(value) else str(value)
+        )
+    return shown
+
+
+def _display_width(value: Any) -> int:
+    return sum(2 if ord(char) > 127 else 1 for char in str(value))
+
+
+def build_bottom_volume_table_chart(
+    frame: pd.DataFrame, *, max_rows: int = 40
+) -> alt.Chart | None:
+    """标的池太长时改成 Altair 文本表格图，交给 vl-convert 保存 PNG。"""
+    shown = format_bottom_volume_frame(frame).head(int(max_rows))
+    if shown.empty:
+        return None
+    columns = list(shown.columns)
+    widths: list[float] = []
+    for column in columns:
+        width = max([_display_width(column)] + [_display_width(value) for value in shown[column]])
+        widths.append(min(max(width * 7 + 18, 72), 220))
+    positions: list[float] = []
+    cursor = 0.0
+    for width in widths:
+        positions.append(cursor + width / 2)
+        cursor += width
+
+    cells: list[dict[str, Any]] = []
+    for index, column in enumerate(columns):
+        cells.append({"x": positions[index], "y": 0, "text": column, "header": True})
+    for row_index, (_, row) in enumerate(shown.iterrows(), start=1):
+        for col_index, column in enumerate(columns):
+            cells.append(
+                {
+                    "x": positions[col_index],
+                    "y": row_index,
+                    "text": str(row[column]),
+                    "header": False,
+                }
+            )
+    return (
+        alt.Chart(pd.DataFrame(cells))
+        .mark_text(align="center", baseline="middle", fontSize=10)
+        .encode(
+            x=alt.X("x:Q", scale=alt.Scale(domain=[0, cursor], zero=False), axis=None),
+            y=alt.Y(
+                "y:Q",
+                scale=alt.Scale(domain=[len(shown) + 0.5, -0.5], zero=False),
+                axis=None,
+            ),
+            text=alt.Text("text:N"),
+            color=alt.condition("datum.header", alt.value("#111827"), alt.value("#374151")),
+        )
+        .properties(width=cursor, height=(len(shown) + 1) * 22 + 12)
+    )
 
 
 def frame_to_markdown(frame: pd.DataFrame, max_rows: int = 50) -> str:
