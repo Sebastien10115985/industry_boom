@@ -2252,6 +2252,39 @@ with risk_tab:
                     delete_comment(record["id"], macro_session, is_admin=True)
                     st.rerun()
 
+
+def _load_watch_daily(company_id: str, warnings: list[str] | None = None) -> pd.DataFrame:
+    """观察库个股日线：缓存优先，缓存早于上一工作日时联网补齐。"""
+    code = str(company_id).strip().upper()
+    item = {
+        "code": code.split(".")[0],
+        "source_symbol": stock_source_symbol(code),
+        "kind": "stock",
+    }
+    frame, _, warning = load_or_fetch_daily(item, force_refresh=False)
+    if warning and warnings is not None:
+        warnings.append(warning)
+    expected = pd.Timestamp.today().normalize() - pd.offsets.BDay(1)
+    latest = pd.Timestamp(frame.index[-1]).normalize() if len(frame.index) else pd.NaT
+    if pd.isna(latest) or latest < expected:
+        frame, _, warning = load_or_fetch_daily(item, force_refresh=True)
+        if warning and warnings is not None:
+            warnings.append(warning)
+    return frame
+
+
+def _scan_bottom_volume_pool(
+    warnings: list[str] | None = None, progress: Any | None = None
+) -> tuple[pd.DataFrame, list[str]]:
+    """扫描全量观察库，返回底部放量标的池与失败明细。"""
+    return screen_bottom_volume(
+        watchlist,
+        daily_loader=lambda code: _load_watch_daily(code, warnings),
+        progress=progress,
+        max_workers=4,
+    )
+
+
 with watch_tab:
     st.info("当前使用巨潮资讯正式定期报告的本地提取缓存。")
     st.caption("观察库口径：命中行业排名，且综合得分严格大于 60。")
@@ -2294,44 +2327,19 @@ with watch_tab:
         st.caption("提示：点击表格行首复选框，或使用上方「查看大图」下拉框，查看历史趋势曲线。")
     if st.button("底部放量观察", key="bottom_volume_scan", width="stretch", type="primary"):
         scan_warnings: list[str] = []
-
-        def _load_watch_daily(company_id: str) -> pd.DataFrame:
-            code = str(company_id).strip().upper()
-            plain_code = code.split(".")[0]
-            item = {
-                "code": plain_code,
-                "source_symbol": stock_source_symbol(code),
-                "kind": "stock",
-            }
-            frame, _, warning = load_or_fetch_daily(item, force_refresh=False)
-            if warning:
-                scan_warnings.append(warning)
-            expected = pd.Timestamp.today().normalize() - pd.offsets.BDay(1)
-            latest = pd.Timestamp(frame.index[-1]).normalize() if len(frame.index) else pd.NaT
-            if pd.isna(latest) or latest < expected:
-                frame, _, warning = load_or_fetch_daily(item, force_refresh=True)
-                if warning:
-                    scan_warnings.append(warning)
-            return frame
-
         with st.spinner("正在扫描全量观察库并补齐个股日线…"):
             progress = st.progress(0.0)
 
             def _advance(done: int, total: int) -> None:
                 progress.progress(done / total if total else 1.0)
 
-            pool, failed = screen_bottom_volume(
-                watchlist,
-                daily_loader=_load_watch_daily,
-                progress=_advance,
-                max_workers=4,
-            )
-        failed.extend(scan_warnings)
+            pool, failed = _scan_bottom_volume_pool(scan_warnings, _advance)
+        failed = sorted(set(failed + scan_warnings))
         st.session_state["bottom_volume_pool"] = pool
-        st.session_state["bottom_volume_failures"] = sorted(set(failed))
+        st.session_state["bottom_volume_failures"] = failed
         st.success(
             f"扫描完成：共 {len(watchlist)} 只，命中 {len(pool)} 只，"
-            f"失败 {len(set(failed))} 只。"
+            f"失败 {len(failed)} 只。"
         )
 
     st.markdown("**底部放量观察标的池**")
@@ -4590,13 +4598,8 @@ def _export_wechat_content() -> dict[str, Any]:
         {
             "kind": "text",
             "content": (
-                "A股牛熊估算用上证50、沪深300、中证500、创业板指、科创50五个宽基指数的日线。"
-                "每个指数取三个因子：收盘价偏离60日均线的程度、60日均线相对20日前的方向、"
-                "120日均线相对60日前的方向；每个因子取过去1250个交易日的百分位 p，"
-                "映射为 z=2p−1（−1~1），再按因子权重得到单指数分值 S_i（−100~100）。"
-                "五个指数先按大盘价值/中证500/成长三组权重合成 S_base，"
-                "再用五个指数站上60日均线的比例计算广度因子 z_b=2×比例−1，"
-                "对 S_base 作置信度调节，最后判定熊市/震荡市/牛市。"
+                "A股牛熊估算用上证50、沪深300、中证500、创业板指、科创50五个宽基指数的日线"
+                "计算综合分，并据此判定熊市/震荡市/牛市。"
             ),
         }
     )
@@ -4615,9 +4618,17 @@ def _export_wechat_content() -> dict[str, Any]:
             {
                 "kind": "text",
                 "content": (
-                    f"方法与阈值：三因子权重为趋势偏离 {float(factor_weights.get('f1', 0)):.0%}、"
+                    "方法与阈值：A股牛熊估算用上证50、沪深300、中证500、创业板指、科创50"
+                    "五个宽基指数的日线。每个指数取三个因子：收盘价偏离60日均线的程度、"
+                    "60日均线相对20日前的方向、120日均线相对60日前的方向；"
+                    f"三因子权重为趋势偏离 {float(factor_weights.get('f1', 0)):.0%}、"
                     f"中期斜率 {float(factor_weights.get('f2', 0)):.0%}、"
-                    f"长周期方向 {float(factor_weights.get('f3', 0)):.0%}；"
+                    f"长周期方向 {float(factor_weights.get('f3', 0)):.0%}。"
+                    "每个因子取过去1250个交易日的百分位 p，映射为 z=2p−1（−1~1），"
+                    "再按因子权重得到单指数分值 S_i（−100~100）。"
+                    "五个指数先按大盘价值/中证500/成长三组权重合成 S_base，"
+                    "再用五个指数站上60日均线的比例计算广度因子 z_b=2×比例−1，"
+                    "对 S_base 作置信度调节。"
                     f"综合分低于 {bear_text} 为熊市，高于 {bull_text} 为牛市，中间为震荡市。"
                 ),
             }
@@ -4776,14 +4787,12 @@ def _export_wechat_content() -> dict[str, Any]:
     # ---- 底部放量观察 ----
     blocks.append({"kind": "heading", "title": "底部放量观察"})
     blocks.append({"kind": "text", "content": BOTTOM_VOLUME_NOTE})
-    pool_frame = format_bottom_volume_frame(st.session_state.get("bottom_volume_pool"))
+    pool, failed = _scan_bottom_volume_pool()
+    st.session_state["bottom_volume_pool"] = pool
+    st.session_state["bottom_volume_failures"] = failed
+    pool_frame = format_bottom_volume_frame(pool)
     if pool_frame.empty:
-        blocks.append(
-            {
-                "kind": "text",
-                "content": "本次导出未附带底部放量标的池：请先在观察库页点击「底部放量观察」完成扫描。",
-            }
-        )
+        blocks.append({"kind": "text", "content": "暂无底部起量标的可观察。"})
     else:
         add_table("底部放量观察标的池", pool_frame, max_rows=len(pool_frame))
 
