@@ -4607,7 +4607,6 @@ def _export_wechat_content() -> dict[str, Any]:
     add_image("历史综合分曲线", globals().get("history_chart"))
     add_table("分组状态", globals().get("group_table"))
     add_table("当日五指数明细", globals().get("five_index_table"))
-    add_image("沪深300期货指数IF主力K线与成交量", globals().get("if_chart"))
     factor_weights = globals().get("factor_weights") or {}
     score_bear = globals().get("score_bear")
     score_bull = globals().get("score_bull")
@@ -4633,6 +4632,7 @@ def _export_wechat_content() -> dict[str, Any]:
                 ),
             }
         )
+    add_image("沪深300期货指数IF主力K线与成交量", globals().get("if_chart"))
 
     # ---- 流动性分析 ----
     blocks.append({"kind": "heading", "title": "流动性分析"})
