@@ -292,6 +292,24 @@ def prosperity_export_frame(frame: pd.DataFrame | None) -> pd.DataFrame | None:
     return frame.reindex(columns=PROSPERITY_EXPORT_COLUMNS).copy()
 
 
+def format_weight_note(frame: pd.DataFrame | None) -> str:
+    """把成分参数及权重表压成紧凑的文档注释。"""
+    if frame is None or getattr(frame, "empty", False):
+        return "暂无权重数据。"
+    pairs: list[str] = []
+    for _, row in frame.iterrows():
+        label = str(row.get("指标", "")).strip()
+        weight = str(row.get("权重", "")).strip()
+        if label and weight and weight != "nan":
+            pairs.append(f"{label} {weight}")
+    if not pairs:
+        return "暂无权重数据。"
+    return (
+        "、".join(pairs)
+        + "。权重为在流动性总指数中的绝对权重；某组指标缺失时按现有指标归一化补位。"
+    )
+
+
 def _format_number(value: Any, spec: str) -> str:
     number = pd.to_numeric(value, errors="coerce")
     return "" if pd.isna(number) else format(float(number), spec)

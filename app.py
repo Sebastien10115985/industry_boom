@@ -126,6 +126,7 @@ from wechat_export import (
     dated_markdown_name,
     export_blocks as export_wechat_blocks,
     format_bottom_volume_frame,
+    format_weight_note,
     LIQUIDITY_COMPONENT_NOTES,
     monthly_cache_status,
     prepare_chart,
@@ -4691,11 +4692,10 @@ def _export_wechat_content() -> dict[str, Any]:
                 .properties(height=320, width=900)
             )
             add_image("流动性三条曲线", prepare_chart(liquidity_chart, width=900))
-    add_table("成分参数及权重", globals().get("liquidity_weight_table"))
-    add_table("短期成分表", globals().get("short_term_components"))
-    for note in LIQUIDITY_COMPONENT_NOTES:
-        blocks.append({"kind": "text", "content": note})
-    add_table("长期成分表", globals().get("money_components"))
+    blocks.append({"kind": "heading", "title": "成分参数及权重"})
+    blocks.append(
+        {"kind": "text", "content": format_weight_note(globals().get("liquidity_weight_table"))}
+    )
 
     raw_charts = globals().get("liquidity_raw_charts") or []
     export_charts = [

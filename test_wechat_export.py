@@ -100,6 +100,20 @@ class WechatExportTests(unittest.TestCase):
         ):
             self.assertIn(fragment, joined)
 
+    def test_format_weight_note_compacts_table(self):
+        frame = pd.DataFrame(
+            {
+                "指标": ["银行间存款7天回购利率DR007", "M2同比增速"],
+                "权重": ["15%", "12%"],
+            }
+        )
+        note = wechat_export.format_weight_note(frame)
+        self.assertIn("银行间存款7天回购利率DR007 15%", note)
+        self.assertIn("M2同比增速 12%", note)
+        self.assertIn("绝对权重", note)
+        self.assertNotIn("| 指标 | 权重 |", note)
+        self.assertEqual(wechat_export.format_weight_note(None), "暂无权重数据。")
+
     def test_bottom_volume_note_and_columns(self):
         note = wechat_export.BOTTOM_VOLUME_NOTE
         for fragment in ("250 个交易日", "15%", "40 个交易日", "成交额代理", "连续 3 日"):
