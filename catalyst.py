@@ -1,23 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
+# You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0
 # Copyright 2026 孔维刚(Kong Weigang, Sebastien)
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     https://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
 # 软件名称：行业景气度、出口商品和货币流动性分析系统V1.0
-
 """消息催化页的纯技术模块：期货日线、价格分位评分、状态与价量提示。
-
-本模块只处理行情数据与价量规则。政治、政策、地缘等事件完全由人工判断，
-模块不检索、不解读、不生成相关结论。
 
 数据：akshare ``futures_zh_daily_sina``（新浪期货连续合约日线）。
 缓存：``data/catalyst/<代码>_daily.csv``、``score_<代码>.csv``、``meta_<代码>.json``；

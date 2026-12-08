@@ -1,49 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
+# You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0
 # Copyright 2026 孔维刚(Kong Weigang, Sebastien)
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     https://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
 # 软件名称：行业景气度、出口商品和货币流动性分析系统V1.0
-
-"""融资分红（东方财富 F10 + 本地缓存）。
-
-巨潮的定期报告公告不含公司历史融资与分红汇总，因此取自东方财富：
-- F10「融资分红」页（BonusFinancing/PageAjax）：历年分红合计、增发/配股明细；
-- 数据中心「IPO 申购」表（RPTA_APP_IPOAPPLY）：首发募集资金总额。
-
-三项指标：
-- 历史融资总额 = IPO 募资 + 增发净募资 + 配股募资（元）；
-- 历史分红总额 = 历年实施分红合计（元）；
-- 分红融资比 = 分红总额 / 融资总额（越小说明从市场拿得多、回报得少，<1 表示拿的比还的多）；
-- 上市日期：用于「上市超 20 年且分红融资比 < 0.6」的灰化提示。
-
-缓存文件：`data/financing_dividend.csv`。此类数据变化极低频（分红按年实施），
-缓存默认 90 天有效；页面展示只读缓存，联网拉取走命令行或财报同步流程。
-"""
-
 from __future__ import annotations
-
 import time
 from datetime import date, timedelta
 from pathlib import Path
-
 import pandas as pd
-
+from market_cap_provider import _split_code
 try:
     import requests
 except ImportError:  # pragma: no cover - 依赖缺失时由调用方提示
     requests = None  # type: ignore[assignment]
-
-from market_cap_provider import _split_code
 
 F10_URL = "https://emweb.securities.eastmoney.com/PC_HSF10/BonusFinancing/PageAjax"
 IPO_URL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
