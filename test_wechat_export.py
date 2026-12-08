@@ -50,6 +50,20 @@ class WechatExportTests(unittest.TestCase):
         self.assertEqual(len(values), 2)
         self.assertIn("date", values[0])
 
+    def test_prepare_chart_keeps_visible_title(self):
+        frame = pd.DataFrame({"x": [1, 2], "y": [2, 1]})
+        chart = (
+            alt.Chart(frame)
+            .mark_line()
+            .encode(x="x:Q", y="y:Q")
+            .properties(
+                title=alt.TitleParams(text="原油分值曲线", anchor="start", fontSize=16)
+            )
+        )
+        title = wechat_export.prepare_chart(chart, width=900).to_dict().get("title")
+        text = title.get("text") if isinstance(title, dict) else title
+        self.assertEqual(text, "原油分值曲线")
+
     def test_commodity_score_series_and_note(self):
         self.assertEqual(
             [item["code"] for item in wechat_export.COMMODITY_SCORE_SERIES],

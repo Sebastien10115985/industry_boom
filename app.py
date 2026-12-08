@@ -4855,7 +4855,18 @@ def _export_wechat_content() -> dict[str, Any]:
         chart, _ = _build_catalyst_score_chart(str(spec["name"]), frame, score_config)
         if chart is None:
             continue
-        add_image(f"{spec['name']}分值曲线", prepare_chart(chart, width=900))
+        image_name = f"{spec['name']}分值曲线"
+        titled_chart = chart.properties(
+            title=alt.TitleParams(
+                text=image_name,
+                anchor="start",
+                fontSize=16,
+                fontWeight="bold",
+                color="#111827",
+                offset=8,
+            )
+        )
+        add_image(image_name, prepare_chart(titled_chart, width=900))
 
     # ---- 公网地址 ----
     blocks.append({"kind": "heading", "title": "公网地址"})
