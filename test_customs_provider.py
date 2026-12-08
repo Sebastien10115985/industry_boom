@@ -18,6 +18,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import pandas as pd
+
 from customs_provider import (
     CustomsError,
     find_major_exports_links,
@@ -28,7 +30,11 @@ from customs_provider import (
     month_from_exports_title,
     parse_major_exports,
 )
-from tools.import_customs_html_dir import parse_cn_table
+from tools.import_customs_html_dir import (
+    _is_rmb_export_sheet,
+    parse_cn_table,
+    parse_cn_xls,
+)
 
 ARTICLE_HTML = """
 <html><head><title>(5) China's Major Exports by Quantity and Value, Oct 2026 (in CNY)</title></head>
@@ -182,6 +188,48 @@ class ChineseTableUnitTests(unittest.TestCase):
         html = self.TABLE.replace("单位：万元人民币", "金额单位：万美元")
         with self.assertRaises(CustomsError):
             parse_cn_table(html)
+
+
+class ChineseXlsUnitTests(unittest.TestCase):
+    SHEET = "M119RMB（5）全国出口重点商品量值表"
+
+    def _write_book(self, path: Path, unit: str, month_value: float, cum_value: float, yoy: float) -> None:
+        rows = [
+            [None] * 11,
+            [None, "（5）2026年11月全国出口重点商品量值表（人民币值）"] + [None] * 9,
+            [None, f"单位：{unit}"] + [None] * 9,
+            [None, "商品名称", "计量单位", "11月", None, "1至11月累计", None,
+             "2025年1至11月累计", None, "累计比去年同期±%", None],
+            [None, None, None, "数量", "金额", "数量", "金额", "数量", "金额", "数量", "金额"],
+            [None, "汽车（包括底盘）", "-", None, month_value, None, cum_value, None, None, None, yoy],
+        ]
+        with pd.ExcelWriter(path, engine="openpyxl") as writer:
+            pd.DataFrame(rows).to_excel(writer, sheet_name=self.SHEET, header=False, index=False)
+
+    def test_sheet_name_recognition_accepts_old_and_new_layouts(self):
+        self.assertTrue(_is_rmb_export_sheet("出口主要商品量值表（人民币值）"))
+        self.assertTrue(_is_rmb_export_sheet(self.SHEET))
+        self.assertFalse(_is_rmb_export_sheet("M119USD（5）全国出口重点商品量值表"))
+
+    def test_parse_xls_with_yi_unit_keeps_yi_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "2026-11.xlsx"
+            self._write_book(path, "亿元人民币", 1000.0, 9000.0, 45.6)
+            matched = parse_cn_xls(path)
+        _, month_value, cum_value, yoy = matched["汽车"]
+        self.assertAlmostEqual(month_value, 1000.0)
+        self.assertAlmostEqual(cum_value, 9000.0)
+        self.assertAlmostEqual(yoy, 45.6)
+
+    def test_parse_xls_with_wan_unit_scales_to_yi(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "2026-10.xlsx"
+            self._write_book(path, "万元人民币", 10_000_000.0, 90_000_000.0, 45.6)
+            matched = parse_cn_xls(path)
+        _, month_value, cum_value, yoy = matched["汽车"]
+        self.assertAlmostEqual(month_value, 1000.0)
+        self.assertAlmostEqual(cum_value, 9000.0)
+        self.assertAlmostEqual(yoy, 45.6)
 
 
 if __name__ == "__main__":

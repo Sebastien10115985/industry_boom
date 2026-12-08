@@ -21,9 +21,10 @@
      （文件名建议含年月，如 2025-12.html 或 2025年12月.html）；
   2. 预览（不写库）：python tools/import_customs_html_dir.py
   3. 确认后写入：python tools/import_customs_html_dir.py --apply
+  4. 若新版表不再单列部分商品，可加 --allow-partial 只导入匹配到的项
 
 安全：写入前自动备份 customs_monthly.csv；经 merge_customs 合并（只增不删）；
-     解析不足 12 项的期数跳过，避免脏数据入库。
+     默认解析不足 12 项的期数跳过；--allow-partial 需显式确认，避免脏数据入库。
 """
 
 from __future__ import annotations
@@ -76,20 +77,32 @@ def _month_from_stem(path: Path) -> str | None:
     return None
 
 
+def _is_rmb_export_sheet(name: str) -> bool:
+    """识别新旧版海关人民币出口量值表 sheet 名。"""
+    text = str(name)
+    upper = text.upper()
+    if "美元值" in text or "USD" in upper:
+        return False
+    return (
+        "出口" in text
+        and "商品" in text
+        and "量值" in text
+        and ("人民币值" in text or "RMB" in upper)
+    )
+
+
 def _load_rmb_sheet(path: Path) -> tuple[pd.DataFrame, str]:
-    """读取 XLS 中「出口主要商品量值表（人民币值）」sheet，返回 (表, 期数标题文本)。"""
-    book = pd.ExcelFile(path, engine="xlrd" if path.suffix.lower() == ".xls" else "openpyxl")
-    sheet = next((s for s in book.sheet_names if "人民币值" in s and "出口主要商品" in s), None)
-    if sheet is None:
-        raise CustomsError(f"{path.name} 中没有「出口主要商品量值表（人民币值）」sheet（现有：{book.sheet_names}）")
-    frame = book.parse(sheet, header=None)
-    title = ""
-    for i in range(min(6, len(frame))):
-        joined = " ".join(str(v) for v in frame.iloc[i].tolist())
-        match = re.search(r"(20\d{2})\s*年\s*(1[0-2]|[1-9])\s*月", joined)
-        if match:
-            title = joined
-            break
+    """读取 XLS 中出口重点商品人民币量值表 sheet，返回 (表, 期数标题文本)。"""
+    with pd.ExcelFile(path, engine="xlrd" if path.suffix.lower() == ".xls" else "openpyxl") as book:
+        sheet_names = list(book.sheet_names)
+        sheet = next((s for s in sheet_names if _is_rmb_export_sheet(s)), None)
+        if sheet is None:
+            raise CustomsError(f"{path.name} 中没有人民币出口商品量值表 sheet（现有：{sheet_names}）")
+        frame = book.parse(sheet, header=None)
+    title = " ".join(
+        " ".join(str(v) for v in frame.iloc[i].tolist())
+        for i in range(min(6, len(frame)))
+    )
     return frame, title
 
 
@@ -103,11 +116,12 @@ def parse_cn_xls(path: Path) -> dict[str, tuple[str, float, float, float]]:
     """解析海关月报 XLS 人民币值表：商品名按关键词匹配，取当月/累计/累计同比金额。
 
     版式自适应（1月单月版无累计列：累计取当月、累计同比取当月同比）；
-    单位固定「万元人民币」，÷1万 转亿元与本地库一致。
+    单位自适应：「万元人民币」÷1万转亿元，「亿元人民币」直接使用。
     """
     frame, title = _load_rmb_sheet(path)
-    if "万美元" in title:
+    if "万美元" in title or "亿美元" in title:
         raise CustomsError(f"{path.name} 是美元值表；请使用人民币值表")
+    unit_scale = 1.0 if "亿元人民币" in title else 10000.0
 
     header_row = None
     for i in range(len(frame)):
@@ -163,8 +177,8 @@ def parse_cn_xls(path: Path) -> dict[str, tuple[str, float, float, float]]:
             if any(kw in name for kw in keywords) and not any(ex in name for ex in excludes):
                 matched[cn_name] = (
                     name,
-                    num(row[month_col]) / 10000.0,
-                    num(row[cum_col]) / 10000.0 if has_cum else num(row[month_col]) / 10000.0,
+                    num(row[month_col]) / unit_scale,
+                    num(row[cum_col]) / unit_scale if has_cum else num(row[month_col]) / unit_scale,
                     num(row[cum_yoy_col]) if has_cum else num(row[month_col + 1]),
                 )
                 break
@@ -231,7 +245,12 @@ def parse_cn_table(html: str) -> dict[str, tuple[str, float, float, float]]:
     return matched
 
 
-def import_dir(directory: Path, apply: bool, path: str | Path | None = None) -> None:
+def import_dir(
+    directory: Path,
+    apply: bool,
+    path: str | Path | None = None,
+    allow_partial: bool = False,
+) -> None:
     files = sorted(directory.glob("*.htm*")) + sorted(directory.glob("*.xls*")) if directory.exists() else []
     if not files:
         raise CustomsError(f"目录 {directory} 中没有 HTML/XLS 文件。请先把各期文章页或 XLS 表放入该目录。")
@@ -249,11 +268,21 @@ def import_dir(directory: Path, apply: bool, path: str | Path | None = None) -> 
         else:
             matched = parse_cn_table(file.read_text(encoding="utf-8", errors="ignore"))
         missing = [cn for cn, _ in CUSTOMS_EXPORT_ITEMS if cn not in matched]
-        if len(matched) < len(CUSTOMS_EXPORT_ITEMS):
+        if not matched:
+            skipped.append(f"{file.name}（{month}，未匹配到任何商品）")
+            continue
+        if len(matched) < len(CUSTOMS_EXPORT_ITEMS) and not allow_partial:
             skipped.append(f"{file.name}（{month}，缺 {len(missing)} 项：{'/'.join(missing)}）")
             continue
-        print(f"{month} [{file.name}] OK，样例：稀土={matched['稀土'][1]:.1f}/{matched['稀土'][2]:.1f}/{matched['稀土'][3]:.1f}  "
-              f"汽车={matched['汽车'][1]:.1f}/{matched['汽车'][2]:.1f}/{matched['汽车'][3]:.1f}")
+        label = "PARTIAL" if missing else "OK"
+        details = []
+        if label == "PARTIAL":
+            details.append(f"导入 {len(matched)}/{len(CUSTOMS_EXPORT_ITEMS)} 项，缺：{'/'.join(missing)}")
+        for name in ("稀土", "汽车"):
+            if name in matched:
+                _, month_value, cum_value, cum_yoy = matched[name]
+                details.append(f"{name}={month_value:.1f}/{cum_value:.1f}/{cum_yoy:.1f}")
+        print(f"{month} [{file.name}] {label}" + (f"，{'；'.join(details)}" if details else ""))
         for cn_name, (row_name, month_value, cum_value, cum_yoy) in matched.items():
             records.append(
                 {
@@ -270,7 +299,7 @@ def import_dir(directory: Path, apply: bool, path: str | Path | None = None) -> 
     for item in skipped:
         print("跳过：", item)
     if not records:
-        raise CustomsError("没有任何文件成功解析出 12 项完整数据。")
+        raise CustomsError("没有任何文件成功解析出可用商品数据。")
 
     months = sorted({str(r["month"]) for r in records})
     print(f"共 {len(records)} 条记录、{len(months)} 期：{months[0]} ~ {months[-1]}")
@@ -292,8 +321,13 @@ def main() -> None:
     parser.add_argument("--dir", default=str(BACKFILL_DIR), help="HTML 文件目录")
     parser.add_argument("--apply", action="store_true", help="实际写入（默认 dry-run 只预览）")
     parser.add_argument("--path", default=None, help="自定义 CSV 路径")
+    parser.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="允许只导入文件中匹配到的商品；未匹配项保留缺失",
+    )
     args = parser.parse_args()
-    import_dir(Path(args.dir), args.apply, args.path)
+    import_dir(Path(args.dir), args.apply, args.path, args.allow_partial)
 
 
 if __name__ == "__main__":
