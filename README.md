@@ -14,7 +14,9 @@ license: Apache License 2.0
 
 # 行业景气 | 出口商品 | 流动性观察看板
 
-> 在线访问：https://sebastienkwg-industryboom-and-liquidityanalysis-of.ms.show
+> 在线访问（ModelScope）：https://sebastienkwg-industryboom-and-liquidityanalysis-of.ms.show
+>
+> 在线访问（Streamlit Cloud）：https://industryboom-and-liquidityanalysis-of-china.streamlit.app/
 
 本地运行的 Streamlit 观察看板。内置申万三级行业目录（无需万得授权），从公开数据源整理财报、行业景气、重点出口商品、流动性、A股牛熊状态和消息催化信号；管理员可一键生成公众号文章素材。研究筛选用途，不构成投资建议。
 
@@ -74,11 +76,14 @@ python daily_refresh.py --force
 
 ## 链接入口
 
-- 在线看板：https://sebastienkwg-industryboom-and-liquidityanalysis-of.ms.show
+- 在线看板（ModelScope）：https://sebastienkwg-industryboom-and-liquidityanalysis-of.ms.show
+- 在线看板（Streamlit Cloud）：https://industryboom-and-liquidityanalysis-of-china.streamlit.app/
 - 详细设计：[doc/design.md](doc/design.md)
 - A股牛熊算法规格：[doc/A股牛熊状态评分算法.md](doc/A股牛熊状态评分算法.md)
-- ModelScope 仓库：
+- 仓库克隆（GitHub → Gitee → ModelScope）：
 
 ```bash
+git clone https://github.com/Sebastien10115985/industry_boom
+git clone https://gitee.com/SebastienKwg/industry-boom
 git clone https://www.modelscope.cn/studios/SebastienKwg/industryboom-and-liquidityanalysis-of-china.git
 ```
