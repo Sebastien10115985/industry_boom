@@ -149,6 +149,7 @@ from wechat_export import (
     export_blocks as export_wechat_blocks,
     format_bottom_volume_frame,
     format_weight_note,
+    IF_EXPORT_NOTE,
     LIQUIDITY_COMPONENT_NOTES,
     monthly_cache_status,
     prepare_chart,
@@ -1926,7 +1927,7 @@ with risk_tab:
         if_export_chart = alt.vconcat(
             prepare_chart(candle_panel, width=900),
             prepare_chart(volume_panel, width=900),
-        )
+        ).properties(title="沪深300股指期货（IF）主力连续日K线与成交量")
         st.altair_chart(if_chart, width="stretch")
         st.caption(
             f"共 {len(window)} 个交易日（{window['date'].min():%Y-%m-%d} ~ {window['date'].max():%Y-%m-%d}），"
@@ -4415,6 +4416,19 @@ def _export_wechat_content() -> dict[str, Any]:
                 ),
             }
         )
+    if_daily_export = globals().get("if_daily")
+    if_note = IF_EXPORT_NOTE
+    if if_daily_export is not None and not getattr(if_daily_export, "empty", False):
+        if_dates = pd.to_datetime(
+            if_daily_export.get("date"), format="%Y%m%d", errors="coerce"
+        ).dropna()
+        if not if_dates.empty:
+            if_note = (
+                f"共 {len(if_daily_export)} 个交易日（"
+                f"{if_dates.min():%Y-%m-%d} ~ {if_dates.max():%Y-%m-%d}）。"
+                + IF_EXPORT_NOTE
+            )
+    blocks.append({"kind": "text", "content": if_note})
     add_image(
         "沪深300期货指数IF主力K线与成交量",
         globals().get("if_export_chart") or globals().get("if_chart"),
