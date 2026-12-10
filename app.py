@@ -2925,7 +2925,8 @@ with liquidity_tab:
             st.subheader("原始指标走势")
             st.caption(
                 "各指标的原始值曲线（未同向化、未标准化），直接读取本地留存数据，离线可查看；"
-                "原始来源链接见下方「数据源留存」表。两融余额同比、PSL余额同比分别由水平余额派生；"
+                "页面与公众号导出统一使用放大尺寸。原始来源链接见下方「数据源留存」表。"
+                "两融余额同比、PSL余额同比分别由水平余额派生；"
                 "PSL余额与净投放仍仅作长期流动性原始观察，不参与指数合成。"
             )
             liquidity_raw_charts: list[tuple[str, alt.Chart]] = []
@@ -2954,28 +2955,46 @@ with liquidity_tab:
                 raw_frame.columns = ["date", "数值"]
                 year_month_axis = metric_id in YEAR_MONTH_AXIS_METRICS
                 x_axis = (
-                    alt.Axis(format="%Y-%m", labelAngle=-30, title="月份")
+                    alt.Axis(
+                        format="%Y-%m",
+                        title="月份",
+                        labelAngle=-30,
+                        labelFontSize=11,
+                        titleFontSize=12,
+                        tickCount=8,
+                    )
                     if year_month_axis
-                    else alt.Axis(title=None)
+                    else alt.Axis(
+                        title="日期",
+                        labelAngle=-30,
+                        labelFontSize=11,
+                        titleFontSize=12,
+                        tickCount=8,
+                    )
                 )
                 date_tooltip = (
                     alt.Tooltip("date:T", title="月份", format="%Y-%m")
                     if year_month_axis
                     else alt.Tooltip("date:T", title="日期")
                 )
-                metric_chart = (
+                chart_base = (
                     alt.Chart(raw_frame)
                     .mark_line(color="#2563eb")
                     .encode(
                         x=alt.X("date:T", axis=x_axis),
-                        y=alt.Y("数值:Q", title=METRIC_LABELS[metric_id]),
+                        y=alt.Y(
+                            "数值:Q",
+                            title=METRIC_LABELS[metric_id],
+                            axis=alt.Axis(labelFontSize=11, titleFontSize=12, tickCount=6),
+                        ),
                         tooltip=[
                             date_tooltip,
-                            alt.Tooltip("数值:Q", title=METRIC_LABELS[metric_id]),
+                            alt.Tooltip("数值:Q", title=METRIC_LABELS[metric_id], format=".2f"),
                         ],
                     )
-                    .properties(height=150, width="container")
                 )
+                # 页面与公众号导出统一使用大图尺寸
+                metric_chart = chart_base.properties(height=520, width="container")
                 liquidity_raw_charts.append((METRIC_LABELS[metric_id], metric_chart))
                 st.altair_chart(metric_chart, width="stretch")
                 st.caption(METRIC_CHART_NOTES[metric_id])
@@ -4551,7 +4570,8 @@ def _export_wechat_content() -> dict[str, Any]:
     raw_charts = globals().get("liquidity_raw_charts") or []
     export_charts = [
         prepared
-        for _, chart in raw_charts
+        for label, chart in raw_charts
+        if label != METRIC_LABELS["psl_balance_yoy"]
         if (prepared := prepare_chart(chart, width=900)) is not None
     ]
     if export_charts:
