@@ -14,6 +14,8 @@
 - M1/M2：货币供应量同比（东方财富数据中心，口径同央行月度统计）
 - 社融存量与存量同比：央行「调查统计司-统计数据-社会融资规模」年度栏目，
   逐月解析《社会融资规模存量统计表》（htm 附件），与央行公众号月度报告同源。
+- PSL：央行「中央银行各项工具操作情况」月度表的抵押补充贷款行，
+  以及「抵押补充贷款工作信息」历史公告；余额在官方月度公告停更后按净投放推算。
 """
 
 from __future__ import annotations
@@ -21,7 +23,10 @@ from __future__ import annotations
 import re
 import time
 from datetime import date, timedelta
+from html import unescape
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urljoin
 
 import pandas as pd
 import requests
@@ -49,6 +54,11 @@ EASTMONEY_API_URL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
 # 央行调查统计司「统计数据」总栏目（社会融资规模、货币供应量按年份归档于此；
 # 旧的 135146 社融专题页在 2026-11 改版后已 404，仅作展示链接使用，抓取走 PBC_STATS_INDEX_URL）
 PBC_SOCIAL_FINANCE_PAGE_URL = "http://www.pbc.gov.cn/diaochatongjisi/116219/116319/index.html"
+PBC_HTTPS_BASE = "https://www.pbc.gov.cn"
+PBC_TOOLS_INDEX_URL = f"{PBC_HTTPS_BASE}/zhengcehuobisi/125207/125213/5727710/index.html"
+PBC_PSL_WORK_INDEX_URL = (
+    f"{PBC_HTTPS_BASE}/zhengcehuobisi/125207/125213/125437/2161446/2161457/index.html"
+)
 
 # 数据源登记：页面上展示，也是数据留存清单
 SOURCE_REGISTRY: dict[str, dict[str, str]] = {
@@ -101,6 +111,20 @@ SOURCE_REGISTRY: dict[str, dict[str, str]] = {
         "url": PBC_SOCIAL_FINANCE_PAGE_URL,
         "mode": "自动",
     },
+    "psl_balance": {
+        "label": "PSL抵押补充贷款余额",
+        "frequency": "月频",
+        "provider": "央行《抵押补充贷款工作信息》与月度工具操作表（停更后余额推算）",
+        "url": PBC_PSL_WORK_INDEX_URL,
+        "mode": "自动",
+    },
+    "psl_net": {
+        "label": "PSL净新增/净偿还",
+        "frequency": "月频",
+        "provider": "央行《中央银行各项工具流动性投放情况》",
+        "url": PBC_TOOLS_INDEX_URL,
+        "mode": "自动",
+    },
 }
 
 METRIC_LABELS = {
@@ -112,6 +136,9 @@ METRIC_LABELS = {
     "m2_yoy": "M2同比增速",
     "social_financing_stock": "社会融资规模存量",
     "social_financing_yoy": "社融存量同比",
+    "psl_balance_yoy": "PSL余额同比",
+    "psl_balance": "PSL抵押补充贷款余额",
+    "psl_net": "PSL净新增/净偿还",
 }
 
 MANUAL_IMPORT_NOTE = (
@@ -225,6 +252,260 @@ def _request_text(url: str, *, params: dict | None = None) -> str:
             last_error = exc
             time.sleep(2 + attempt * 3)
     raise ConnectionError(f"请求失败 {url}：{last_error}")
+
+
+class _TableRowsParser(HTMLParser):
+    """提取 HTML 表格的 tr/td 文本，避免引入额外解析依赖。"""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.rows: list[list[str]] = []
+        self._row: list[str] | None = None
+        self._cell: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        if tag == "tr":
+            self._row = []
+        elif tag in {"td", "th"} and self._row is not None:
+            self._cell = []
+
+    def handle_data(self, data: str) -> None:
+        if self._cell is not None:
+            self._cell.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"td", "th"} and self._cell is not None and self._row is not None:
+            self._row.append(" ".join("".join(self._cell).split()))
+            self._cell = None
+        elif tag == "tr" and self._row is not None:
+            self.rows.append(self._row)
+            self._row = None
+
+
+def _html_text(html: str) -> str:
+    """把页面 HTML 压成单行纯文本，便于正则抽取公告正文。"""
+    cleaned = re.sub(r"<script.*?</script>|<style.*?</style>", " ", html, flags=re.S | re.I)
+    return " ".join(unescape(re.sub(r"<[^>]+>", " ", cleaned)).split())
+
+
+def _pbc_number(token: str) -> float:
+    """央行表格数值：'-' 表示零，空串按零处理。"""
+    cleaned = re.sub(r"\s+", "", token.strip()).replace(",", "")
+    if not cleaned or cleaned in {"-", "--", "—", "－"}:
+        return 0.0
+    matched = re.search(r"-?\d+(?:\.\d+)?", cleaned)
+    return float(matched.group()) if matched else 0.0
+
+
+def _month_end_date(year: int | str, month: int | str) -> pd.Timestamp:
+    """把央行公告标题中的年月转换成该月最后一个自然日。"""
+    return pd.Timestamp(year=int(year), month=int(month), day=1) + pd.offsets.MonthEnd(0)
+
+
+def _pagination_next(page_url: str, html: str) -> str | None:
+    """从央行栏目页的“下一页”链接中提取下一页地址。"""
+    matched = re.search(
+        r'<a[^>]*tagname="([^"]+\.html)"[^>]*>\s*下一页\s*</a>', html
+    )
+    return urljoin(page_url, matched.group(1)) if matched else None
+
+
+def _collect_article_links(
+    index_url: str, title_re: re.Pattern[str], max_pages: int = 10
+) -> list[tuple[int, int, str]]:
+    """按标题正则抓取央行栏目分页，返回 [(年, 月, 文章链接)]。"""
+    links: list[tuple[int, int, str]] = []
+    seen_links: set[str] = set()
+    seen_pages: set[str] = set()
+    page_url: str | None = index_url
+    for _ in range(max(1, max_pages)):
+        if not page_url or page_url in seen_pages:
+            break
+        seen_pages.add(page_url)
+        html = _request_text(page_url)
+        for matched in re.finditer(r'<a[^>]+href="([^"]+)"[^>]*>([^<]*)</a>', html):
+            title = unescape(matched.group(2)).strip()
+            title_match = title_re.search(title)
+            if not title_match:
+                continue
+            href = urljoin(page_url, matched.group(1))
+            if href in seen_links:
+                continue
+            seen_links.add(href)
+            year, month = title_match.groups()
+            links.append((int(year), int(month), href))
+        page_url = _pagination_next(page_url, html)
+        time.sleep(0.2)
+    return sorted(links, key=lambda item: (item[0], item[1]))
+
+
+def parse_psl_tool_page(html: str, year: int, month: int, source_url: str) -> dict[str, object]:
+    """解析月度工具操作表中的 PSL 投放、回笼与净投放。"""
+    parser = _TableRowsParser()
+    parser.feed(html)
+    for row in parser.rows:
+        for index, cell in enumerate(row):
+            if "抵押补充贷款" not in cell:
+                continue
+            values = row[index + 1 : index + 4]
+            if len(values) < 3:
+                continue
+            injection, withdrawal, net = (_pbc_number(value) for value in values)
+            if net == 0 and (injection or withdrawal):
+                net = injection - withdrawal
+            return {
+                "date": _month_end_date(year, month),
+                "value": net,
+                "injection": injection,
+                "withdrawal": withdrawal,
+                "source_url": source_url,
+            }
+    raise ValueError("月度工具操作表中未找到抵押补充贷款（PSL）行")
+
+
+def parse_psl_work_page(html: str, year: int, month: int, source_url: str) -> dict[str, object]:
+    """解析历史 PSL 开展情况公告中的期末余额与净增加/净归还。"""
+    plain = _html_text(html)
+    balance = re.search(
+        r"抵押补充贷款余额[^。]{0,30}?([\d,]+(?:\s*\.\s*\d+)?)\s*亿元", plain
+    )
+    if not balance:
+        raise ValueError("PSL 公告中未找到期末余额")
+    net_match = re.search(
+        r"净(新增|增加|归还)\s*抵押补充贷款(?:共)?\s*([\d,]+(?:\s*\.\s*\d+)?)\s*亿元",
+        plain,
+    )
+    if net_match:
+        amount = _pbc_number(net_match.group(2))
+        net = -amount if net_match.group(1) == "归还" else amount
+    else:
+        net = None  # 早期公告只给余额，净额由余额差补齐
+    return {
+        "date": _month_end_date(year, month),
+        "value": _pbc_number(balance.group(1)),
+        "net": net,
+        "source_url": source_url,
+        "balance_type": "官方",
+    }
+
+
+def fill_psl_net_from_balance(records: list[dict[str, object]]) -> list[dict[str, object]]:
+    """历史公告未写净额时，用相邻月末余额差补齐净增加/净归还。"""
+    frame = pd.DataFrame(records).sort_values("date")
+    if frame.empty:
+        return []
+    announced = pd.to_numeric(frame.get("net"), errors="coerce")
+    derived = pd.to_numeric(frame["value"], errors="coerce").diff()
+    frame["net"] = announced.fillna(derived).fillna(0.0)
+    return frame.to_dict("records")
+
+
+def fetch_psl_work_records(max_pages: int = 10) -> list[dict[str, object]]:
+    """抓取央行历史《抵押补充贷款开展情况》公告的余额与净变动。"""
+    links = _collect_article_links(
+        PBC_PSL_WORK_INDEX_URL,
+        re.compile(r"(\d{4})年(\d{1,2})月抵押补充贷款开展情况"),
+        max_pages=max_pages,
+    )
+    records: list[dict[str, object]] = []
+    for year, month, url in links:
+        try:
+            records.append(parse_psl_work_page(_request_text(url), year, month, url))
+        except ValueError:
+            continue
+        time.sleep(0.2)
+    if not records:
+        raise RuntimeError("未能从央行 PSL 工作信息公告解析出余额")
+    return fill_psl_net_from_balance(records)
+
+
+def _fetch_psl_tool_records(max_pages: int = 10) -> list[dict[str, object]]:
+    """抓取央行月度工具操作表中的 PSL 投放、回笼与净投放。"""
+    links = _collect_article_links(
+        PBC_TOOLS_INDEX_URL,
+        re.compile(r"(\d{4})年(\d{1,2})月中央银行各项工具流动性投放情况"),
+        max_pages=max_pages,
+    )
+    records: list[dict[str, object]] = []
+    for year, month, url in links:
+        try:
+            records.append(parse_psl_tool_page(_request_text(url), year, month, url))
+        except ValueError:
+            continue
+        time.sleep(0.2)
+    if not records:
+        raise RuntimeError("未能从央行月度工具操作表解析出 PSL 数据")
+    return records
+
+
+def build_psl_net_frame(
+    work_records: list[dict[str, object]], tool_records: list[dict[str, object]]
+) -> pd.DataFrame:
+    """合并历史公告净变动与月度工具表净投放；重叠月份以月度工具表为准。"""
+    historical = pd.DataFrame(
+        [
+            {
+                "date": record["date"],
+                "value": record["net"],
+                "injection": float("nan"),
+                "withdrawal": float("nan"),
+                "source_url": record["source_url"],
+            }
+            for record in work_records
+        ]
+    )
+    table = pd.DataFrame(tool_records)[["date", "value", "injection", "withdrawal", "source_url"]]
+    combined = pd.concat([historical, table], ignore_index=True)
+    combined["date"] = pd.to_datetime(combined["date"])
+    return (
+        combined.sort_values("date")
+        .drop_duplicates("date", keep="last")
+        .reset_index(drop=True)
+    )
+
+
+def fetch_psl_net(
+    max_pages: int = 10, work_records: list[dict[str, object]] | None = None
+) -> pd.DataFrame:
+    """抓取 PSL 净新增/净偿还：历史公告 + 月度工具操作表。"""
+    if work_records is None:
+        work_records = fetch_psl_work_records(max_pages=max_pages)
+    tool_records = _fetch_psl_tool_records(max_pages=max_pages)
+    return build_psl_net_frame(work_records, tool_records)
+
+
+def fetch_psl_balance(
+    net_frame: pd.DataFrame | None = None,
+    max_pages: int = 10,
+    work_records: list[dict[str, object]] | None = None,
+) -> pd.DataFrame:
+    """拼接官方 PSL 余额与按其净投放推算的后续余额。"""
+    if work_records is None:
+        work_records = fetch_psl_work_records(max_pages=max_pages)
+    official = (
+        pd.DataFrame(work_records)[["date", "value", "source_url", "balance_type"]]
+        .sort_values("date")
+        .drop_duplicates("date", keep="last")
+    )
+    if net_frame is None or net_frame.empty:
+        return official
+    anchor = official.iloc[-1]
+    balance = float(anchor["value"])
+    estimated: list[dict[str, object]] = []
+    later = net_frame[pd.to_datetime(net_frame["date"]) > anchor["date"]].sort_values("date")
+    for _, row in later.iterrows():
+        balance += float(row["value"])
+        estimated.append(
+            {
+                "date": row["date"],
+                "value": balance,
+                "source_url": row["source_url"],
+                "balance_type": "推算",
+            }
+        )
+    if not estimated:
+        return official
+    return pd.concat([official, pd.DataFrame(estimated)], ignore_index=True).sort_values("date")
 
 
 def _month_starts(start: date, end: date) -> list[tuple[date, date]]:
@@ -511,13 +792,22 @@ def update_liquidity_cache(progress=None) -> dict[str, int]:
         ("dr007", lambda: fetch_dr007()),
         ("bond_10y", lambda: fetch_bond_10y()),
         ("margin_balance", lambda: fetch_margin_balance()),
+        ("psl_net", lambda: fetch_psl_net(work_records=psl_work_records)),
     ]
-    total = len(jobs) + 1
+    total = len(jobs) + 3
+    psl_work_records: list[dict[str, object]] | None = None
+    try:
+        psl_work_records = fetch_psl_work_records()
+    except Exception as exc:  # noqa: BLE001 - 单项失败不影响其它指标
+        report(0, total, f"PSL 历史公告读取失败：{exc}")
     counts: dict[str, int] = {}
+    fetched: dict[str, pd.DataFrame] = {}
     for index, (metric_id, fetcher) in enumerate(jobs, start=1):
         report(index - 1, total, f"正在更新 {METRIC_LABELS[metric_id]}")
         try:
-            save_metric(metric_id, fetcher())
+            frame = fetcher()
+            fetched[metric_id] = frame
+            save_metric(metric_id, frame)
         except Exception as exc:  # noqa: BLE001 - 单项失败不影响其它指标
             report(index, total, f"{METRIC_LABELS[metric_id]} 更新失败：{exc}")
         counts[metric_id] = len(load_cached_metric(metric_id))
@@ -534,9 +824,19 @@ def update_liquidity_cache(progress=None) -> dict[str, int]:
         gap = gap.dropna(subset=["value"])[["date", "value"]]
         save_metric("m1_m2_gap", gap.assign(source_url=PBC_SOCIAL_FINANCE_PAGE_URL))
     except Exception as exc:  # noqa: BLE001
-        report(total, total, f"M1/M2 更新失败：{exc}")
+        report(len(jobs) + 1, total, f"M1/M2 更新失败：{exc}")
     counts["m2_yoy"] = len(load_cached_metric("m2_yoy"))
     counts["m1_m2_gap"] = len(load_cached_metric("m1_m2_gap"))
+
+    report(len(jobs) + 1, total, "正在更新 PSL 余额")
+    try:
+        save_metric(
+            "psl_balance",
+            fetch_psl_balance(net_frame=fetched.get("psl_net"), work_records=psl_work_records),
+        )
+    except Exception as exc:  # noqa: BLE001
+        report(len(jobs) + 2, total, f"PSL 余额更新失败：{exc}")
+    counts["psl_balance"] = len(load_cached_metric("psl_balance"))
 
     report(total, total, "正在更新社融存量与同比")
     try:

@@ -70,6 +70,7 @@ from liquidity import (
     REFERENCE_WINDOW_WEEKS,
     compute_liquidity_indices,
     derive_margin_yoy,
+    derive_psl_balance_yoy,
     effective_weight,
     prepare_metric_display_series,
     rolling_reference,
@@ -866,7 +867,8 @@ UNIT_CAPTION = (
     "点击表头也可临时改排序。"
 )
 
-# 流动性原始曲线的展示顺序：先短期资金价格与市场风偏三项，再信用货币长期利率与增速四项
+# 流动性原始曲线的展示顺序：先短期三项，再长期项；PSL 余额同比参与指数，
+# PSL 余额与净投放仅作长期流动性原始观察，紧随 M2 与 PSL 余额同比展示
 METRIC_CHART_ORDER: tuple[str, ...] = (
     "dr007",
     "margin_balance",
@@ -874,9 +876,15 @@ METRIC_CHART_ORDER: tuple[str, ...] = (
     "bond_10y",
     "m1_m2_gap",
     "m2_yoy",
+    "psl_balance_yoy",
+    "psl_balance",
+    "psl_net",
     "social_financing_stock",
     "social_financing_yoy",
 )
+
+# PSL 三张月频图固定显示“年-月”，避免自动刻度只显示月日导致无法辨认年份
+YEAR_MONTH_AXIS_METRICS = frozenset({"psl_balance_yoy", "psl_balance", "psl_net"})
 
 # 海关累计金额同比图固定展示的 9 个重点商品，页面与公众号导出共用
 CUSTOMS_YOY_FOCUS_ITEMS: tuple[str, ...] = (
@@ -907,6 +915,18 @@ METRIC_CHART_NOTES: dict[str, str] = {
         "单位 百分点。M1 同比 − M2 同比，剪刀差走阔代表资金活化、交易需求上升。越高越宽松。"
     ),
     "m2_yoy": "单位 %。广义货币供应量同比增速，月频公布，次月 10 日左右生效。",
+    "psl_balance_yoy": (
+        "单位 %。PSL 抵押补充贷款余额相对 12 个月前的同比增速（由月末余额水平派生），"
+        "参与信用货币长期利率与增速指数合成。越高越宽松。"
+    ),
+    "psl_balance": (
+        "单位 亿元。PSL 抵押补充贷款期末余额：2025 年 5 月及以前为央行公告官方值，"
+        "之后按月度净投放滚动推算并标注为推算值；长期流动性原始观察，暂不参与指数合成。"
+    ),
+    "psl_net": (
+        "单位 亿元。央行月度工具操作表中的 PSL 净投放，正数为净新增、负数为净偿还；"
+        "长期流动性原始观察，暂不参与指数合成。"
+    ),
     "social_financing_stock": (
         "单位 万亿元。社会融资规模存量余额，衡量实体信用总量，"
         "从央行《社会融资规模存量统计表》按月解析。越高越宽松。"
@@ -2758,8 +2778,9 @@ with liquidity_tab:
     st.caption(
         "流动性指数把指标同向化（宽松=数值变大）后按滚动窗口 Z-score 标准化，再分组合成。"
         "短期资金价格与市场风偏纳入银行间存款7天回购利率DR007、两融余额及其同比，反映银行间短端资金价格与场内杠杆；"
-        "信用货币长期利率与增速纳入 M1-M2同比剪刀差、M2 同比、社融存量同比和十年期国债收益率，"
-        "分别反映实体货币信用扩张与长端无风险利率。"
+        "信用货币长期利率与增速纳入 M1-M2同比剪刀差、M2 同比、PSL余额同比、社融存量同比和十年期国债收益率，"
+        "分别反映实体货币信用扩张与长端无风险利率。PSL余额同比由月末余额派生 12 个月同比，"
+        "PSL余额与净投放仍仅作原始观察。"
         "流动性指数 = 短期 × 组权重 + 信用货币长期利率与增速 × 组权重，组权重为组内指标默认权重之和"
         "（默认 0.37×短期 + 0.63×信用货币长期利率与增速）。"
         "各指标默认权重见下方「成分参数及权重」表，可在「自定义指标权重」中动态调整，"
@@ -2780,7 +2801,7 @@ with liquidity_tab:
             liquidity_progress.progress(step / max(total, 1), text=message)
 
         try:
-            with st.spinner("正在更新银行间存款7天回购利率DR007、国债收益率、两融余额、货币数据与社融存量表，约 1-2 分钟。"):
+            with st.spinner("正在更新 DR007、国债收益率、两融余额、货币数据、PSL 与社融存量表，约 1-2 分钟。"):
                 liquidity_counts = update_liquidity_cache(progress=show_liquidity_progress)
             liquidity_progress.progress(1.0, text="更新完成")
             st.success(
@@ -2898,13 +2919,14 @@ with liquidity_tab:
                 custom_weights,
             )
             st.dataframe(money_components, width="stretch", hide_index=True)
-            st.caption("十年期国债收益率为周频数据，其余三项为月频数据；月度数据按次月 10 日生效。")
+            st.caption("十年期国债收益率为周频数据，其余四项为月频数据；月度数据按次月 10 日生效。")
 
             st.divider()
             st.subheader("原始指标走势")
             st.caption(
                 "各指标的原始值曲线（未同向化、未标准化），直接读取本地留存数据，离线可查看；"
-                "原始来源链接见下方「数据源留存」表。两融余额同比由两融余额水平派生。"
+                "原始来源链接见下方「数据源留存」表。两融余额同比、PSL余额同比分别由水平余额派生；"
+                "PSL余额与净投放仍仅作长期流动性原始观察，不参与指数合成。"
             )
             liquidity_raw_charts: list[tuple[str, alt.Chart]] = []
             for metric_id in METRIC_CHART_ORDER:
@@ -2916,6 +2938,12 @@ with liquidity_tab:
                     level = liquidity_metrics.get("margin_balance")
                     if level is not None and not level.empty:
                         raw_series = derive_margin_yoy(level)
+                if metric_id == "psl_balance_yoy" and (
+                    raw_series is None or raw_series.empty
+                ):
+                    level = liquidity_metrics.get("psl_balance")
+                    if level is not None and not level.empty:
+                        raw_series = derive_psl_balance_yoy(level)
                 if raw_series is None or raw_series.empty:
                     st.info("本地暂无该指标数据，点上方按钮联网更新即可（社融存量与同比自动从央行统计数据栏目抓取）。")
                     continue
@@ -2924,14 +2952,25 @@ with liquidity_tab:
                     display_series = display_series / 1e4  # 亿元 → 万亿元（1 万亿 = 10000 亿）
                 raw_frame = display_series.rename("数值").reset_index()
                 raw_frame.columns = ["date", "数值"]
+                year_month_axis = metric_id in YEAR_MONTH_AXIS_METRICS
+                x_axis = (
+                    alt.Axis(format="%Y-%m", labelAngle=-30, title="月份")
+                    if year_month_axis
+                    else alt.Axis(title=None)
+                )
+                date_tooltip = (
+                    alt.Tooltip("date:T", title="月份", format="%Y-%m")
+                    if year_month_axis
+                    else alt.Tooltip("date:T", title="日期")
+                )
                 metric_chart = (
                     alt.Chart(raw_frame)
                     .mark_line(color="#2563eb")
                     .encode(
-                        x=alt.X("date:T", title=None),
+                        x=alt.X("date:T", axis=x_axis),
                         y=alt.Y("数值:Q", title=METRIC_LABELS[metric_id]),
                         tooltip=[
-                            alt.Tooltip("date:T", title="日期"),
+                            date_tooltip,
                             alt.Tooltip("数值:Q", title=METRIC_LABELS[metric_id]),
                         ],
                     )
@@ -4441,7 +4480,8 @@ def _export_wechat_content() -> dict[str, Any]:
             "kind": "text",
             "content": (
                 "流动性指数把指标同向化后按滚动窗口标准化，再分组合成。"
-                "短期组纳入 DR007、两融余额及其同比；长期组纳入 M1-M2 剪刀差、M2 同比、社融存量同比和十年期国债收益率。"
+                "短期组纳入 DR007、两融余额及其同比；长期组纳入 M1-M2 剪刀差、M2 同比、PSL余额同比、"
+                "社融存量同比和十年期国债收益率。"
             ),
         }
     )

@@ -68,6 +68,14 @@ class ResamplingTests(unittest.TestCase):
         self.assertTrue(np.isclose(yoy.dropna().iloc[0], 10.0))
         self.assertTrue(yoy.iloc[:51].isna().all())
 
+    def test_derive_psl_balance_yoy(self):
+        index = pd.date_range("2024-01-31", periods=15, freq="ME")
+        values = pd.Series(100.0, index=index)
+        values.iloc[12:] = 110.0
+        yoy = lq.derive_psl_balance_yoy(values)
+        self.assertTrue(yoy.iloc[:11].isna().all())
+        self.assertTrue(np.isclose(yoy.dropna().iloc[0], 10.0))
+
     def test_rolling_reference_band(self):
         series = make_weekly_series(300)
         reference = lq.rolling_reference(series, lq.REFERENCE_WINDOW_WEEKS, lq.REFERENCE_MIN_WEEKS)
@@ -122,7 +130,7 @@ class ResamplingTests(unittest.TestCase):
 
 
 def make_source_metrics() -> dict[str, pd.Series]:
-    """按缓存口径构造六项来源数据（两融为水平值，同比由 compute 派生）。"""
+    """按缓存口径构造来源数据（两融与 PSL 余额为水平值，同比由 compute 派生）。"""
     levels = pd.Series(1.5e12 + np.sin(np.arange(400)) * 1e11, index=make_weekly_series(400).index)
     return {
         "dr007": make_weekly_series(400, seed=1),
@@ -130,6 +138,7 @@ def make_source_metrics() -> dict[str, pd.Series]:
         "margin_balance": levels,
         "m1_m2_gap": make_monthly_series(48),
         "m2_yoy": make_monthly_series(48),
+        "psl_balance": make_monthly_series(48) * 1000,
     }
 
 
@@ -147,6 +156,19 @@ class WeightAndSynthesisTests(unittest.TestCase):
         }
         self.assertAlmostEqual(group_totals["short_term"], 0.37)
         self.assertAlmostEqual(group_totals["money"], 0.63)
+        expected = {
+            "dr007": 0.15,
+            "margin_balance": 0.11,
+            "margin_balance_yoy": 0.11,
+            "bond_10y": 0.13,
+            "m1_m2_gap": 0.15,
+            "m2_yoy": 0.10,
+            "psl_balance_yoy": 0.10,
+            "social_financing_yoy": 0.15,
+        }
+        self.assertEqual(set(lq.METRICS), set(expected))
+        for metric_id, weight in expected.items():
+            self.assertAlmostEqual(float(lq.METRICS[metric_id]["weight"]), weight)
 
     def test_compute_indices_without_social_financing(self):
         indices, components, notes = lq.compute_liquidity_indices(make_source_metrics())
@@ -158,12 +180,16 @@ class WeightAndSynthesisTests(unittest.TestCase):
         short_term_rows = components[components["分组"].eq("短期资金价格与市场风偏")]
         self.assertEqual(len(short_term_rows), 3)
         money_rows = components[components["分组"].eq("信用货币长期利率与增速")]
-        self.assertEqual(len(money_rows), 4)
+        self.assertEqual(len(money_rows), 5)
         manual_row = components[components["metric"].eq("social_financing_yoy")].iloc[0]
         self.assertEqual(manual_row["数据区间"], "无数据")
         # 两融余额同比由两融余额水平派生，自动参与短期资金价格与市场风偏组合成
         yoy_row = components[components["metric"].eq("margin_balance_yoy")].iloc[0]
         self.assertNotEqual(yoy_row["数据区间"], "无数据")
+        # PSL余额同比由月末余额派生，自动进入长期组成分表
+        psl_yoy_row = components[components["metric"].eq("psl_balance_yoy")].iloc[0]
+        self.assertEqual(psl_yoy_row["权重"], "10%")
+        self.assertNotEqual(psl_yoy_row["数据区间"], "无数据")
 
     def test_total_equals_weighted_children_when_complete(self):
         indices, _, _ = lq.compute_liquidity_indices(make_source_metrics())
@@ -177,11 +203,12 @@ class WeightAndSynthesisTests(unittest.TestCase):
         base_indices, _, _ = lq.compute_liquidity_indices(metrics)
         custom = {metric_id: float(spec["weight"]) for metric_id, spec in lq.METRICS.items()}
         custom["dr007"] = 0.30
-        custom["bond_10y"] = 0.10
+        custom["bond_10y"] = 0.05
         custom["margin_balance"] = 0.01
         custom["margin_balance_yoy"] = 0.25
         custom["m1_m2_gap"] = 0.05
         custom["m2_yoy"] = 0.20
+        custom["psl_balance_yoy"] = 0.05
         custom["social_financing_yoy"] = 0.09
         custom_indices, custom_components, _ = lq.compute_liquidity_indices(
             metrics, weights=custom
@@ -285,6 +312,82 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(len(loaded), 1)
         self.assertAlmostEqual(loaded["value"].iloc[0], 1.40)
         self.assertEqual(loaded["retrieved_at"].iloc[0], "2026-11-04")
+
+
+class PslSourceTests(unittest.TestCase):
+    def test_parse_psl_tool_page_reads_injection_withdrawal_and_net(self):
+        html = (
+            "<table><tr><td>中央银行贷款</td><td>抵押补充贷款（PSL）</td>"
+            "<td>1168</td><td>123</td><td>1045</td></tr></table>"
+        )
+        parsed = ls.parse_psl_tool_page(html, 2026, 11, "https://example.com/2026-11")
+        self.assertEqual(parsed["date"], pd.Timestamp("2026-11-30"))
+        self.assertEqual(parsed["value"], 1045.0)
+        self.assertEqual(parsed["injection"], 1168.0)
+        self.assertEqual(parsed["withdrawal"], 123.0)
+
+    def test_parse_psl_work_page_reads_official_balance_and_repayment(self):
+        html = (
+            "<p>2025年3月，国家开发银行、中国进出口银行、中国农业发展银行"
+            "净归还抵押补充贷款2000亿元。期末抵押补充贷款余额为20639亿元。</p>"
+        )
+        parsed = ls.parse_psl_work_page(html, 2025, 3, "https://example.com/2025-03")
+        self.assertEqual(parsed["date"], pd.Timestamp("2025-03-31"))
+        self.assertEqual(parsed["value"], 20639.0)
+        self.assertEqual(parsed["net"], -2000.0)
+        self.assertEqual(parsed["balance_type"], "官方")
+
+    def test_parse_psl_work_page_reads_older_increase_wording_with_spaces(self):
+        html = (
+            "<p>2018 年 7 月，人民银行对三家银行净增加抵押补充贷款共 303 亿元，"
+            "7 月末抵押补充贷款余额为 32155 亿元。</p>"
+        )
+        parsed = ls.parse_psl_work_page(html, 2018, 7, "https://example.com/2018-07")
+        self.assertEqual(parsed["value"], 32155.0)
+        self.assertEqual(parsed["net"], 303.0)
+
+    def test_parse_psl_work_page_handles_spaced_decimal(self):
+        html = (
+            "<p>2016年5月，人民银行净增加抵押补充贷款共1088亿元，"
+            "5月末抵押补充贷款余额为14999 .89亿元。</p>"
+        )
+        parsed = ls.parse_psl_work_page(html, 2016, 5, "https://example.com/2016-05")
+        self.assertEqual(parsed["value"], 14999.89)
+        self.assertEqual(parsed["net"], 1088.0)
+
+    def test_fill_psl_net_from_balance_when_announcement_has_no_net(self):
+        records = [
+            {"date": pd.Timestamp("2024-01-31"), "value": 100.0, "net": 0.0},
+            {"date": pd.Timestamp("2024-02-29"), "value": 130.0},
+        ]
+        filled = ls.fill_psl_net_from_balance(records)
+        self.assertEqual(filled[1]["net"], 30.0)
+
+    def test_parse_psl_work_page_handles_flat_balance(self):
+        html = "<p>2025年4月，抵押补充贷款余额与上月持平，为20639亿元。</p>"
+        parsed = ls.parse_psl_work_page(html, 2025, 4, "https://example.com/2025-04")
+        self.assertEqual(parsed["value"], 20639.0)
+        self.assertTrue(pd.isna(parsed["net"]))
+
+    def test_pagination_next_ignores_navigation_placeholders(self):
+        html = (
+            '<a tagname="[HOMEPAGE]">首页</a>'
+            '<a tagname="/x/42cabc95-1.html">上一页</a>'
+            '<a tagname="/x/42cabc95-3.html">下一页</a>'
+        )
+        next_url = ls._pagination_next("https://www.pbc.gov.cn/x/index.html", html)
+        self.assertEqual(next_url, "https://www.pbc.gov.cn/x/42cabc95-3.html")
+
+    def test_psl_raw_series_not_in_metrics_and_yoy_participates(self):
+        self.assertIn("psl_net", ls.SOURCE_REGISTRY)
+        self.assertIn("psl_balance", ls.SOURCE_REGISTRY)
+        self.assertNotIn("psl_net", lq.METRICS)
+        self.assertNotIn("psl_balance", lq.METRICS)
+        spec = lq.METRICS["psl_balance_yoy"]
+        self.assertEqual(spec["group"], "money")
+        self.assertEqual(spec["frequency"], "monthly")
+        self.assertEqual(spec["direction"], 1)
+        self.assertAlmostEqual(float(spec["weight"]), 0.10)
 
 
 if __name__ == "__main__":

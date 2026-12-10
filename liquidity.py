@@ -6,7 +6,7 @@
 
 方向约定：宽松 = 数值变大，收紧 = 数值变小。
 - DR007、十年期国债收益率是利率类，利率越高越紧，取负向（direction = -1）；
-- 两融余额（水平）、两融余额同比、M1-M2同比剪刀差、M2 同比、社融存量同比
+- 两融余额（水平）、两融余额同比、M1-M2同比剪刀差、M2 同比、PSL余额同比、社融存量同比
   越高越宽松，取正向（direction = +1）。
 
 标准化用滚动窗口 Z-score：周度指标 52 周（至少 26 周），月度指标 36 个月（至少 18 个月），
@@ -15,13 +15,13 @@
 分层依据：
 - 短期资金价格与市场风偏（周度更新）：DR007 反映银行间短端资金价格，
   两融余额及其同比反映场内杠杆体量与变化；
-- 信用货币长期利率与增速：M1-M2同比剪刀差、M2 同比、社融存量同比反映实体货币信用扩张，
-  十年期国债收益率代表长端无风险利率（周频，按周度窗口标准化）。
+- 信用货币长期利率与增速：M1-M2同比剪刀差、M2 同比、PSL余额同比、社融存量同比反映实体货币信用扩张，
+  十年期国债收益率代表长端无风险利率（周频，按周度窗口标准化）。PSL余额同比由月末余额派生 12 个月同比。
 
-合成权重（合计 1.0，各指标权重保持不变）：
+合成权重（合计 1.0）：
 - 短期资金价格与市场风偏：DR007 15%、两融余额 11%、两融余额同比 11%（合计 37%）
-- 信用货币长期利率与增速：M1-M2同比剪刀差 18%、M2 同比 12%、社融存量同比 18%、
-  十年期国债收益率 15%（合计 63%）
+- 信用货币长期利率与增速：M1-M2同比剪刀差 15%、M2 同比 10%、PSL余额同比 10%、
+  社融存量同比 15%、十年期国债收益率 13%（合计 63%）
 - 流动性指数 = 0.37×短期 + 0.63×信用货币长期利率与增速（组权重由组内指标权重求和自动得出）。
 组内某指标缺失时，该组用现有指标按权重归一化补位，并在 notes 中提示。
 """
@@ -66,28 +66,35 @@ METRICS: dict[str, dict[str, object]] = {
         "label": "十年期国债收益率",
         "frequency": "weekly",
         "direction": -1,
-        "weight": 0.15,
+        "weight": 0.13,
         "group": "money",
     },
     "m1_m2_gap": {
         "label": "M1-M2同比剪刀差",
         "frequency": "monthly",
         "direction": 1,
-        "weight": 0.18,
+        "weight": 0.15,
         "group": "money",
     },
     "m2_yoy": {
         "label": "M2同比增速",
         "frequency": "monthly",
         "direction": 1,
-        "weight": 0.12,
+        "weight": 0.10,
+        "group": "money",
+    },
+    "psl_balance_yoy": {
+        "label": "PSL余额同比",
+        "frequency": "monthly",
+        "direction": 1,
+        "weight": 0.10,
         "group": "money",
     },
     "social_financing_yoy": {
         "label": "社融存量同比",
         "frequency": "monthly",
         "direction": 1,
-        "weight": 0.18,
+        "weight": 0.15,
         "group": "money",
     },
 }
@@ -99,6 +106,7 @@ ZSCORE_MIN_MONTHS = 18
 MONTHLY_EFFECTIVE_DAYS = 10  # 月度数据在次月 10 日后视作已公布，避免前视
 
 WEEKLY_YOY_LAGS = 52  # 两融余额同比：相对 52 周前
+MONTHLY_YOY_LAGS = 12  # PSL余额同比：相对 12 个月前
 
 
 def resample_weekly(series: pd.Series) -> pd.Series:
@@ -110,11 +118,21 @@ def resample_weekly(series: pd.Series) -> pd.Series:
     return cleaned.resample("W-FRI").last().dropna()
 
 
-def weekly_to_yoy(series: pd.Series, lags: int = WEEKLY_YOY_LAGS) -> pd.Series:
-    """周度水平值转同比（%），相对 lags 周前。"""
+def _to_yoy(series: pd.Series, lags: int) -> pd.Series:
+    """水平值转同比（%）：相对 lags 期前，基期为空或为 0 时留空。"""
     shifted = series.shift(lags)
     yoy = (series - shifted) / shifted.abs() * 100
     return yoy.where(shifted.notna() & shifted.ne(0))
+
+
+def weekly_to_yoy(series: pd.Series, lags: int = WEEKLY_YOY_LAGS) -> pd.Series:
+    """周度水平值转同比（%），相对 lags 周前。"""
+    return _to_yoy(series, lags)
+
+
+def monthly_to_yoy(series: pd.Series, lags: int = MONTHLY_YOY_LAGS) -> pd.Series:
+    """月度水平值转同比（%），相对 lags 月前。"""
+    return _to_yoy(series, lags)
 
 
 def align_monthly_to_weekly(series: pd.Series, effective_days: int = MONTHLY_EFFECTIVE_DAYS) -> pd.Series:
@@ -171,8 +189,8 @@ def rolling_reference(series: pd.Series, window: int, min_periods: int) -> pd.Da
 def prepare_metric_series(metric_id: str, series: pd.Series) -> pd.Series:
     """把原始序列整理为周度、同向化后的口径（未标准化）。
 
-    两融余额同比是派生指标：输入应是 derive_margin_yoy 产出的周度同比序列，
-    这里只做重采样与同向化。
+    两融余额同比、PSL余额同比是派生指标：输入分别是 derive_margin_yoy、
+    derive_psl_balance_yoy 产出的同比序列，这里只做重采样与同向化。
     """
     spec = METRICS[metric_id]
     frequency = str(spec["frequency"])
@@ -186,6 +204,13 @@ def prepare_metric_series(metric_id: str, series: pd.Series) -> pd.Series:
 def derive_margin_yoy(level_series: pd.Series) -> pd.Series:
     """由两融余额（日度水平，亿元）派生周度同比（%）。"""
     return weekly_to_yoy(resample_weekly(level_series))
+
+
+def derive_psl_balance_yoy(level_series: pd.Series) -> pd.Series:
+    """由 PSL 余额（月末水平，亿元）派生月度同比（%）。"""
+    cleaned = level_series.sort_index()
+    cleaned = cleaned[~cleaned.index.duplicated(keep="last")].dropna()
+    return monthly_to_yoy(cleaned)
 
 
 def prepare_metric_display_series(metric_id: str, series: pd.Series) -> pd.Series:
@@ -237,6 +262,9 @@ def compute_liquidity_indices(
     # 两融余额同比从两融余额（水平）派生；直接传入同比序列时使用原值
     if "margin_balance_yoy" not in working and "margin_balance" in working:
         working["margin_balance_yoy"] = derive_margin_yoy(working["margin_balance"])
+    # PSL余额同比从 PSL 余额（月末水平）派生；直接传入同比序列时使用原值
+    if "psl_balance_yoy" not in working and "psl_balance" in working:
+        working["psl_balance_yoy"] = derive_psl_balance_yoy(working["psl_balance"])
     prepared: dict[str, pd.Series] = {}
     for metric_id, series in working.items():
         if metric_id not in METRICS or series is None or series.dropna().empty:
