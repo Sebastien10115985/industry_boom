@@ -116,9 +116,11 @@ from catalyst import (
     keywords_for,
     keywords_path,
     load_alerts,
+    load_bottom_volume_cache,
     load_config as load_catalyst_config,
     load_daily,
     load_or_fetch_daily,
+    load_watch_daily,
     screen_bottom_volume,
     stock_source_symbol,
     save_config as save_catalyst_config,
@@ -804,6 +806,8 @@ except Exception as exc:
     st.stop()
 
 watchlist = select_watchlist(ranking, min_score=60.0)
+# 底部放量扫描用全部观察库标的（命中行业排名），不受页面 60 分展示阈值影响
+bottom_volume_source = ranking[ranking["in_watchlist"]].copy()
 industry_count = ranking["industry_l3_id"].nunique() if not ranking.empty else 0
 eligible_count = int(ranking["eligible"].sum()) if not ranking.empty else 0
 
@@ -2080,31 +2084,16 @@ with risk_tab:
 
 
 def _load_watch_daily(company_id: str, warnings: list[str] | None = None) -> pd.DataFrame:
-    """观察库个股日线：缓存优先，缓存早于上一工作日时联网补齐。"""
-    code = str(company_id).strip().upper()
-    item = {
-        "code": code.split(".")[0],
-        "source_symbol": stock_source_symbol(code),
-        "kind": "stock",
-    }
-    frame, _, warning = load_or_fetch_daily(item, force_refresh=False)
-    if warning and warnings is not None:
-        warnings.append(warning)
-    expected = pd.Timestamp.today().normalize() - pd.offsets.BDay(1)
-    latest = pd.Timestamp(frame.index[-1]).normalize() if len(frame.index) else pd.NaT
-    if pd.isna(latest) or latest < expected:
-        frame, _, warning = load_or_fetch_daily(item, force_refresh=True)
-        if warning and warnings is not None:
-            warnings.append(warning)
-    return frame
+    """观察库个股日线：复用 catalyst 的缓存优先补齐逻辑。"""
+    return load_watch_daily(company_id, warnings)
 
 
 def _scan_bottom_volume_pool(
     warnings: list[str] | None = None, progress: Any | None = None
 ) -> tuple[pd.DataFrame, list[str]]:
-    """扫描全量观察库，返回底部放量标的池与失败明细。"""
+    """扫描全部观察库标的（命中行业排名），返回底部放量标的池与失败明细。"""
     return screen_bottom_volume(
-        watchlist,
+        bottom_volume_source,
         daily_loader=lambda code: _load_watch_daily(code, warnings),
         progress=progress,
         max_workers=4,
@@ -2151,6 +2140,15 @@ with watch_tab:
         _render_company_trend_chart(all_industry_financials, company_id, company_label)
     else:
         st.caption("提示：点击表格行首复选框，或使用上方「查看大图」下拉框，查看历史趋势曲线。")
+    st.caption("底部放量扫描范围为全部观察库标的（命中行业排名），不受上方 60 分展示阈值与行业筛选影响。")
+    bottom_cache = load_bottom_volume_cache()
+    if bottom_cache is not None and st.session_state.get("bottom_volume_pool") is None:
+        st.session_state["bottom_volume_pool"] = bottom_cache["pool"]
+        st.session_state["bottom_volume_failures"] = bottom_cache["failed"]
+        st.session_state["bottom_volume_cache_info"] = (
+            f"日任务结果：{bottom_cache['generated_at']} 生成，扫描 {bottom_cache['scanned']} 只；"
+            "点击上方按钮可即时重扫。"
+        )
     if st.button("底部放量观察", key="bottom_volume_scan", width="stretch", type="primary"):
         scan_warnings: list[str] = []
         with st.spinner("正在扫描全量观察库并补齐个股日线…"):
@@ -2163,14 +2161,18 @@ with watch_tab:
         failed = sorted(set(failed + scan_warnings))
         st.session_state["bottom_volume_pool"] = pool
         st.session_state["bottom_volume_failures"] = failed
+        st.session_state["bottom_volume_cache_info"] = ""
         st.success(
-            f"扫描完成：共 {len(watchlist)} 只，命中 {len(pool)} 只，"
+            f"扫描完成：共 {len(bottom_volume_source)} 只，命中 {len(pool)} 只，"
             f"失败 {len(failed)} 只。"
         )
 
     st.markdown("**底部放量观察标的池**")
     pool = st.session_state.get("bottom_volume_pool")
     failed = st.session_state.get("bottom_volume_failures", [])
+    cache_info = st.session_state.get("bottom_volume_cache_info", "")
+    if cache_info and pool is not None:
+        st.caption(cache_info)
     if pool is None:
         st.caption("点击「底部放量观察」后，符合条件的股票会列在下方，作为投机观察标的池。")
     elif pool.empty:
@@ -2931,8 +2933,9 @@ with liquidity_tab:
             st.divider()
             st.subheader("原始指标走势")
             st.caption(
-                "各指标的原始值曲线（未同向化、未标准化），直接读取本地留存数据，离线可查看；"
-                "页面与公众号导出统一使用放大尺寸。原始来源链接见下方「数据源留存」表。"
+                "各指标的原始值走势（未同向化、未标准化），直接读取本地留存数据，离线可查看；"
+                "PSL净新增/净偿还以柱状图展示，其余指标为曲线，页面与公众号导出统一使用放大尺寸。"
+                "原始来源链接见下方「数据源留存」表。"
                 "两融余额同比、PSL余额同比分别由水平余额派生；"
                 "PSL余额与净投放仍仅作长期流动性原始观察，不参与指数合成。"
             )
@@ -3000,14 +3003,9 @@ with liquidity_tab:
                     )
                 )
                 # 页面与公众号导出统一使用大图尺寸
-                metric_chart = chart_base.mark_line(color="#2563eb").properties(
-                    height=520, width="container"
-                )
-                liquidity_raw_charts.append((METRIC_LABELS[metric_id], metric_chart))
-                st.altair_chart(metric_chart, width="stretch")
-                st.caption(METRIC_CHART_NOTES[metric_id])
                 if metric_id == "psl_net":
-                    bar_chart = (
+                    # 净新增/净偿还只看柱状图：蓝色为净投放，红色为净偿还
+                    metric_chart = (
                         chart_base.mark_bar()
                         .encode(
                             color=alt.condition(
@@ -3018,13 +3016,15 @@ with liquidity_tab:
                         )
                         .properties(height=520, width="container")
                     )
-                    bar_label = f"{METRIC_LABELS[metric_id]}（柱状图）"
-                    liquidity_raw_charts.append((bar_label, bar_chart))
-                    st.markdown(f"**{bar_label}**")
-                    st.altair_chart(bar_chart, width="stretch")
-                    st.caption(
-                        "同一数据改用柱状图呈现：蓝色为净投放，红色为净偿还，便于与折线图对比。"
+                else:
+                    metric_chart = chart_base.mark_line(color="#2563eb").properties(
+                        height=520, width="container"
                     )
+                liquidity_raw_charts.append((METRIC_LABELS[metric_id], metric_chart))
+                st.altair_chart(metric_chart, width="stretch")
+                st.caption(METRIC_CHART_NOTES[metric_id])
+                if metric_id == "psl_net":
+                    st.caption("蓝色柱为净投放，红色柱为净偿还。")
 
             st.divider()
             st.subheader("数据源留存")
@@ -4674,7 +4674,11 @@ def _export_wechat_content() -> dict[str, Any]:
     # ---- 底部放量观察 ----
     blocks.append({"kind": "heading", "title": "底部放量观察"})
     blocks.append({"kind": "text", "content": BOTTOM_VOLUME_NOTE})
-    pool, failed = _scan_bottom_volume_pool()
+    cached = load_bottom_volume_cache()
+    if cached is not None:
+        pool, failed = cached["pool"], cached["failed"]
+    else:
+        pool, failed = _scan_bottom_volume_pool()
     st.session_state["bottom_volume_pool"] = pool
     st.session_state["bottom_volume_failures"] = failed
     pool_frame = format_bottom_volume_frame(pool)

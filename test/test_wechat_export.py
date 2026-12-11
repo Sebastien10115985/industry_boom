@@ -18,6 +18,10 @@ import wechat_export
 
 
 class WechatExportTests(unittest.TestCase):
+    def test_bottom_volume_note_uses_full_watchlist_scope(self):
+        self.assertIn("全部观察库标的", wechat_export.BOTTOM_VOLUME_NOTE)
+        self.assertNotIn("综合得分大于 60", wechat_export.BOTTOM_VOLUME_NOTE)
+
     def test_safe_filename_keeps_chinese_and_replaces_illegal_chars(self):
         self.assertEqual(
             wechat_export.safe_filename('牛熊/曲线:2026?'), "牛熊_曲线_2026"

@@ -32,6 +32,7 @@ DEFAULT_ALERTS_PATH = DATA_DIR / "alerts.json"
 DEFAULT_KEYWORDS_PATH = DATA_DIR / "keywords.json"
 KEYWORDS_DIR = DATA_DIR / "keywords"
 DEFAULT_EVENTS_PATH = DATA_DIR / "events.json"
+DEFAULT_BOTTOM_VOLUME_CACHE_PATH = DATA_DIR / "bottom_volume_pool.json"
 
 DEFAULT_SYMBOLS: list[dict[str, str]] = [
     {"code": "SC0", "name": "原油连续", "source_symbol": "SC0"},
@@ -54,6 +55,13 @@ BOTTOM_PRICE_QUANTILE = 0.15
 BOTTOMING_DAYS = 40
 VOLUME_LOOKBACK_DAYS = 5
 VOLUME_STREAK_DAYS = 3
+BOTTOM_VOLUME_UNIVERSE_COLUMNS = (
+    "company_id",
+    "company_name",
+    "weighted_score",
+    "industry_l3_name",
+    "rank_model_label",
+)
 BOTTOM_VOLUME_RESULT_COLUMNS = (
     "证券代码",
     "公司名称",
@@ -486,6 +494,96 @@ def screen_bottom_volume(
         ).reset_index(drop=True),
         sorted(failures),
     )
+
+
+def load_watch_daily(company_id: str, warnings: list[str] | None = None) -> pd.DataFrame:
+    """观察库个股日线：缓存优先，缓存早于上一工作日时联网补齐。"""
+    code = str(company_id).strip().upper()
+    item = {
+        "code": code.split(".")[0],
+        "source_symbol": stock_source_symbol(code),
+        "kind": "stock",
+    }
+    frame, _, warning = load_or_fetch_daily(item, force_refresh=False)
+    if warning and warnings is not None:
+        warnings.append(warning)
+    expected = pd.Timestamp.today().normalize() - pd.offsets.BDay(1)
+    latest = pd.Timestamp(frame.index[-1]).normalize() if len(frame.index) else pd.NaT
+    if pd.isna(latest) or latest < expected:
+        frame, _, warning = load_or_fetch_daily(item, force_refresh=True)
+        if warning and warnings is not None:
+            warnings.append(warning)
+    return frame
+
+
+def save_bottom_volume_cache(
+    pool: pd.DataFrame,
+    failures: list[str],
+    *,
+    scanned: int,
+    as_of: str,
+    universe: pd.DataFrame | None = None,
+    path: str | Path | None = None,
+) -> Path:
+    """把日任务扫描结果与候选池清单写入缓存；页面与公众号导出直接读回。"""
+    target = Path(path) if path is not None else DEFAULT_BOTTOM_VOLUME_CACHE_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    columns = list(BOTTOM_VOLUME_RESULT_COLUMNS)
+    universe_columns = list(BOTTOM_VOLUME_UNIVERSE_COLUMNS)
+    universe_frame = (
+        universe if universe is not None else pd.DataFrame(columns=universe_columns)
+    )
+    payload = {
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "as_of": str(as_of),
+        "scanned": int(scanned),
+        "matched": int(len(pool)),
+        "columns": columns,
+        "universe_columns": universe_columns,
+        "failed": [str(item) for item in failures],
+        "universe": universe_frame.reindex(columns=universe_columns).to_dict("records"),
+        "pool": pool.reindex(columns=columns).to_dict("records"),
+    }
+    target.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
+    )
+    return target
+
+
+def load_bottom_volume_cache(path: str | Path | None = None) -> dict[str, Any] | None:
+    """读取底部放量扫描缓存；文件缺失或格式无效时返回 None。"""
+    target = Path(path) if path is not None else DEFAULT_BOTTOM_VOLUME_CACHE_PATH
+    if not target.exists():
+        return None
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(payload, dict) or "pool" not in payload:
+        return None
+    columns = [str(item) for item in payload.get("columns", [])] or list(
+        BOTTOM_VOLUME_RESULT_COLUMNS
+    )
+    records = payload.get("pool") or []
+    if not isinstance(records, list):
+        records = []
+    pool = pd.DataFrame(records).reindex(columns=columns)
+    universe_columns = [str(item) for item in payload.get("universe_columns", [])] or list(
+        BOTTOM_VOLUME_UNIVERSE_COLUMNS
+    )
+    universe_records = payload.get("universe") or []
+    if not isinstance(universe_records, list):
+        universe_records = []
+    universe = pd.DataFrame(universe_records).reindex(columns=universe_columns)
+    return {
+        "generated_at": str(payload.get("generated_at", "")),
+        "as_of": str(payload.get("as_of", "")),
+        "scanned": int(payload.get("scanned", 0) or 0),
+        "matched": int(payload.get("matched", len(pool)) or len(pool)),
+        "failed": [str(item) for item in (payload.get("failed") or [])],
+        "pool": pool,
+        "universe": universe,
+    }
 
 
 def state_of(value: float, config: CatalystConfig) -> str:

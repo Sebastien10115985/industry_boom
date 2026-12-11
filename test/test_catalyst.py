@@ -520,6 +520,57 @@ class BottomVolumeTests(unittest.TestCase):
         self.assertTrue(any("网络失败" in item for item in failures))
         self.assertEqual(progress, [(1, 3), (2, 3), (3, 3)])
 
+    def test_bottom_volume_cache_roundtrip(self):
+        pool = pd.DataFrame(
+            [
+                {
+                    "证券代码": "600001.SH",
+                    "公司名称": "甲",
+                    "综合得分": 88.0,
+                    "250日价格分位": 0.08,
+                }
+            ]
+        )
+        universe = pd.DataFrame(
+            [
+                {
+                    "company_id": "600001.SH",
+                    "company_name": "甲",
+                    "weighted_score": 88.0,
+                    "industry_l3_name": "行业A",
+                    "rank_model_label": "成长",
+                }
+            ]
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bottom_volume_pool.json"
+            saved = catalyst.save_bottom_volume_cache(
+                pool,
+                ["600002.SZ 数据不足"],
+                scanned=3,
+                as_of="2026-12-11",
+                universe=universe,
+                path=path,
+            )
+            self.assertEqual(saved, path)
+            cached = catalyst.load_bottom_volume_cache(path)
+            self.assertIsNotNone(cached)
+            self.assertEqual(cached["scanned"], 3)
+            self.assertEqual(cached["matched"], 1)
+            self.assertEqual(cached["as_of"], "2026-12-11")
+            self.assertEqual(cached["failed"], ["600002.SZ 数据不足"])
+            self.assertEqual(cached["pool"]["证券代码"].tolist(), ["600001.SH"])
+            self.assertEqual(
+                list(cached["pool"].columns), list(catalyst.BOTTOM_VOLUME_RESULT_COLUMNS)
+            )
+            self.assertEqual(cached["universe"]["company_id"].tolist(), ["600001.SH"])
+            self.assertEqual(
+                list(cached["universe"].columns), list(catalyst.BOTTOM_VOLUME_UNIVERSE_COLUMNS)
+            )
+            self.assertIsNone(
+                catalyst.load_bottom_volume_cache(Path(directory) / "missing.json")
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

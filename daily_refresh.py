@@ -29,8 +29,11 @@ sys.path.insert(0, str(PROJECT_DIR))
 from cffex_provider import load_if_daily  # noqa: E402
 from cffex_provider import update_if_daily  # noqa: E402
 from catalyst import build_symbol_report, load_config as load_catalyst_config  # noqa: E402
-from catalyst import load_daily  # noqa: E402
+from catalyst import load_bottom_volume_cache, load_daily, load_watch_daily  # noqa: E402
+from catalyst import save_bottom_volume_cache, screen_bottom_volume  # noqa: E402
 from customs_provider import load_customs, update_customs  # noqa: E402
+from data_io import normalize_input  # noqa: E402
+from disclosure_pipeline import DEFAULT_DATA_PATH, load_online_financials  # noqa: E402
 from industry_pipeline import load_all_industry_financials  # noqa: E402
 from liquidity_sources import (  # noqa: E402
     METRIC_LABELS,
@@ -40,6 +43,7 @@ from liquidity_sources import (  # noqa: E402
 )
 from market_cap_provider import load_market_caps, sync_market_caps  # noqa: E402
 from nbs_provider import load_history, update_history  # noqa: E402
+from ranking import prepare_growth_metrics, score_snapshot, select_snapshot  # noqa: E402
 from regime_provider import compute_or_cached_report, load_cached_report  # noqa: E402
 from wechat_export import daily_cache_status, monthly_cache_status, refresh_stale_sources  # noqa: E402
 
@@ -62,6 +66,10 @@ CATALYST_SYMBOLS: tuple[dict[str, str], ...] = (
     {"code": "600531", "name": "豫光金铅", "source_symbol": "sh600531", "kind": "stock"},
 )
 
+# 与观察库页面默认值保持一致，底部放量扫描使用全部 in_watchlist 标的
+WATCHLIST_TOP_N = 20
+WATCHLIST_MIN_COVERAGE = 0.60
+
 
 def _write_status(results: list[dict[str, str]], started_at: str, skipped: bool = False) -> None:
     payload: dict[str, Any] = {
@@ -72,6 +80,54 @@ def _write_status(results: list[dict[str, str]], started_at: str, skipped: bool 
     }
     STATUS_PATH.parent.mkdir(parents=True, exist_ok=True)
     STATUS_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _build_bottom_volume_source() -> pd.DataFrame:
+    """仅在缓存缺失时用本地财报缓存重建一次候选池，返回全部 in_watchlist 标的。"""
+    raw_data = load_online_financials(DEFAULT_DATA_PATH)
+    if raw_data.empty:
+        raw_data = load_all_industry_financials()
+    if raw_data.empty:
+        raise ValueError("本地没有正式定期报告数据，无法构造底部放量候选池")
+    normalized = normalize_input(raw_data)
+    valid_dates = normalized["announcement_date"].dropna()
+    if valid_dates.empty:
+        raise ValueError("本地财报缓存没有有效公告日期")
+    as_of = valid_dates.max().date()
+    known = normalized[normalized["announcement_date"].le(pd.Timestamp(as_of))]
+    periods = sorted(known["report_period"].dropna().dt.normalize().unique(), reverse=True)
+    if not periods:
+        raise ValueError("本地财报缓存没有有效报告期")
+    prepared = prepare_growth_metrics(normalized, as_of)
+    snapshot = select_snapshot(prepared, as_of, pd.Timestamp(periods[0]))
+    ranking = score_snapshot(
+        snapshot, top_n=WATCHLIST_TOP_N, minimum_coverage=WATCHLIST_MIN_COVERAGE
+    )
+    return ranking[ranking["in_watchlist"]].copy()
+
+
+def refresh_bottom_volume(today: date) -> None:
+    """复用已缓存的候选池刷新日线并扫描；仅首次运行时重建观察库排名。"""
+    cached = load_bottom_volume_cache()
+    source = cached["universe"] if cached is not None else pd.DataFrame()
+    if source.empty:
+        source = _build_bottom_volume_source()
+    if source.empty:
+        raise ValueError("底部放量候选池为空，跳过扫描")
+    warnings: list[str] = []
+    pool, failed = screen_bottom_volume(
+        source,
+        daily_loader=lambda code: load_watch_daily(code, warnings),
+        max_workers=4,
+    )
+    failures = sorted(set(failed + warnings))
+    save_bottom_volume_cache(
+        pool,
+        failures,
+        scanned=len(source),
+        as_of=today.isoformat(),
+        universe=source,
+    )
 
 
 def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
@@ -131,6 +187,12 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
         latest = pd.to_datetime(frame["quote_date"], errors="coerce").max()
         return daily_cache_status(latest, today=today)
 
+    def bottom_volume_check() -> tuple[bool, str]:
+        cached = load_bottom_volume_cache()
+        if cached is None:
+            return True, "本地无底部放量扫描缓存"
+        return daily_cache_status(cached.get("as_of"), today=today)
+
     def refresh_catalyst() -> None:
         for item in CATALYST_SYMBOLS:
             build_symbol_report(item, config, force_refresh=True)
@@ -177,6 +239,11 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
             "name": "个股市值行情",
             "check": market_cap_check,
             "update": refresh_market_caps,
+        },
+        {
+            "name": "底部放量观察扫描",
+            "check": bottom_volume_check,
+            "update": lambda: refresh_bottom_volume(today),
         },
     ]
 
