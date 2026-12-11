@@ -2934,7 +2934,8 @@ with liquidity_tab:
             st.subheader("原始指标走势")
             st.caption(
                 "各指标的原始值走势（未同向化、未标准化），直接读取本地留存数据，离线可查看；"
-                "PSL净新增/净偿还以柱状图展示，其余指标为曲线，页面与公众号导出统一使用放大尺寸。"
+                "两融余额、PSL净新增/净偿还仅以柱状图展示，其余指标为曲线，"
+                "页面与公众号导出统一使用放大尺寸。"
                 "原始来源链接见下方「数据源留存」表。"
                 "两融余额同比、PSL余额同比分别由水平余额派生；"
                 "PSL余额与净投放仍仅作长期流动性原始观察，不参与指数合成。"
@@ -3015,6 +3016,11 @@ with liquidity_tab:
                             )
                         )
                         .properties(height=520, width="container")
+                    )
+                elif metric_id == "margin_balance":
+                    # 两融余额只看柱状图，不再叠加曲线图
+                    metric_chart = chart_base.mark_bar(color="#2563eb").properties(
+                        height=520, width="container"
                     )
                 else:
                     metric_chart = chart_base.mark_line(color="#2563eb").properties(
