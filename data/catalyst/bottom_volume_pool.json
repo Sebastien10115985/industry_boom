@@ -1,0 +1,3145 @@
+{
+  "generated_at": "2026-12-11T06:42:24+00:00",
+  "as_of": "2026-12-11",
+  "scanned": 443,
+  "matched": 1,
+  "columns": [
+    "证券代码",
+    "公司名称",
+    "三级行业",
+    "模型",
+    "综合得分",
+    "最新价",
+    "250日价格分位",
+    "筑底交易日",
+    "连续放量天数",
+    "近5日日均成交额(亿元)",
+    "数据日期"
+  ],
+  "universe_columns": [
+    "company_id",
+    "company_name",
+    "weighted_score",
+    "industry_l3_name",
+    "rank_model_label"
+  ],
+  "failed": [],
+  "universe": [
+    {
+      "company_id": "600426.SH",
+      "company_name": "华鲁恒升",
+      "weighted_score": 88.0,
+      "industry_l3_name": "氮肥",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000422.SZ",
+      "company_name": "湖北宜化",
+      "weighted_score": 68.0,
+      "industry_l3_name": "氮肥",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600227.SH",
+      "company_name": "赤天化",
+      "weighted_score": 62.0,
+      "industry_l3_name": "氮肥",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600691.SH",
+      "company_name": "潞化科技",
+      "weighted_score": 38.0,
+      "industry_l3_name": "氮肥",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000731.SZ",
+      "company_name": "四川美丰",
+      "weighted_score": 31.0,
+      "industry_l3_name": "氮肥",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000912.SZ",
+      "company_name": "泸天化",
+      "weighted_score": 13.0,
+      "industry_l3_name": "氮肥",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "002895.SZ",
+      "company_name": "川恒股份",
+      "weighted_score": 73.125,
+      "industry_l3_name": "磷肥及磷化工",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600096.SH",
+      "company_name": "云天化",
+      "weighted_score": 70.0,
+      "industry_l3_name": "磷肥及磷化工",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600141.SH",
+      "company_name": "兴发集团",
+      "weighted_score": 70.0,
+      "industry_l3_name": "磷肥及磷化工",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600078.SH",
+      "company_name": "澄星股份",
+      "weighted_score": 66.25,
+      "industry_l3_name": "磷肥及磷化工",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "603077.SH",
+      "company_name": "和邦生物",
+      "weighted_score": 63.75,
+      "industry_l3_name": "磷肥及磷化工",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600331.SH",
+      "company_name": "宏达股份",
+      "weighted_score": 31.25,
+      "industry_l3_name": "磷肥及磷化工",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "300505.SZ",
+      "company_name": "川金诺",
+      "weighted_score": 29.375,
+      "industry_l3_name": "磷肥及磷化工",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "002312.SZ",
+      "company_name": "川发龙蟒",
+      "weighted_score": 28.125,
+      "industry_l3_name": "磷肥及磷化工",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600470.SH",
+      "company_name": "六国化工",
+      "weighted_score": 18.125,
+      "industry_l3_name": "磷肥及磷化工",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000792.SZ",
+      "company_name": "盐湖股份",
+      "weighted_score": 91.66666666666666,
+      "industry_l3_name": "钾肥",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000408.SZ",
+      "company_name": "藏格矿业",
+      "weighted_score": 58.33333333333333,
+      "industry_l3_name": "钾肥",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000893.SZ",
+      "company_name": "亚钾国际",
+      "weighted_score": 34.99999999999999,
+      "industry_l3_name": "钾肥",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "002545.SZ",
+      "company_name": "东方铁塔",
+      "weighted_score": 14.999999999999998,
+      "industry_l3_name": "钾肥",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000603.SZ",
+      "company_name": "盛达资源",
+      "weighted_score": 55.0,
+      "industry_l3_name": "白银",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000426.SZ",
+      "company_name": "兴业银锡",
+      "weighted_score": 52.5,
+      "industry_l3_name": "白银",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "002716.SZ",
+      "company_name": "湖南白银",
+      "weighted_score": 42.5,
+      "industry_l3_name": "白银",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600111.SH",
+      "company_name": "北方稀土",
+      "weighted_score": 86.66666666666666,
+      "industry_l3_name": "稀土",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600259.SH",
+      "company_name": "中稀有色",
+      "weighted_score": 46.666666666666664,
+      "industry_l3_name": "稀土",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600392.SH",
+      "company_name": "盛和资源",
+      "weighted_score": 39.99999999999999,
+      "industry_l3_name": "稀土",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000831.SZ",
+      "company_name": "中国稀土",
+      "weighted_score": 26.666666666666664,
+      "industry_l3_name": "稀土",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "002466.SZ",
+      "company_name": "天齐锂业",
+      "weighted_score": 85.71428571428571,
+      "industry_l3_name": "锂",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "002460.SZ",
+      "company_name": "赣锋锂业",
+      "weighted_score": 82.85714285714285,
+      "industry_l3_name": "锂",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "002192.SZ",
+      "company_name": "融捷股份",
+      "weighted_score": 62.85714285714286,
+      "industry_l3_name": "锂",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "002738.SZ",
+      "company_name": "中矿资源",
+      "weighted_score": 52.142857142857146,
+      "industry_l3_name": "锂",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "002240.SZ",
+      "company_name": "盛新锂能",
+      "weighted_score": 42.857142857142854,
+      "industry_l3_name": "锂",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "002756.SZ",
+      "company_name": "永兴材料",
+      "weighted_score": 27.857142857142854,
+      "industry_l3_name": "锂",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000762.SZ",
+      "company_name": "西藏矿业",
+      "weighted_score": 27.14285714285714,
+      "industry_l3_name": "锂",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "603399.SH",
+      "company_name": "永杉锂业",
+      "weighted_score": 18.57142857142857,
+      "industry_l3_name": "锂",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000688.SZ",
+      "company_name": "国城矿业",
+      "weighted_score": 75.0,
+      "industry_l3_name": "钼",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "601958.SH",
+      "company_name": "金钼股份",
+      "weighted_score": 62.5,
+      "industry_l3_name": "钼",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "001257.SZ",
+      "company_name": "盛龙股份",
+      "weighted_score": 12.5,
+      "industry_l3_name": "钼",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000807.SZ",
+      "company_name": "云铝股份",
+      "weighted_score": 87.185960591133,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000933.SZ",
+      "company_name": "神火股份",
+      "weighted_score": 84.63669950738915,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "002532.SZ",
+      "company_name": "天山铝业",
+      "weighted_score": 80.51724137931035,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600595.SH",
+      "company_name": "中孚实业",
+      "weighted_score": 80.08004926108374,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "603876.SH",
+      "company_name": "鼎胜新材",
+      "weighted_score": 67.192118226601,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "601677.SH",
+      "company_name": "明泰铝业",
+      "weighted_score": 65.18472906403942,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000612.SZ",
+      "company_name": "焦作万方",
+      "weighted_score": 64.44581280788178,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600888.SH",
+      "company_name": "新疆众和",
+      "weighted_score": 64.00862068965517,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "603271.SH",
+      "company_name": "永杰新材",
+      "weighted_score": 62.75246305418719,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600219.SH",
+      "company_name": "南山铝业",
+      "weighted_score": 62.302955665024626,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "601388.SH",
+      "company_name": "怡球资源",
+      "weighted_score": 61.69334975369458,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600768.SH",
+      "company_name": "富邦新材",
+      "weighted_score": 55.504926108374384,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "601702.SH",
+      "company_name": "华峰铝业",
+      "weighted_score": 55.006157635467986,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "300057.SZ",
+      "company_name": "万顺新材",
+      "weighted_score": 53.94088669950739,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "300337.SZ",
+      "company_name": "银邦股份",
+      "weighted_score": 52.1551724137931,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "002379.SZ",
+      "company_name": "宏桥控股",
+      "weighted_score": 50.59051724137932,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "002824.SZ",
+      "company_name": "和胜股份",
+      "weighted_score": 47.783251231527096,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "603937.SH",
+      "company_name": "丽岛新材",
+      "weighted_score": 46.508620689655174,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600361.SH",
+      "company_name": "创新新材",
+      "weighted_score": 46.089901477832505,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "002540.SZ",
+      "company_name": "亚太科技",
+      "weighted_score": 42.63546798029557,
+      "industry_l3_name": "铝",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "603993.SH",
+      "company_name": "洛阳钼业",
+      "weighted_score": 80.66666666666666,
+      "industry_l3_name": "铜",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "601899.SH",
+      "company_name": "紫金矿业",
+      "weighted_score": 78.33333333333334,
+      "industry_l3_name": "铜",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000630.SZ",
+      "company_name": "铜陵有色",
+      "weighted_score": 77.33333333333333,
+      "industry_l3_name": "铜",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600362.SH",
+      "company_name": "江西铜业",
+      "weighted_score": 70.66666666666667,
+      "industry_l3_name": "铜",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "601168.SH",
+      "company_name": "西部矿业",
+      "weighted_score": 69.0,
+      "industry_l3_name": "铜",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000737.SZ",
+      "company_name": "北方铜业",
+      "weighted_score": 61.0,
+      "industry_l3_name": "铜",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000878.SZ",
+      "company_name": "云南铜业",
+      "weighted_score": 58.666666666666664,
+      "industry_l3_name": "铜",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "601212.SH",
+      "company_name": "白银有色",
+      "weighted_score": 56.0,
+      "industry_l3_name": "铜",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "603979.SH",
+      "company_name": "金诚信",
+      "weighted_score": 50.666666666666664,
+      "industry_l3_name": "铜",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600711.SH",
+      "company_name": "盛屯矿业",
+      "weighted_score": 48.333333333333336,
+      "industry_l3_name": "铜",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "002203.SZ",
+      "company_name": "海亮股份",
+      "weighted_score": 36.0,
+      "industry_l3_name": "铜",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "601609.SH",
+      "company_name": "金田股份",
+      "weighted_score": 32.666666666666664,
+      "industry_l3_name": "铜",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "002171.SZ",
+      "company_name": "楚江新材",
+      "weighted_score": 29.0,
+      "industry_l3_name": "铜",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "300697.SZ",
+      "company_name": "电工合金",
+      "weighted_score": 28.666666666666664,
+      "industry_l3_name": "铜",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "603527.SH",
+      "company_name": "众源新材",
+      "weighted_score": 19.666666666666668,
+      "industry_l3_name": "铜",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "002295.SZ",
+      "company_name": "精艺股份",
+      "weighted_score": 3.3333333333333335,
+      "industry_l3_name": "铜",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600961.SH",
+      "company_name": "株冶集团",
+      "weighted_score": 84.44444444444444,
+      "industry_l3_name": "铅锌",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600497.SH",
+      "company_name": "驰宏锌锗",
+      "weighted_score": 71.66666666666667,
+      "industry_l3_name": "铅锌",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000060.SZ",
+      "company_name": "中金岭南",
+      "weighted_score": 69.44444444444444,
+      "industry_l3_name": "铅锌",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "603132.SH",
+      "company_name": "金徽股份",
+      "weighted_score": 62.77777777777778,
+      "industry_l3_name": "铅锌",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600531.SH",
+      "company_name": "豫光金铅",
+      "weighted_score": 62.22222222222222,
+      "industry_l3_name": "铅锌",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000758.SZ",
+      "company_name": "中色股份",
+      "weighted_score": 52.77777777777778,
+      "industry_l3_name": "铅锌",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600338.SH",
+      "company_name": "西藏珠峰",
+      "weighted_score": 47.222222222222214,
+      "industry_l3_name": "铅锌",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000751.SZ",
+      "company_name": "锌业股份",
+      "weighted_score": 22.777777777777782,
+      "industry_l3_name": "铅锌",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "601020.SH",
+      "company_name": "华钰矿业",
+      "weighted_score": 18.333333333333336,
+      "industry_l3_name": "铅锌",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "002114.SZ",
+      "company_name": "罗平锌电",
+      "weighted_score": 8.333333333333332,
+      "industry_l3_name": "铅锌",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "301219.SZ",
+      "company_name": "腾远钴业",
+      "weighted_score": 100.0,
+      "industry_l3_name": "钴",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "300618.SZ",
+      "company_name": "寒锐钴业",
+      "weighted_score": 0.0,
+      "industry_l3_name": "钴",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "603799.SH",
+      "company_name": "华友钴业",
+      "weighted_score": 60.0,
+      "industry_l3_name": "镍",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "001246.SZ",
+      "company_name": "力勤资源",
+      "weighted_score": 40.0,
+      "industry_l3_name": "镍",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600170.SH",
+      "company_name": "上海建工",
+      "weighted_score": 84.28571428571429,
+      "industry_l3_name": "房屋建设Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "002761.SZ",
+      "company_name": "浙江建投",
+      "weighted_score": 68.92857142857142,
+      "industry_l3_name": "房屋建设Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "601789.SH",
+      "company_name": "宁波建工",
+      "weighted_score": 61.785714285714285,
+      "industry_l3_name": "房屋建设Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "000628.SZ",
+      "company_name": "高新发展",
+      "weighted_score": 52.14285714285714,
+      "industry_l3_name": "房屋建设Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600248.SH",
+      "company_name": "陕建股份",
+      "weighted_score": 43.92857142857142,
+      "industry_l3_name": "房屋建设Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600939.SH",
+      "company_name": "重庆建工",
+      "weighted_score": 40.714285714285715,
+      "industry_l3_name": "房屋建设Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "601668.SH",
+      "company_name": "中国建筑",
+      "weighted_score": 31.525000000000002,
+      "industry_l3_name": "房屋建设Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600491.SH",
+      "company_name": "ST龙元",
+      "weighted_score": 15.714285714285712,
+      "industry_l3_name": "房屋建设Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "000425.SZ",
+      "company_name": "徐工机械",
+      "weighted_score": 79.72222222222223,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "603338.SH",
+      "company_name": "浙江鼎力",
+      "weighted_score": 77.22222222222221,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "603298.SH",
+      "company_name": "杭叉集团",
+      "weighted_score": 72.77777777777777,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "000157.SZ",
+      "company_name": "中联重科",
+      "weighted_score": 72.5,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "000680.SZ",
+      "company_name": "山推股份",
+      "weighted_score": 68.6111111111111,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "000528.SZ",
+      "company_name": "柳    工",
+      "weighted_score": 66.11111111111111,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "603194.SH",
+      "company_name": "中力股份",
+      "weighted_score": 61.38888888888889,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600761.SH",
+      "company_name": "安徽合力",
+      "weighted_score": 60.0,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "300201.SZ",
+      "company_name": "海伦哲",
+      "weighted_score": 59.44444444444444,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "688425.SH",
+      "company_name": "铁建重工",
+      "weighted_score": 50.27777777777778,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "002685.SZ",
+      "company_name": "华东重机",
+      "weighted_score": 47.5,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "605305.SH",
+      "company_name": "中际联合",
+      "weighted_score": 46.111111111111114,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "603611.SH",
+      "company_name": "诺力股份",
+      "weighted_score": 41.388888888888886,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600031.SH",
+      "company_name": "三一重工",
+      "weighted_score": 35.0,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "002097.SZ",
+      "company_name": "山河智能",
+      "weighted_score": 27.499999999999996,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "603280.SH",
+      "company_name": "南方路机",
+      "weighted_score": 26.666666666666664,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600984.SH",
+      "company_name": "建设机械",
+      "weighted_score": 23.888888888888886,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "603273.SH",
+      "company_name": "天元智能",
+      "weighted_score": 18.88888888888889,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600815.SH",
+      "company_name": "厦工股份",
+      "weighted_score": 15.0,
+      "industry_l3_name": "工程机械整机",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "688836.SH",
+      "company_name": "宇树科技",
+      "weighted_score": 92.64705882352942,
+      "industry_l3_name": "机器人",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "002979.SZ",
+      "company_name": "雷赛智能",
+      "weighted_score": 81.02941176470588,
+      "industry_l3_name": "机器人",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "002747.SZ",
+      "company_name": "埃斯顿",
+      "weighted_score": 77.94117647058825,
+      "industry_l3_name": "机器人",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "002698.SZ",
+      "company_name": "博实股份",
+      "weighted_score": 73.08823529411765,
+      "industry_l3_name": "机器人",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300607.SZ",
+      "company_name": "拓斯达",
+      "weighted_score": 70.0,
+      "industry_l3_name": "机器人",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603416.SH",
+      "company_name": "信捷电气",
+      "weighted_score": 66.61764705882352,
+      "industry_l3_name": "机器人",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688017.SH",
+      "company_name": "绿的谐波",
+      "weighted_score": 60.882352941176464,
+      "industry_l3_name": "机器人",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688090.SH",
+      "company_name": "瑞松科技",
+      "weighted_score": 55.51470588235295,
+      "industry_l3_name": "机器人",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688218.SH",
+      "company_name": "江苏北人",
+      "weighted_score": 44.19117647058824,
+      "industry_l3_name": "机器人",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300276.SZ",
+      "company_name": "三丰智能",
+      "weighted_score": 41.617647058823536,
+      "industry_l3_name": "机器人",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688165.SH",
+      "company_name": "埃夫特",
+      "weighted_score": 37.794117647058826,
+      "industry_l3_name": "机器人",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688255.SH",
+      "company_name": "凯尔达",
+      "weighted_score": 37.64705882352941,
+      "industry_l3_name": "机器人",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300024.SZ",
+      "company_name": "机器人",
+      "weighted_score": 35.147058823529406,
+      "industry_l3_name": "机器人",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "301199.SZ",
+      "company_name": "迈赫股份",
+      "weighted_score": 34.55882352941177,
+      "industry_l3_name": "机器人",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600215.SH",
+      "company_name": "派斯林",
+      "weighted_score": 33.08823529411765,
+      "industry_l3_name": "机器人",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688290.SH",
+      "company_name": "景业智能",
+      "weighted_score": 26.470588235294116,
+      "industry_l3_name": "机器人",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "301112.SZ",
+      "company_name": "信邦智能",
+      "weighted_score": 23.38235294117647,
+      "industry_l3_name": "机器人",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603666.SH",
+      "company_name": "亿嘉和",
+      "weighted_score": 8.382352941176471,
+      "industry_l3_name": "机器人",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "002975.SZ",
+      "company_name": "博杰股份",
+      "weighted_score": 85.96153846153845,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603025.SH",
+      "company_name": "大豪科技",
+      "weighted_score": 79.46153846153847,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603283.SH",
+      "company_name": "赛腾股份",
+      "weighted_score": 76.90384615384616,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300083.SZ",
+      "company_name": "创世纪",
+      "weighted_score": 73.86538461538463,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300124.SZ",
+      "company_name": "汇川技术",
+      "weighted_score": 71.98076923076923,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "301510.SZ",
+      "company_name": "固高科技",
+      "weighted_score": 71.46153846153847,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603203.SH",
+      "company_name": "快克智能",
+      "weighted_score": 70.0576923076923,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "002957.SZ",
+      "company_name": "科瑞技术",
+      "weighted_score": 67.82692307692308,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688777.SH",
+      "company_name": "中控技术",
+      "weighted_score": 61.40384615384616,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688160.SH",
+      "company_name": "步科股份",
+      "weighted_score": 60.78846153846153,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603583.SH",
+      "company_name": "捷昌驱动",
+      "weighted_score": 60.0,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688698.SH",
+      "company_name": "伟创电气",
+      "weighted_score": 58.73076923076923,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603275.SH",
+      "company_name": "众辰科技",
+      "weighted_score": 54.0,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "001266.SZ",
+      "company_name": "宏英智能",
+      "weighted_score": 49.03846153846154,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688320.SH",
+      "company_name": "禾川科技",
+      "weighted_score": 48.49038461538462,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603015.SH",
+      "company_name": "弘讯科技",
+      "weighted_score": 40.144230769230774,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688395.SH",
+      "company_name": "正弦电气",
+      "weighted_score": 37.80769230769231,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688570.SH",
+      "company_name": "天玛智控",
+      "weighted_score": 37.67307692307693,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "002184.SZ",
+      "company_name": "海得控制",
+      "weighted_score": 37.61538461538461,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300484.SZ",
+      "company_name": "蓝海华腾",
+      "weighted_score": 36.92307692307693,
+      "industry_l3_name": "工控设备",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688146.SH",
+      "company_name": "中船特气",
+      "weighted_score": 84.28571428571429,
+      "industry_l3_name": "半导体材料",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688535.SH",
+      "company_name": "华海诚科",
+      "weighted_score": 71.78571428571429,
+      "industry_l3_name": "半导体材料",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688432.SH",
+      "company_name": "有研硅",
+      "weighted_score": 66.42857142857143,
+      "industry_l3_name": "半导体材料",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688234.SH",
+      "company_name": "天岳先进",
+      "weighted_score": 63.57142857142858,
+      "industry_l3_name": "半导体材料",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688797.SH",
+      "company_name": "臻宝科技",
+      "weighted_score": 62.14285714285714,
+      "industry_l3_name": "半导体材料",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688401.SH",
+      "company_name": "路维光电",
+      "weighted_score": 58.57142857142857,
+      "industry_l3_name": "半导体材料",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "605358.SH",
+      "company_name": "立昂微",
+      "weighted_score": 55.357142857142854,
+      "industry_l3_name": "半导体材料",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688783.SH",
+      "company_name": "西安奕材",
+      "weighted_score": 53.92857142857142,
+      "industry_l3_name": "半导体材料",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688720.SH",
+      "company_name": "艾森股份",
+      "weighted_score": 46.42857142857142,
+      "industry_l3_name": "半导体材料",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688138.SH",
+      "company_name": "清溢光电",
+      "weighted_score": 42.14285714285714,
+      "industry_l3_name": "半导体材料",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "600206.SH",
+      "company_name": "有研新材",
+      "weighted_score": 40.71428571428571,
+      "industry_l3_name": "半导体材料",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "600641.SH",
+      "company_name": "先导基电",
+      "weighted_score": 31.785714285714285,
+      "industry_l3_name": "半导体材料",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688126.SH",
+      "company_name": "沪硅产业",
+      "weighted_score": 30.0,
+      "industry_l3_name": "半导体材料",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688584.SH",
+      "company_name": "上海合晶",
+      "weighted_score": 23.214285714285715,
+      "industry_l3_name": "半导体材料",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688721.SH",
+      "company_name": "龙图光罩",
+      "weighted_score": 19.642857142857142,
+      "industry_l3_name": "半导体材料",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688825.SH",
+      "company_name": "长鑫科技",
+      "weighted_score": 94.375,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "603986.SH",
+      "company_name": "兆易创新",
+      "weighted_score": 93.125,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688525.SH",
+      "company_name": "佰维存储",
+      "weighted_score": 88.125,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688110.SH",
+      "company_name": "东芯股份",
+      "weighted_score": 87.0,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688766.SH",
+      "company_name": "普冉股份",
+      "weighted_score": 86.75,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688256.SH",
+      "company_name": "寒武纪",
+      "weighted_score": 79.75,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688802.SH",
+      "company_name": "沐曦股份",
+      "weighted_score": 76.5,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688008.SH",
+      "company_name": "澜起科技",
+      "weighted_score": 73.875,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688385.SH",
+      "company_name": "复旦微电",
+      "weighted_score": 73.75,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688795.SH",
+      "company_name": "摩尔线程",
+      "weighted_score": 72.125,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688041.SH",
+      "company_name": "海光信息",
+      "weighted_score": 71.875,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688449.SH",
+      "company_name": "联芸科技",
+      "weighted_score": 69.375,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688416.SH",
+      "company_name": "恒烁股份",
+      "weighted_score": 63.0,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "603893.SH",
+      "company_name": "瑞芯微",
+      "weighted_score": 61.625,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688279.SH",
+      "company_name": "峰岹科技",
+      "weighted_score": 58.875,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688099.SH",
+      "company_name": "晶晨股份",
+      "weighted_score": 58.875,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688620.SH",
+      "company_name": "安凯微",
+      "weighted_score": 54.75,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688018.SH",
+      "company_name": "乐鑫科技",
+      "weighted_score": 54.25,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688123.SH",
+      "company_name": "聚辰股份",
+      "weighted_score": 53.5,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688049.SH",
+      "company_name": "炬芯科技",
+      "weighted_score": 44.0,
+      "industry_l3_name": "数字芯片设计",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688396.SH",
+      "company_name": "华润微",
+      "weighted_score": 76.66666666666666,
+      "industry_l3_name": "集成电路制造",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688469.SH",
+      "company_name": "芯联集成",
+      "weighted_score": 71.66666666666666,
+      "industry_l3_name": "集成电路制造",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688249.SH",
+      "company_name": "晶合集成",
+      "weighted_score": 38.33333333333333,
+      "industry_l3_name": "集成电路制造",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688691.SH",
+      "company_name": "灿芯股份",
+      "weighted_score": 13.333333333333332,
+      "industry_l3_name": "集成电路制造",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688820.SH",
+      "company_name": "盛合晶微",
+      "weighted_score": 68.33333333333334,
+      "industry_l3_name": "集成电路封测",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "600584.SH",
+      "company_name": "长电科技",
+      "weighted_score": 68.33333333333333,
+      "industry_l3_name": "集成电路封测",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688216.SH",
+      "company_name": "气派科技",
+      "weighted_score": 57.5,
+      "industry_l3_name": "集成电路封测",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "603005.SH",
+      "company_name": "晶方科技",
+      "weighted_score": 55.0,
+      "industry_l3_name": "集成电路封测",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688362.SH",
+      "company_name": "甬矽电子",
+      "weighted_score": 42.49999999999999,
+      "industry_l3_name": "集成电路封测",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688403.SH",
+      "company_name": "汇成股份",
+      "weighted_score": 36.666666666666664,
+      "industry_l3_name": "集成电路封测",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688352.SH",
+      "company_name": "颀中科技",
+      "weighted_score": 21.666666666666664,
+      "industry_l3_name": "集成电路封测",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688072.SH",
+      "company_name": "拓荆科技",
+      "weighted_score": 74.0,
+      "industry_l3_name": "半导体设备",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688012.SH",
+      "company_name": "中微公司",
+      "weighted_score": 74.0,
+      "industry_l3_name": "半导体设备",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "603061.SH",
+      "company_name": "金海通",
+      "weighted_score": 73.33333333333333,
+      "industry_l3_name": "半导体设备",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688200.SH",
+      "company_name": "华峰测控",
+      "weighted_score": 72.33333333333333,
+      "industry_l3_name": "半导体设备",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688409.SH",
+      "company_name": "富创精密",
+      "weighted_score": 65.66666666666667,
+      "industry_l3_name": "半导体设备",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688120.SH",
+      "company_name": "华海清科",
+      "weighted_score": 62.66666666666667,
+      "industry_l3_name": "半导体设备",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "603991.SH",
+      "company_name": "领先股份",
+      "weighted_score": 60.666666666666664,
+      "industry_l3_name": "半导体设备",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688082.SH",
+      "company_name": "盛美上海",
+      "weighted_score": 54.0,
+      "industry_l3_name": "半导体设备",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688729.SH",
+      "company_name": "屹唐股份",
+      "weighted_score": 52.66666666666666,
+      "industry_l3_name": "半导体设备",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688419.SH",
+      "company_name": "耐科装备",
+      "weighted_score": 49.333333333333336,
+      "industry_l3_name": "半导体设备",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688652.SH",
+      "company_name": "京仪装备",
+      "weighted_score": 45.33333333333333,
+      "industry_l3_name": "半导体设备",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688361.SH",
+      "company_name": "中科飞测",
+      "weighted_score": 40.0,
+      "industry_l3_name": "半导体设备",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688037.SH",
+      "company_name": "芯源微",
+      "weighted_score": 29.0,
+      "industry_l3_name": "半导体设备",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688605.SH",
+      "company_name": "先锋精科",
+      "weighted_score": 25.333333333333332,
+      "industry_l3_name": "半导体设备",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "688478.SH",
+      "company_name": "晶升股份",
+      "weighted_score": 13.0,
+      "industry_l3_name": "半导体设备",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "603690.SH",
+      "company_name": "至纯科技",
+      "weighted_score": 8.666666666666668,
+      "industry_l3_name": "半导体设备",
+      "rank_model_label": "成长型行业"
+    },
+    {
+      "company_id": "600183.SH",
+      "company_name": "生益科技",
+      "weighted_score": 94.79166666666667,
+      "industry_l3_name": "印制电路板",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688183.SH",
+      "company_name": "生益电子",
+      "weighted_score": 81.875,
+      "industry_l3_name": "印制电路板",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688519.SH",
+      "company_name": "南亚新材",
+      "weighted_score": 77.29166666666666,
+      "industry_l3_name": "印制电路板",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603228.SH",
+      "company_name": "景旺电子",
+      "weighted_score": 70.20833333333334,
+      "industry_l3_name": "印制电路板",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603186.SH",
+      "company_name": "华正新材",
+      "weighted_score": 63.54166666666667,
+      "industry_l3_name": "印制电路板",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603459.SH",
+      "company_name": "红板科技",
+      "weighted_score": 62.5,
+      "industry_l3_name": "印制电路板",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "605058.SH",
+      "company_name": "澳弘电子",
+      "weighted_score": 35.0,
+      "industry_l3_name": "印制电路板",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603920.SH",
+      "company_name": "世运电路",
+      "weighted_score": 33.958333333333336,
+      "industry_l3_name": "印制电路板",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603328.SH",
+      "company_name": "依顿电子",
+      "weighted_score": 31.875,
+      "industry_l3_name": "印制电路板",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603175.SH",
+      "company_name": "超颖电子",
+      "weighted_score": 27.291666666666664,
+      "industry_l3_name": "印制电路板",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603386.SH",
+      "company_name": "骏亚科技",
+      "weighted_score": 27.083333333333332,
+      "industry_l3_name": "印制电路板",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688020.SH",
+      "company_name": "方邦股份",
+      "weighted_score": 25.416666666666668,
+      "industry_l3_name": "印制电路板",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603936.SH",
+      "company_name": "博敏电子",
+      "weighted_score": 19.166666666666664,
+      "industry_l3_name": "印制电路板",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688019.SH",
+      "company_name": "安集科技",
+      "weighted_score": 90.46875,
+      "industry_l3_name": "电子化学品Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688548.SH",
+      "company_name": "广钢气体",
+      "weighted_score": 77.5,
+      "industry_l3_name": "电子化学品Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603002.SH",
+      "company_name": "宏昌电子",
+      "weighted_score": 70.15625,
+      "industry_l3_name": "电子化学品Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688545.SH",
+      "company_name": "兴福电子",
+      "weighted_score": 59.6875,
+      "industry_l3_name": "电子化学品Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688603.SH",
+      "company_name": "天承科技",
+      "weighted_score": 56.5625,
+      "industry_l3_name": "电子化学品Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688150.SH",
+      "company_name": "莱特光电",
+      "weighted_score": 56.25,
+      "industry_l3_name": "电子化学品Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688035.SH",
+      "company_name": "德邦科技",
+      "weighted_score": 53.75,
+      "industry_l3_name": "电子化学品Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603115.SH",
+      "company_name": "海星股份",
+      "weighted_score": 52.96875,
+      "industry_l3_name": "电子化学品Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688550.SH",
+      "company_name": "瑞联新材",
+      "weighted_score": 51.40625,
+      "industry_l3_name": "电子化学品Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688359.SH",
+      "company_name": "三孚新科",
+      "weighted_score": 42.65625,
+      "industry_l3_name": "电子化学品Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688106.SH",
+      "company_name": "金宏气体",
+      "weighted_score": 41.40625,
+      "industry_l3_name": "电子化学品Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688549.SH",
+      "company_name": "中巨芯",
+      "weighted_score": 38.59375,
+      "industry_l3_name": "电子化学品Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688683.SH",
+      "company_name": "莱尔科技",
+      "weighted_score": 37.1875,
+      "industry_l3_name": "电子化学品Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603078.SH",
+      "company_name": "江化微",
+      "weighted_score": 35.3125,
+      "industry_l3_name": "电子化学品Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600330.SH",
+      "company_name": "天通股份",
+      "weighted_score": 34.6875,
+      "industry_l3_name": "电子化学品Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603931.SH",
+      "company_name": "格林达",
+      "weighted_score": 34.0625,
+      "industry_l3_name": "电子化学品Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688371.SH",
+      "company_name": "菲沃泰",
+      "weighted_score": 17.34375,
+      "industry_l3_name": "电子化学品Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603268.SH",
+      "company_name": "松发股份",
+      "weighted_score": 88.88888888888889,
+      "industry_l3_name": "航海装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600150.SH",
+      "company_name": "中国船舶",
+      "weighted_score": 79.16666666666667,
+      "industry_l3_name": "航海装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600685.SH",
+      "company_name": "中船防务",
+      "weighted_score": 59.72222222222223,
+      "industry_l3_name": "航海装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "601890.SH",
+      "company_name": "亚星锚链",
+      "weighted_score": 56.66666666666667,
+      "industry_l3_name": "航海装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300008.SZ",
+      "company_name": "天海防务",
+      "weighted_score": 55.83333333333333,
+      "industry_l3_name": "航海装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300065.SZ",
+      "company_name": "海兰信",
+      "weighted_score": 44.16666666666667,
+      "industry_l3_name": "航海装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600764.SH",
+      "company_name": "中国海防",
+      "weighted_score": 38.05555555555556,
+      "industry_l3_name": "航海装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300589.SZ",
+      "company_name": "江龙船艇",
+      "weighted_score": 28.611111111111107,
+      "industry_l3_name": "航海装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300810.SZ",
+      "company_name": "中科海讯",
+      "weighted_score": 26.38888888888889,
+      "industry_l3_name": "航海装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300600.SZ",
+      "company_name": "国瑞科技",
+      "weighted_score": 22.5,
+      "industry_l3_name": "航海装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688313.SH",
+      "company_name": "仕佳光子",
+      "weighted_score": 90.41666666666667,
+      "industry_l3_name": "通信网络设备及器件",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688668.SH",
+      "company_name": "鼎通科技",
+      "weighted_score": 68.33333333333333,
+      "industry_l3_name": "通信网络设备及器件",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688387.SH",
+      "company_name": "信科移动",
+      "weighted_score": 52.5,
+      "industry_l3_name": "通信网络设备及器件",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688182.SH",
+      "company_name": "灿勤科技",
+      "weighted_score": 45.41666666666666,
+      "industry_l3_name": "通信网络设备及器件",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688618.SH",
+      "company_name": "三旺通信",
+      "weighted_score": 40.416666666666664,
+      "industry_l3_name": "通信网络设备及器件",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688205.SH",
+      "company_name": "德科立",
+      "weighted_score": 38.33333333333333,
+      "industry_l3_name": "通信网络设备及器件",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603421.SH",
+      "company_name": "鼎信通讯",
+      "weighted_score": 14.583333333333332,
+      "industry_l3_name": "通信网络设备及器件",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "601869.SH",
+      "company_name": "长飞光纤",
+      "weighted_score": 79.21666666666667,
+      "industry_l3_name": "通信线缆及配套",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600487.SH",
+      "company_name": "亨通光电",
+      "weighted_score": 64.51666666666668,
+      "industry_l3_name": "通信线缆及配套",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600105.SH",
+      "company_name": "永鼎股份",
+      "weighted_score": 51.041666666666664,
+      "industry_l3_name": "通信线缆及配套",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600522.SH",
+      "company_name": "中天科技",
+      "weighted_score": 44.50833333333334,
+      "industry_l3_name": "通信线缆及配套",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688143.SH",
+      "company_name": "长盈通",
+      "weighted_score": 40.016666666666666,
+      "industry_l3_name": "通信线缆及配套",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688635.SH",
+      "company_name": "长进光子",
+      "weighted_score": 37.974999999999994,
+      "industry_l3_name": "通信线缆及配套",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603042.SH",
+      "company_name": "华脉科技",
+      "weighted_score": 25.724999999999998,
+      "industry_l3_name": "通信线缆及配套",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688192.SH",
+      "company_name": "迪哲医药",
+      "weighted_score": 96.19288651599972,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688266.SH",
+      "company_name": "泽璟制药",
+      "weighted_score": 90.18569873522704,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688428.SH",
+      "company_name": "诺诚健华",
+      "weighted_score": 90.03385686640402,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "002653.SZ",
+      "company_name": "海思科",
+      "weighted_score": 87.26741654571845,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688578.SH",
+      "company_name": "艾力斯",
+      "weighted_score": 87.08525122676065,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "600276.SH",
+      "company_name": "恒瑞医药",
+      "weighted_score": 80.2865954799917,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "300199.SZ",
+      "company_name": "翰宇药业",
+      "weighted_score": 79.45794457115213,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "600521.SH",
+      "company_name": "华海药业",
+      "weighted_score": 77.3530133388624,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "300573.SZ",
+      "company_name": "兴齐眼药",
+      "weighted_score": 77.08792936623126,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688553.SH",
+      "company_name": "汇宇制药",
+      "weighted_score": 76.76790897781464,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688221.SH",
+      "company_name": "前沿生物",
+      "weighted_score": 76.6632369203124,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "002294.SZ",
+      "company_name": "信立泰",
+      "weighted_score": 74.26936899578409,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688321.SH",
+      "company_name": "微芯生物",
+      "weighted_score": 72.84565277489806,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688197.SH",
+      "company_name": "首药控股",
+      "weighted_score": 72.30364918100767,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "002262.SZ",
+      "company_name": "恩华药业",
+      "weighted_score": 70.2384580827977,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688505.SH",
+      "company_name": "复旦张江",
+      "weighted_score": 68.99926567143548,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "300584.SZ",
+      "company_name": "海辰药业",
+      "weighted_score": 67.93855829704887,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "002826.SZ",
+      "company_name": "易明医药",
+      "weighted_score": 67.51710553597346,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688373.SH",
+      "company_name": "盟科药业",
+      "weighted_score": 67.44970281291036,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "600079.SH",
+      "company_name": "ST人福",
+      "weighted_score": 67.11889211417513,
+      "industry_l3_name": "化学制剂",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688331.SH",
+      "company_name": "荣昌生物",
+      "weighted_score": 97.75604838709677,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688336.SH",
+      "company_name": "三生国健",
+      "weighted_score": 75.44153225806451,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "301080.SZ",
+      "company_name": "百普赛斯",
+      "weighted_score": 75.20564516129032,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688443.SH",
+      "company_name": "智翔金泰",
+      "weighted_score": 74.04838709677419,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688180.SH",
+      "company_name": "君实生物",
+      "weighted_score": 71.92943548387098,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "300357.SZ",
+      "company_name": "我武生物",
+      "weighted_score": 71.15625,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "600211.SH",
+      "company_name": "西藏药业",
+      "weighted_score": 70.91834677419355,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "603087.SH",
+      "company_name": "甘李药业",
+      "weighted_score": 63.003024193548384,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688105.SH",
+      "company_name": "诺唯赞",
+      "weighted_score": 62.55241935483871,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "301047.SZ",
+      "company_name": "义翘神州",
+      "weighted_score": 60.22782258064516,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688278.SH",
+      "company_name": "特宝生物",
+      "weighted_score": 59.19858870967742,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "002773.SZ",
+      "company_name": "康弘药业",
+      "weighted_score": 58.66129032258064,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "603590.SH",
+      "company_name": "康辰药业",
+      "weighted_score": 51.274193548387096,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "301166.SZ",
+      "company_name": "优宁维",
+      "weighted_score": 50.20665322580645,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688488.SH",
+      "company_name": "艾迪药业",
+      "weighted_score": 50.17036290322581,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "301393.SZ",
+      "company_name": "昊帆生物",
+      "weighted_score": 49.882056451612904,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "300009.SZ",
+      "company_name": "安科生物",
+      "weighted_score": 48.778225806451616,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688293.SH",
+      "company_name": "奥浦迈",
+      "weighted_score": 48.46975806451613,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "600867.SH",
+      "company_name": "通化东宝",
+      "weighted_score": 46.046370967741936,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "300239.SZ",
+      "company_name": "东宝生物",
+      "weighted_score": 45.54435483870968,
+      "industry_l3_name": "其他生物制品",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "603259.SH",
+      "company_name": "药明康德",
+      "weighted_score": 90.73412698412699,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688046.SH",
+      "company_name": "药康生物",
+      "weighted_score": 80.15873015873017,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688222.SH",
+      "company_name": "成都先导",
+      "weighted_score": 78.33333333333334,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688131.SH",
+      "company_name": "皓元医药",
+      "weighted_score": 75.49603174603175,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688796.SH",
+      "company_name": "百奥赛图",
+      "weighted_score": 74.69642857142858,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688710.SH",
+      "company_name": "益诺思",
+      "weighted_score": 74.44444444444444,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688202.SH",
+      "company_name": "美迪西",
+      "weighted_score": 73.19444444444444,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "603127.SH",
+      "company_name": "昭衍新药",
+      "weighted_score": 67.2420634920635,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "002821.SZ",
+      "company_name": "凯莱英",
+      "weighted_score": 65.55555555555557,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688073.SH",
+      "company_name": "毕得医药",
+      "weighted_score": 65.07936507936508,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "300759.SZ",
+      "company_name": "康龙化成",
+      "weighted_score": 63.63095238095239,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "300725.SZ",
+      "company_name": "药石科技",
+      "weighted_score": 58.968253968253975,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "300404.SZ",
+      "company_name": "博济医药",
+      "weighted_score": 55.95238095238095,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "603456.SH",
+      "company_name": "九洲药业",
+      "weighted_score": 52.61904761904761,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "688265.SH",
+      "company_name": "南模生物",
+      "weighted_score": 51.031746031746025,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "301333.SZ",
+      "company_name": "诺思格",
+      "weighted_score": 43.11507936507937,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "301509.SZ",
+      "company_name": "金凯生科",
+      "weighted_score": 38.92857142857143,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "600721.SH",
+      "company_name": "百花医药",
+      "weighted_score": 37.00396825396825,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "301230.SZ",
+      "company_name": "泓博医药",
+      "weighted_score": 34.26587301587301,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "300363.SZ",
+      "company_name": "博腾股份",
+      "weighted_score": 32.242063492063494,
+      "industry_l3_name": "医疗研发外包",
+      "rank_model_label": "创新药行业（对称利润增长）"
+    },
+    {
+      "company_id": "000042.SZ",
+      "company_name": "中洲控股",
+      "weighted_score": 89.03225806451613,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600048.SH",
+      "company_name": "保利发展",
+      "weighted_score": 75.60483870967741,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "000897.SZ",
+      "company_name": "津滨发展",
+      "weighted_score": 72.86290322580645,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600064.SH",
+      "company_name": "南京高科",
+      "weighted_score": 69.23387096774195,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600515.SH",
+      "company_name": "海南机场",
+      "weighted_score": 68.2258064516129,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "002244.SZ",
+      "company_name": "滨江集团",
+      "weighted_score": 68.18548387096774,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600638.SH",
+      "company_name": "新黄浦",
+      "weighted_score": 67.33870967741936,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "000036.SZ",
+      "company_name": "华联控股",
+      "weighted_score": 66.69354838709677,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "000620.SZ",
+      "company_name": "盈新发展",
+      "weighted_score": 65.0,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600736.SH",
+      "company_name": "苏州高新",
+      "weighted_score": 64.83870967741936,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600208.SH",
+      "company_name": "衢州发展",
+      "weighted_score": 64.39516129032258,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600162.SH",
+      "company_name": "香江控股",
+      "weighted_score": 63.46774193548387,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "601588.SH",
+      "company_name": "北辰实业",
+      "weighted_score": 62.25806451612903,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "000718.SZ",
+      "company_name": "苏宁环球",
+      "weighted_score": 62.056451612903224,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "000863.SZ",
+      "company_name": "三湘印象",
+      "weighted_score": 59.556451612903224,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "000514.SZ",
+      "company_name": "渝 开 发",
+      "weighted_score": 58.91129032258065,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "000965.SZ",
+      "company_name": "天保基建",
+      "weighted_score": 57.62096774193548,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "000656.SZ",
+      "company_name": "金科股份",
+      "weighted_score": 57.17741935483871,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600503.SH",
+      "company_name": "华丽家族",
+      "weighted_score": 56.41129032258065,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600692.SH",
+      "company_name": "亚通股份",
+      "weighted_score": 55.766129032258064,
+      "industry_l3_name": "住宅开发",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600801.SH",
+      "company_name": "华新建材",
+      "weighted_score": 91.92307692307692,
+      "industry_l3_name": "水泥制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600585.SH",
+      "company_name": "海螺水泥",
+      "weighted_score": 81.15384615384616,
+      "industry_l3_name": "水泥制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "000672.SZ",
+      "company_name": "上峰材料",
+      "weighted_score": 78.46153846153847,
+      "industry_l3_name": "水泥制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "002233.SZ",
+      "company_name": "塔牌集团",
+      "weighted_score": 65.76923076923077,
+      "industry_l3_name": "水泥制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600425.SH",
+      "company_name": "青松建化",
+      "weighted_score": 53.46153846153847,
+      "industry_l3_name": "水泥制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600449.SH",
+      "company_name": "宁夏建材",
+      "weighted_score": 51.92307692307692,
+      "industry_l3_name": "水泥制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600678.SH",
+      "company_name": "ST金顶",
+      "weighted_score": 47.307692307692314,
+      "industry_l3_name": "水泥制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600668.SH",
+      "company_name": "尖峰集团",
+      "weighted_score": 39.99999999999999,
+      "industry_l3_name": "水泥制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "000877.SZ",
+      "company_name": "天山股份",
+      "weighted_score": 38.46153846153846,
+      "industry_l3_name": "水泥制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600326.SH",
+      "company_name": "西藏天路",
+      "weighted_score": 35.769230769230774,
+      "industry_l3_name": "水泥制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "000401.SZ",
+      "company_name": "金隅冀东",
+      "weighted_score": 34.61538461538461,
+      "industry_l3_name": "水泥制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "601992.SH",
+      "company_name": "金隅集团",
+      "weighted_score": 34.61538461538461,
+      "industry_l3_name": "水泥制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "000789.SZ",
+      "company_name": "万年青",
+      "weighted_score": 27.30769230769231,
+      "industry_l3_name": "水泥制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600802.SH",
+      "company_name": "福建水泥",
+      "weighted_score": 19.230769230769226,
+      "industry_l3_name": "水泥制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600819.SH",
+      "company_name": "耀皮玻璃",
+      "weighted_score": 85.0,
+      "industry_l3_name": "玻璃制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "002613.SZ",
+      "company_name": "北玻股份",
+      "weighted_score": 66.66666666666667,
+      "industry_l3_name": "玻璃制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "601636.SH",
+      "company_name": "旗滨集团",
+      "weighted_score": 53.333333333333336,
+      "industry_l3_name": "玻璃制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "000012.SZ",
+      "company_name": "南  玻Ａ",
+      "weighted_score": 50.0,
+      "industry_l3_name": "玻璃制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600586.SH",
+      "company_name": "金晶科技",
+      "weighted_score": 43.333333333333336,
+      "industry_l3_name": "玻璃制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600293.SH",
+      "company_name": "三峡新材",
+      "weighted_score": 31.666666666666664,
+      "industry_l3_name": "玻璃制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600876.SH",
+      "company_name": "凯盛新能",
+      "weighted_score": 19.999999999999996,
+      "industry_l3_name": "玻璃制造",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "601886.SH",
+      "company_name": "江河集团",
+      "weighted_score": 90.25,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "002811.SZ",
+      "company_name": "郑中设计",
+      "weighted_score": 77.0,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "002375.SZ",
+      "company_name": "亚厦股份",
+      "weighted_score": 71.25,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "002081.SZ",
+      "company_name": "金 螳 螂",
+      "weighted_score": 71.0,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "603030.SH",
+      "company_name": "全筑股份",
+      "weighted_score": 63.0,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "605287.SH",
+      "company_name": "德才股份",
+      "weighted_score": 62.75,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "002830.SZ",
+      "company_name": "名雕股份",
+      "weighted_score": 61.0,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "002163.SZ",
+      "company_name": "海南发展",
+      "weighted_score": 60.75,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "002822.SZ",
+      "company_name": "ST中装",
+      "weighted_score": 54.0,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "002713.SZ",
+      "company_name": "东易日盛",
+      "weighted_score": 52.5,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "603137.SH",
+      "company_name": "恒尚节能",
+      "weighted_score": 47.75,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "002482.SZ",
+      "company_name": "广田集团",
+      "weighted_score": 45.25,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "600234.SH",
+      "company_name": "科新发展",
+      "weighted_score": 38.75,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "002963.SZ",
+      "company_name": "豪尔赛",
+      "weighted_score": 38.5,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "300506.SZ",
+      "company_name": "名家汇",
+      "weighted_score": 36.75,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "002789.SZ",
+      "company_name": "*ST建艺",
+      "weighted_score": 36.5,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "603828.SH",
+      "company_name": "*ST利达",
+      "weighted_score": 34.25,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "002047.SZ",
+      "company_name": "宝鹰股份",
+      "weighted_score": 32.25,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "300621.SZ",
+      "company_name": "维业股份",
+      "weighted_score": 26.5,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "002620.SZ",
+      "company_name": "*ST瑞和",
+      "weighted_score": 25.0,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "002989.SZ",
+      "company_name": "中天精装",
+      "weighted_score": 25.0,
+      "industry_l3_name": "装修装饰Ⅲ",
+      "rank_model_label": "规模型行业"
+    },
+    {
+      "company_id": "688818.SH",
+      "company_name": "电科蓝天",
+      "weighted_score": 70.9375,
+      "industry_l3_name": "航天装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "601698.SH",
+      "company_name": "中国卫通",
+      "weighted_score": 70.625,
+      "industry_l3_name": "航天装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600118.SH",
+      "company_name": "中国卫星",
+      "weighted_score": 61.875,
+      "industry_l3_name": "航天装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300722.SZ",
+      "company_name": "新余国科",
+      "weighted_score": 55.0,
+      "industry_l3_name": "航天装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600879.SH",
+      "company_name": "航天电子",
+      "weighted_score": 54.375,
+      "industry_l3_name": "航天装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "003009.SZ",
+      "company_name": "中天火箭",
+      "weighted_score": 50.3125,
+      "industry_l3_name": "航天装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688523.SH",
+      "company_name": "航天环宇",
+      "weighted_score": 39.0625,
+      "industry_l3_name": "航天装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "002829.SZ",
+      "company_name": "星网宇达",
+      "weighted_score": 30.9375,
+      "industry_l3_name": "航天装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688282.SH",
+      "company_name": "理工导航",
+      "weighted_score": 16.875,
+      "industry_l3_name": "航天装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300395.SZ",
+      "company_name": "菲利华",
+      "weighted_score": 85.95219638242895,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600862.SH",
+      "company_name": "中航高科",
+      "weighted_score": 75.13049095607235,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688281.SH",
+      "company_name": "华秦科技",
+      "weighted_score": 74.17829457364341,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600372.SH",
+      "company_name": "中航机载",
+      "weighted_score": 73.45736434108528,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "002985.SZ",
+      "company_name": "北摩高科",
+      "weighted_score": 68.69638242894057,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "002297.SZ",
+      "company_name": "博云新材",
+      "weighted_score": 68.60077519379846,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "002625.SZ",
+      "company_name": "光启技术",
+      "weighted_score": 67.31136950904393,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600893.SH",
+      "company_name": "航发动力",
+      "weighted_score": 65.82558139534883,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688122.SH",
+      "company_name": "西部超导",
+      "weighted_score": 64.53488372093022,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688239.SH",
+      "company_name": "航宇科技",
+      "weighted_score": 63.42764857881137,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300699.SZ",
+      "company_name": "光威复材",
+      "weighted_score": 63.07881136950903,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "605123.SH",
+      "company_name": "派克新材",
+      "weighted_score": 62.09173126614987,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600765.SH",
+      "company_name": "中航重机",
+      "weighted_score": 61.43927648578812,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "000738.SZ",
+      "company_name": "航发控制",
+      "weighted_score": 60.05426356589147,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "002111.SZ",
+      "company_name": "威海广泰",
+      "weighted_score": 59.820413436692505,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688563.SH",
+      "company_name": "航材股份",
+      "weighted_score": 59.461240310077514,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600760.SH",
+      "company_name": "中航沈飞",
+      "weighted_score": 58.96253229974161,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600316.SH",
+      "company_name": "洪都航空",
+      "weighted_score": 58.95277777777778,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "302132.SZ",
+      "company_name": "中航成飞",
+      "weighted_score": 56.903100775193806,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300034.SZ",
+      "company_name": "钢研高纳",
+      "weighted_score": 55.47674418604652,
+      "industry_l3_name": "航空装备Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "002414.SZ",
+      "company_name": "高德红外",
+      "weighted_score": 94.71311475409836,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300726.SZ",
+      "company_name": "宏达电子",
+      "weighted_score": 82.82786885245903,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "301571.SZ",
+      "company_name": "国科天成",
+      "weighted_score": 78.07377049180329,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600562.SH",
+      "company_name": "国睿科技",
+      "weighted_score": 75.69672131147541,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "000733.SZ",
+      "company_name": "振华科技",
+      "weighted_score": 75.45081967213116,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "002179.SZ",
+      "company_name": "中航光电",
+      "weighted_score": 74.59016393442623,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688522.SH",
+      "company_name": "纳睿雷达",
+      "weighted_score": 72.29508196721311,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "002151.SZ",
+      "company_name": "北斗星通",
+      "weighted_score": 71.39344262295083,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "002025.SZ",
+      "company_name": "航天电器",
+      "weighted_score": 71.39344262295081,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "301682.SZ",
+      "company_name": "宏明电子",
+      "weighted_score": 71.10655737704917,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300629.SZ",
+      "company_name": "新劲刚",
+      "weighted_score": 70.40983606557377,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "001270.SZ",
+      "company_name": "铖昌科技",
+      "weighted_score": 70.0,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "301707.SZ",
+      "company_name": "展芯股份",
+      "weighted_score": 67.6639344262295,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603267.SH",
+      "company_name": "鸿远电子",
+      "weighted_score": 67.6639344262295,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "603678.SH",
+      "company_name": "火炬电子",
+      "weighted_score": 66.9672131147541,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688629.SH",
+      "company_name": "华丰科技",
+      "weighted_score": 66.59836065573771,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "002338.SZ",
+      "company_name": "奥普光电",
+      "weighted_score": 65.40983606557376,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "688636.SH",
+      "company_name": "智明达",
+      "weighted_score": 62.54098360655739,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300252.SZ",
+      "company_name": "金信诺",
+      "weighted_score": 60.86065573770492,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "300447.SZ",
+      "company_name": "全信股份",
+      "weighted_score": 59.87704918032787,
+      "industry_l3_name": "军工电子Ⅲ",
+      "rank_model_label": "通用行业"
+    },
+    {
+      "company_id": "600938.SH",
+      "company_name": "中国海油",
+      "weighted_score": 83.33333333333333,
+      "industry_l3_name": "油气开采Ⅲ",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600759.SH",
+      "company_name": "ST洲际",
+      "weighted_score": 66.66666666666666,
+      "industry_l3_name": "油气开采Ⅲ",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "600777.SH",
+      "company_name": "新潮能源",
+      "weighted_score": 38.33333333333333,
+      "industry_l3_name": "油气开采Ⅲ",
+      "rank_model_label": "周期型行业"
+    },
+    {
+      "company_id": "000968.SZ",
+      "company_name": "蓝焰控股",
+      "weighted_score": 11.666666666666664,
+      "industry_l3_name": "油气开采Ⅲ",
+      "rank_model_label": "周期型行业"
+    }
+  ],
+  "pool": [
+    {
+      "证券代码": "600815.SH",
+      "公司名称": "厦工股份",
+      "三级行业": "工程机械整机",
+      "模型": "规模型行业",
+      "综合得分": 15.0,
+      "最新价": 2.66,
+      "250日价格分位": 0.136,
+      "筑底交易日": 96,
+      "连续放量天数": 4,
+      "近5日日均成交额(亿元)": 1.0960338775999998,
+      "数据日期": "2026-12-10"
+    }
+  ]
+}

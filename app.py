@@ -121,6 +121,7 @@ from catalyst import (
     load_daily,
     load_or_fetch_daily,
     load_watch_daily,
+    save_bottom_volume_cache,
     screen_bottom_volume,
     stock_source_symbol,
     save_config as save_catalyst_config,
@@ -2143,10 +2144,13 @@ with watch_tab:
     st.caption("底部放量扫描范围为全部观察库标的（命中行业排名），不受上方 60 分展示阈值与行业筛选影响。")
     bottom_cache = load_bottom_volume_cache()
     if bottom_cache is not None and st.session_state.get("bottom_volume_pool") is None:
+        cache_date = bottom_cache["as_of"] or str(bottom_cache["generated_at"])[:10]
+        date_label = str(cache_date).replace("-", ".")
         st.session_state["bottom_volume_pool"] = bottom_cache["pool"]
         st.session_state["bottom_volume_failures"] = bottom_cache["failed"]
+        st.session_state["bottom_volume_date"] = date_label
         st.session_state["bottom_volume_cache_info"] = (
-            f"日任务结果：{bottom_cache['generated_at']} 生成，扫描 {bottom_cache['scanned']} 只；"
+            f"上次查询：{date_label} 生成，扫描 {bottom_cache['scanned']} 只；"
             "点击上方按钮可即时重扫。"
         )
     if st.button("底部放量观察", key="bottom_volume_scan", width="stretch", type="primary"):
@@ -2159,9 +2163,26 @@ with watch_tab:
 
             pool, failed = _scan_bottom_volume_pool(scan_warnings, _advance)
         failed = sorted(set(failed + scan_warnings))
+        scan_date = date.today().isoformat()
+        try:
+            save_bottom_volume_cache(
+                pool,
+                failed,
+                scanned=len(bottom_volume_source),
+                as_of=scan_date,
+                universe=bottom_volume_source,
+            )
+            cache_saved = True
+        except Exception as exc:
+            cache_saved = False
+            st.warning(f"结果已显示，但写入缓存失败：{exc}")
         st.session_state["bottom_volume_pool"] = pool
         st.session_state["bottom_volume_failures"] = failed
-        st.session_state["bottom_volume_cache_info"] = ""
+        st.session_state["bottom_volume_date"] = scan_date.replace("-", ".")
+        st.session_state["bottom_volume_cache_info"] = (
+            f"本次查询：{scan_date.replace('-', '.')} 生成，扫描 {len(bottom_volume_source)} 只，"
+            + ("已全量替换缓存。" if cache_saved else "缓存未更新。")
+        )
         st.success(
             f"扫描完成：共 {len(bottom_volume_source)} 只，命中 {len(pool)} 只，"
             f"失败 {len(failed)} 只。"
@@ -2170,14 +2191,21 @@ with watch_tab:
     st.markdown("**底部放量观察标的池**")
     pool = st.session_state.get("bottom_volume_pool")
     failed = st.session_state.get("bottom_volume_failures", [])
+    cache_date = st.session_state.get("bottom_volume_date", "")
     cache_info = st.session_state.get("bottom_volume_cache_info", "")
     if cache_info and pool is not None:
         st.caption(cache_info)
     if pool is None:
         st.caption("点击「底部放量观察」后，符合条件的股票会列在下方，作为投机观察标的池。")
     elif pool.empty:
-        st.info("本次扫描未发现符合条件的股票。")
+        st.info(
+            f"{cache_date}日的底部放量标的：本次扫描未发现符合条件的股票。"
+            if cache_date
+            else "本次扫描未发现符合条件的股票。"
+        )
     else:
+        if cache_date:
+            st.markdown(f"**{cache_date}日的底部放量标的**")
         st.caption(
             "筛选口径：近 250 个交易日价格分位 ≤ 15%；近 40 个交易日（约两个月）"
             "未创 250 日新低；近 5 个交易日内成交额代理（收盘价×成交量）至少连续 3 日递增。"
