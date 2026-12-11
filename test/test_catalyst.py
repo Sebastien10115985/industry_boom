@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pandas as pd
@@ -570,6 +572,289 @@ class BottomVolumeTests(unittest.TestCase):
             self.assertIsNone(
                 catalyst.load_bottom_volume_cache(Path(directory) / "missing.json")
             )
+
+
+class NotificationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        import daily_refresh
+
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        patcher = patch.object(
+            daily_refresh,
+            "WEBHOOK_CONFIG_PATH",
+            Path(temp_dir.name) / "notify_webhooks.json",
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.pool = pd.DataFrame(
+            [
+                {
+                    "证券代码": "600001.SH",
+                    "公司名称": "甲",
+                    "综合得分": 88.0,
+                    "250日价格分位": 0.08,
+                    "连续放量天数": 4,
+                },
+                {
+                    "证券代码": "600002.SZ",
+                    "公司名称": "乙",
+                    "综合得分": 76.5,
+                    "250日价格分位": 0.12,
+                    "连续放量天数": 3,
+                },
+            ]
+        )
+
+    @staticmethod
+    def ok_response() -> Mock:
+        response = Mock()
+        response.content = b'{"errcode":0,"errmsg":"ok"}'
+        response.json.return_value = {"errcode": 0, "errmsg": "ok"}
+        return response
+
+    def test_build_bottom_volume_message_contains_keyword_date_and_rows(self) -> None:
+        from daily_refresh import build_bottom_volume_message
+
+        text = build_bottom_volume_message(
+            self.pool,
+            date(2026, 12, 11),
+            scanned=3,
+            keyword="底部放量标的",
+            max_items=1,
+        )
+        self.assertIn("底部放量标的｜2026-12-11", text)
+        self.assertIn("命中 2 只（扫描 3 只）", text)
+        self.assertIn("600001.SH 甲", text)
+        self.assertIn("综合得分 88.00", text)
+        self.assertIn("连续放量 4 日", text)
+        self.assertIn("250日价格分位 8.0%", text)
+        self.assertNotIn("600002.SZ", text)
+        self.assertIn("仅展示前 1 只", text)
+
+    def test_build_bottom_volume_text_drops_markdown_heading(self) -> None:
+        from daily_refresh import build_bottom_volume_text
+
+        text = build_bottom_volume_text(
+            self.pool, date(2026, 12, 11), scanned=3, keyword="底部放量标的", max_items=1
+        )
+        self.assertTrue(text.startswith("底部放量标的｜2026-12-11"))
+        self.assertNotIn("###", text)
+
+    def test_notify_bottom_volume_posts_once_with_markdown_payload(self) -> None:
+        import daily_refresh
+
+        env = {
+            "NOTIFY_ENABLED": "true",
+            "DINGTALK_ENABLED": "true",
+            "DINGTALK_WEBHOOKS": "https://oapi.dingtalk.com/robot/send?access_token=test",
+            "DINGTALK_KEYWORD": "底部放量标的",
+            "WECOM_WEBHOOKS": "",
+        }
+        with patch.dict(os.environ, env), patch.object(
+            daily_refresh.requests, "post", return_value=self.ok_response()
+        ) as post:
+            sent = daily_refresh.notify_bottom_volume(self.pool, date(2026, 12, 11), 3)
+        self.assertTrue(sent)
+        post.assert_called_once()
+        args, kwargs = post.call_args
+        self.assertEqual(args[0], env["DINGTALK_WEBHOOKS"])
+        self.assertEqual(kwargs["json"]["msgtype"], "markdown")
+        self.assertIn("底部放量标的", kwargs["json"]["markdown"]["text"])
+        self.assertIn("2026-12-11", kwargs["json"]["markdown"]["title"])
+        self.assertEqual(kwargs["timeout"], 10)
+
+    def test_notify_bottom_volume_posts_to_all_dingtalk_and_wecom_targets(self) -> None:
+        import daily_refresh
+
+        dingtalk_urls = [
+            "https://oapi.dingtalk.com/robot/send?access_token=one",
+            "https://oapi.dingtalk.com/robot/send?access_token=two",
+        ]
+        wecom_urls = [
+            "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=one",
+            "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=two",
+        ]
+        env = {
+            "NOTIFY_ENABLED": "true",
+            "DINGTALK_WEBHOOKS": ",".join(dingtalk_urls),
+            "WECOM_WEBHOOKS": ";".join(wecom_urls),
+            "DINGTALK_KEYWORD": "底部放量标的",
+        }
+        with patch.dict(os.environ, env), patch.object(
+            daily_refresh.requests,
+            "post",
+            side_effect=[self.ok_response() for _ in range(4)],
+        ) as post:
+            sent = daily_refresh.notify_bottom_volume(self.pool, date(2026, 12, 11), 3)
+        self.assertTrue(sent)
+        self.assertEqual(post.call_count, 4)
+        self.assertEqual([item[0][0] for item in post.call_args_list], dingtalk_urls + wecom_urls)
+        payloads = [item[1]["json"] for item in post.call_args_list]
+        self.assertEqual([item["msgtype"] for item in payloads], ["markdown", "markdown", "text", "text"])
+        self.assertTrue(all("底部放量标的" in json.dumps(item, ensure_ascii=False) for item in payloads))
+
+    def test_refresh_bottom_volume_notifies_after_cache_save(self) -> None:
+        import daily_refresh
+
+        universe = pd.DataFrame([{"company_id": "600001.SH"}])
+        with patch.object(
+            daily_refresh, "load_bottom_volume_cache", return_value={"universe": universe}
+        ), patch.object(
+            daily_refresh, "screen_bottom_volume", return_value=(self.pool, [])
+        ), patch.object(
+            daily_refresh, "save_bottom_volume_cache"
+        ) as save, patch.object(
+            daily_refresh, "notify_bottom_volume"
+        ) as notify:
+            daily_refresh.refresh_bottom_volume(date(2026, 12, 11))
+        save.assert_called_once()
+        notify.assert_called_once_with(self.pool, date(2026, 12, 11), 1)
+
+    def test_notify_bottom_volume_skips_without_webhook_or_hits(self) -> None:
+        import daily_refresh
+
+        env = {
+            "NOTIFY_ENABLED": "true",
+            "DINGTALK_WEBHOOK": "",
+            "DINGTALK_WEBHOOKS": "",
+            "WECOM_WEBHOOKS": "",
+        }
+        with patch.dict(os.environ, env), patch.object(
+            daily_refresh.requests, "post"
+        ) as post:
+            self.assertFalse(
+                daily_refresh.notify_bottom_volume(self.pool, date(2026, 12, 11), 3)
+            )
+            self.assertFalse(
+                daily_refresh.notify_bottom_volume(pd.DataFrame(), date(2026, 12, 11), 3)
+            )
+        post.assert_not_called()
+
+    def test_webhook_configs_are_owner_scoped(self) -> None:
+        import daily_refresh
+
+        first = daily_refresh.add_webhook_config(
+            "owner-a",
+            "https://oapi.dingtalk.com/robot/send?access_token=a",
+            note="甲",
+        )
+        daily_refresh.add_webhook_config(
+            "owner-b", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=b"
+        )
+        self.assertEqual(first["kind"], "dingtalk")
+        self.assertEqual(first["keyword"], "底部放量标的")
+        self.assertEqual(
+            [item["id"] for item in daily_refresh.list_webhook_configs("owner-a")],
+            [first["id"]],
+        )
+        self.assertEqual(len(daily_refresh.list_webhook_configs(is_admin=True)), 2)
+        self.assertFalse(daily_refresh.delete_webhook_config(first["id"], "owner-b"))
+        self.assertTrue(daily_refresh.delete_webhook_config(first["id"], "owner-a"))
+        self.assertEqual(daily_refresh.list_webhook_configs("owner-a"), [])
+
+    def test_duplicate_webhook_rejected(self) -> None:
+        import daily_refresh
+
+        url = "https://sctapi.ftqq.com/SCT123.send"
+        daily_refresh.add_webhook_config("owner-a", url)
+        with self.assertRaises(ValueError):
+            daily_refresh.add_webhook_config("owner-b", url)
+
+    def test_stored_webhook_config_is_used_as_target(self) -> None:
+        import daily_refresh
+
+        url = "https://oapi.dingtalk.com/robot/send?access_token=stored"
+        daily_refresh.add_webhook_config("owner-a", url)
+        env = {
+            "DINGTALK_WEBHOOK": "",
+            "DINGTALK_WEBHOOKS": "",
+            "WECOM_WEBHOOKS": "",
+        }
+        with patch.dict(os.environ, env), patch.object(
+            daily_refresh.requests, "post", return_value=self.ok_response()
+        ) as post:
+            sent = daily_refresh.notify_bottom_volume(self.pool, date(2026, 12, 11), 3)
+        self.assertTrue(sent)
+        post.assert_called_once()
+        self.assertEqual(post.call_args[0][0], url)
+
+    def test_serverchan_config_posts_form_payload(self) -> None:
+        import daily_refresh
+
+        url = "https://sctapi.ftqq.com/SCT456.send"
+        daily_refresh.add_webhook_config("owner-a", url)
+        env = {
+            "DINGTALK_WEBHOOK": "",
+            "DINGTALK_WEBHOOKS": "",
+            "WECOM_WEBHOOKS": "",
+        }
+        with patch.dict(os.environ, env), patch.object(
+            daily_refresh.requests, "post", return_value=self.ok_response()
+        ) as post:
+            sent = daily_refresh.notify_bottom_volume(self.pool, date(2026, 12, 11), 3)
+        self.assertTrue(sent)
+        args, kwargs = post.call_args
+        self.assertEqual(args[0], url)
+        self.assertIn("data", kwargs)
+        self.assertNotIn("json", kwargs)
+        self.assertIn("底部放量标的", kwargs["data"]["title"])
+        self.assertIn("600001.SH", kwargs["data"]["desp"])
+
+
+class DailyRefreshTriggerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        import daily_refresh
+
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        patcher = patch.object(
+            daily_refresh,
+            "STATUS_PATH",
+            Path(temp_dir.name) / "daily_refresh_status.json",
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.status_path = daily_refresh.STATUS_PATH
+
+    def write_status(self, finished_at: str, *, skipped: bool = False) -> None:
+        self.status_path.write_text(
+            json.dumps(
+                {
+                    "finished_at": finished_at,
+                    "skipped": skipped,
+                    "results": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def test_completed_today_by_beijing_time(self) -> None:
+        import daily_refresh
+
+        today = daily_refresh.beijing_today()
+        self.write_status(f"{today.isoformat()}T08:00:00+00:00")
+        self.assertTrue(daily_refresh.daily_refresh_completed_on(today))
+        self.assertFalse(
+            daily_refresh.daily_refresh_completed_on(
+                date.fromordinal(today.toordinal() - 1)
+            )
+        )
+
+    def test_skipped_status_does_not_count_as_completed(self) -> None:
+        import daily_refresh
+
+        today = daily_refresh.beijing_today()
+        self.write_status(f"{today.isoformat()}T08:00:00+00:00", skipped=True)
+        self.assertFalse(daily_refresh.daily_refresh_completed_on(today))
+
+    def test_missing_or_invalid_status_does_not_count_as_completed(self) -> None:
+        import daily_refresh
+
+        today = daily_refresh.beijing_today()
+        self.assertFalse(daily_refresh.daily_refresh_completed_on(today))
+        self.status_path.write_text("not json", encoding="utf-8")
+        self.assertFalse(daily_refresh.daily_refresh_completed_on(today))
 
 
 if __name__ == "__main__":

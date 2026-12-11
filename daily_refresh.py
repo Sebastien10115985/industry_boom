@@ -10,18 +10,23 @@
 默认跳过周六、周日；法定节假日由各数据源更新函数按“无新数据”处理。
 逐源校验缓存是否已到应有周期，只对陈旧数据调用既有更新函数；单个源失败不影响其它源。
 结果写入 data/daily_refresh_status.json，便于页面或人工核对。
+若配置 DINGTALK_WEBHOOKS 或 WECOM_WEBHOOKS，底部放量命中时向已配置的钉钉群和企业微信群各推送一条消息。
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
-from datetime import date, datetime, timezone
+import uuid
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import pandas as pd
+import requests
 
 PROJECT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_DIR))
@@ -48,6 +53,8 @@ from regime_provider import compute_or_cached_report, load_cached_report  # noqa
 from wechat_export import daily_cache_status, monthly_cache_status, refresh_stale_sources  # noqa: E402
 
 STATUS_PATH = PROJECT_DIR / "data" / "daily_refresh_status.json"
+WEBHOOK_CONFIG_PATH = PROJECT_DIR / "data" / "notify_webhooks.json"
+BEIJING_TZ = timezone(timedelta(hours=8))
 
 # 消息催化页实际展示的日线标的；与 app.py 的 CATALYST_SCORE_GROUPS 保持一致
 CATALYST_SYMBOLS: tuple[dict[str, str], ...] = (
@@ -70,6 +77,25 @@ CATALYST_SYMBOLS: tuple[dict[str, str], ...] = (
 WATCHLIST_TOP_N = 20
 WATCHLIST_MIN_COVERAGE = 0.60
 
+# 群机器人通知配置：钉钉使用关键词安全方式，企业微信使用 Webhook 自带 key
+# 多个群用逗号、分号或换行分隔；敏感信息只通过环境变量提供，不入库
+NOTIFY_ENABLED_ENV = "NOTIFY_ENABLED"
+NOTIFY_MAX_ITEMS_ENV = "NOTIFY_MAX_ITEMS"
+DINGTALK_ENABLED_ENV = "DINGTALK_ENABLED"
+DINGTALK_WEBHOOK_ENV = "DINGTALK_WEBHOOK"
+DINGTALK_WEBHOOKS_ENV = "DINGTALK_WEBHOOKS"
+DINGTALK_KEYWORD_ENV = "DINGTALK_KEYWORD"
+DINGTALK_MAX_ITEMS_ENV = "DINGTALK_MAX_ITEMS"
+WECOM_ENABLED_ENV = "WECOM_ENABLED"
+WECOM_WEBHOOKS_ENV = "WECOM_WEBHOOKS"
+DEFAULT_DINGTALK_KEYWORD = "底部放量标的"
+DEFAULT_NOTIFY_MAX_ITEMS = 20
+WEBHOOK_KIND_LABELS = {
+    "dingtalk": "钉钉群机器人",
+    "wecom": "企业微信群机器人",
+    "serverchan": "Server酱",
+}
+
 
 def _write_status(results: list[dict[str, str]], started_at: str, skipped: bool = False) -> None:
     payload: dict[str, Any] = {
@@ -80,6 +106,34 @@ def _write_status(results: list[dict[str, str]], started_at: str, skipped: bool 
     }
     STATUS_PATH.parent.mkdir(parents=True, exist_ok=True)
     STATUS_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def beijing_today() -> date:
+    """返回北京时间当天日期；北京无夏令时，固定 UTC+8。"""
+    return datetime.now(BEIJING_TZ).date()
+
+
+def daily_refresh_completed_on(day: date | None = None) -> bool:
+    """判断指定北京时间日期是否已有一次成功完成的日刷新记录。"""
+    target = day or beijing_today()
+    if not STATUS_PATH.exists():
+        return False
+    try:
+        payload = json.loads(STATUS_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    if not isinstance(payload, dict) or payload.get("skipped"):
+        return False
+    finished = str(payload.get("finished_at") or "").strip()
+    if not finished:
+        return False
+    try:
+        stamp = datetime.fromisoformat(finished)
+    except ValueError:
+        return False
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return stamp.astimezone(BEIJING_TZ).date() == target
 
 
 def _build_bottom_volume_source() -> pd.DataFrame:
@@ -106,6 +160,340 @@ def _build_bottom_volume_source() -> pd.DataFrame:
     return ranking[ranking["in_watchlist"]].copy()
 
 
+def _env_flag(name: str, default: bool = True) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return max(1, int(raw.strip()))
+    except ValueError:
+        return default
+
+
+def _split_webhooks(value: str) -> list[str]:
+    result: list[str] = []
+    for part in value.replace("\n", ",").replace(";", ",").split(","):
+        item = part.strip()
+        if item and item not in result:
+            result.append(item)
+    return result
+
+
+def classify_webhook(url: str) -> str:
+    value = str(url or "").strip().lower()
+    parsed = urlparse(value)
+    host = parsed.hostname or ""
+    path = parsed.path or ""
+    if host == "oapi.dingtalk.com" and path.startswith("/robot/send"):
+        return "dingtalk"
+    if host == "qyapi.weixin.qq.com" and path.startswith("/cgi-bin/webhook/send"):
+        return "wecom"
+    if host in {"sctapi.ftqq.com", "sc.ftqq.com"} and path.endswith(".send"):
+        return "serverchan"
+    if host.endswith(".push.ft07.com") and path.endswith(".send"):
+        return "serverchan"
+    return "unknown"
+
+
+def mask_webhook(url: str) -> str:
+    text = str(url or "")
+    if "access_token=" in text:
+        return text.split("access_token=", 1)[0] + "access_token=***"
+    if "key=" in text:
+        return text.split("key=", 1)[0] + "key=***"
+    if text.endswith(".send") or ".send?" in text:
+        head, _, _ = text.rpartition("/")
+        return f"{head}/***.send"
+    return text if len(text) <= 40 else f"{text[:40]}..."
+
+
+def _load_webhook_store() -> dict[str, Any]:
+    if not WEBHOOK_CONFIG_PATH.exists():
+        return {"version": 1, "configs": []}
+    try:
+        payload = json.loads(WEBHOOK_CONFIG_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {"version": 1, "configs": []}
+    raw_configs = payload.get("configs") if isinstance(payload, dict) else None
+    if not isinstance(raw_configs, list):
+        return {"version": 1, "configs": []}
+    configs: list[dict[str, Any]] = []
+    for item in raw_configs:
+        if not isinstance(item, dict):
+            continue
+        webhook = str(item.get("webhook") or "").strip()
+        kind = str(item.get("kind") or classify_webhook(webhook))
+        if not webhook or kind not in WEBHOOK_KIND_LABELS:
+            continue
+        configs.append(
+            {
+                "id": str(item.get("id") or uuid.uuid4().hex[:12]),
+                "owner": str(item.get("owner") or ""),
+                "kind": kind,
+                "webhook": webhook,
+                "keyword": str(item.get("keyword") or DEFAULT_DINGTALK_KEYWORD),
+                "enabled": bool(item.get("enabled", True)),
+                "note": str(item.get("note") or ""),
+                "created_at": str(item.get("created_at") or ""),
+            }
+        )
+    return {"version": 1, "configs": configs}
+
+
+def _save_webhook_store(store: dict[str, Any]) -> None:
+    WEBHOOK_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    WEBHOOK_CONFIG_PATH.write_text(
+        json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def list_webhook_configs(owner: str | None = None, *, is_admin: bool = False) -> list[dict[str, Any]]:
+    configs = _load_webhook_store()["configs"]
+    if is_admin:
+        return configs
+    if not owner:
+        return []
+    return [item for item in configs if item["owner"] == owner]
+
+
+def add_webhook_config(
+    owner: str, webhook_url: str, *, note: str = ""
+) -> dict[str, Any]:
+    owner = str(owner or "").strip()
+    if not owner:
+        raise ValueError("未识别用户身份，请刷新页面后重试。")
+    url = str(webhook_url or "").strip()
+    kind = classify_webhook(url)
+    if kind not in WEBHOOK_KIND_LABELS:
+        raise ValueError("请输入有效的 Server酱、企业微信或钉钉机器人 Webhook URL。")
+    store = _load_webhook_store()
+    if any(item["webhook"] == url for item in store["configs"]):
+        raise ValueError("该 Webhook 已配置。")
+    record = {
+        "id": uuid.uuid4().hex[:12],
+        "owner": owner,
+        "kind": kind,
+        "webhook": url,
+        "keyword": DEFAULT_DINGTALK_KEYWORD,
+        "enabled": True,
+        "note": str(note or "").strip(),
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    store["configs"].append(record)
+    _save_webhook_store(store)
+    return record
+
+
+def delete_webhook_config(
+    config_id: str, owner: str | None = None, *, is_admin: bool = False
+) -> bool:
+    store = _load_webhook_store()
+    kept: list[dict[str, Any]] = []
+    deleted = False
+    for item in store["configs"]:
+        if item["id"] == config_id and (is_admin or item["owner"] == owner):
+            deleted = True
+            continue
+        kept.append(item)
+    if deleted:
+        store["configs"] = kept
+        _save_webhook_store(store)
+    return deleted
+
+
+def _notification_targets() -> list[dict[str, Any]]:
+    """读取全部群机器人目标；钉钉与企业微信均支持多个 Webhook。"""
+    if not _env_flag(NOTIFY_ENABLED_ENV, True):
+        return []
+    max_items = _env_int(
+        NOTIFY_MAX_ITEMS_ENV, _env_int(DINGTALK_MAX_ITEMS_ENV, DEFAULT_NOTIFY_MAX_ITEMS)
+    )
+    keyword = (
+        os.getenv(DINGTALK_KEYWORD_ENV, DEFAULT_DINGTALK_KEYWORD).strip()
+        or DEFAULT_DINGTALK_KEYWORD
+    )
+    targets: list[dict[str, Any]] = []
+    if _env_flag(DINGTALK_ENABLED_ENV, True):
+        dingtalk_webhooks = _split_webhooks(
+            os.getenv(DINGTALK_WEBHOOKS_ENV, "") or os.getenv(DINGTALK_WEBHOOK_ENV, "")
+        )
+        targets.extend(
+            {
+                "kind": "dingtalk",
+                "webhook": webhook,
+                "keyword": keyword,
+                "max_items": max_items,
+            }
+            for webhook in dingtalk_webhooks
+        )
+    if _env_flag(WECOM_ENABLED_ENV, True):
+        targets.extend(
+            {
+                "kind": "wecom",
+                "webhook": webhook,
+                "keyword": keyword,
+                "max_items": max_items,
+            }
+            for webhook in _split_webhooks(os.getenv(WECOM_WEBHOOKS_ENV, ""))
+        )
+    seen = {str(target["webhook"]) for target in targets}
+    for record in _load_webhook_store()["configs"]:
+        webhook = str(record["webhook"])
+        if not record.get("enabled", True) or webhook in seen:
+            continue
+        targets.append(
+            {
+                "kind": record["kind"],
+                "webhook": webhook,
+                "keyword": str(record.get("keyword") or DEFAULT_DINGTALK_KEYWORD),
+                "max_items": max_items,
+            }
+        )
+        seen.add(webhook)
+    return targets
+
+
+def build_bottom_volume_message(
+    pool: pd.DataFrame,
+    as_of: date,
+    *,
+    scanned: int,
+    keyword: str = DEFAULT_DINGTALK_KEYWORD,
+    max_items: int = DEFAULT_NOTIFY_MAX_ITEMS,
+) -> str:
+    """把命中标的拼成一条 markdown 消息，标题保留机器人配置的关键词。"""
+    title = keyword or DEFAULT_DINGTALK_KEYWORD
+    lines = [
+        f"### {title}｜{as_of.isoformat()}",
+        "",
+        f"底部放量标的：命中 {len(pool)} 只（扫描 {scanned} 只）。",
+        "",
+    ]
+    for _, row in pool.head(max_items).iterrows():
+        code = str(row.get("证券代码", "") or "").strip()
+        name = str(row.get("公司名称", "") or "").strip()
+        parts: list[str] = []
+        score = row.get("综合得分")
+        if pd.notna(score):
+            parts.append(f"综合得分 {float(score):.2f}")
+        days = row.get("连续放量天数")
+        if pd.notna(days):
+            parts.append(f"连续放量 {int(days)} 日")
+        quantile = row.get("250日价格分位")
+        if pd.notna(quantile):
+            parts.append(f"250日价格分位 {float(quantile):.1%}")
+        detail = "｜".join(parts)
+        lines.append(f"- {code} {name}" + (f"｜{detail}" if detail else ""))
+    if len(pool) > max_items:
+        lines.extend(
+            [
+                "",
+                f"仅展示前 {max_items} 只，完整结果见 data/catalyst/bottom_volume_pool.json。",
+            ]
+        )
+    return "\n".join(lines)
+
+
+def build_bottom_volume_text(
+    pool: pd.DataFrame,
+    as_of: date,
+    *,
+    scanned: int,
+    keyword: str = DEFAULT_DINGTALK_KEYWORD,
+    max_items: int = DEFAULT_NOTIFY_MAX_ITEMS,
+) -> str:
+    """企业微信文本消息：去掉 markdown 标题符号，其余口径与钉钉一致。"""
+    return build_bottom_volume_message(
+        pool,
+        as_of,
+        scanned=scanned,
+        keyword=keyword,
+        max_items=max_items,
+    ).replace("### ", "", 1)
+
+
+def _post_notification(
+    target: dict[str, Any], payload: dict[str, Any], *, form: bool = False
+) -> bool:
+    webhook = str(target["webhook"])
+    try:
+        body_kwargs = {"data" if form else "json": payload}
+        response = requests.post(webhook, timeout=10, **body_kwargs)
+        response.raise_for_status()
+        body = response.json() if response.content else {}
+        code = body.get("errcode", body.get("code")) if isinstance(body, dict) else None
+        if code not in (0, None):
+            message = body.get("errmsg") or body.get("message") or ""
+            print(f"[{target['kind']}推送失败] errcode={code} errmsg={message}")
+            return False
+    except Exception as exc:
+        detail = str(exc).replace(webhook, "***")
+        print(f"[{target['kind']}推送失败] {type(exc).__name__}: {detail}")
+        return False
+    return True
+
+
+def notify_bottom_volume(pool: pd.DataFrame, as_of: date, scanned: int) -> bool:
+    """命中标的时向所有已配置群各发一条消息；失败不影响其它群和日任务。"""
+    if pool.empty:
+        return False
+    targets = _notification_targets()
+    if not targets:
+        return False
+    sent_any = False
+    for target in targets:
+        kind = target["kind"]
+        keyword = str(target["keyword"])
+        if kind == "dingtalk":
+            payload: dict[str, Any] = {
+                "msgtype": "markdown",
+                "markdown": {
+                    "title": f"底部放量标的｜{as_of.isoformat()}",
+                    "text": build_bottom_volume_message(
+                        pool,
+                        as_of,
+                        scanned=scanned,
+                        keyword=keyword,
+                        max_items=target["max_items"],
+                    ),
+                },
+            }
+        elif kind == "wecom":
+            payload = {
+                "msgtype": "text",
+                "text": {
+                    "content": build_bottom_volume_text(
+                        pool,
+                        as_of,
+                        scanned=scanned,
+                        keyword=keyword,
+                        max_items=target["max_items"],
+                    )
+                },
+            }
+        else:
+            payload = {
+                "title": f"底部放量标的｜{as_of.isoformat()}",
+                "desp": build_bottom_volume_message(
+                    pool,
+                    as_of,
+                    scanned=scanned,
+                    keyword=keyword,
+                    max_items=target["max_items"],
+                ),
+            }
+        if _post_notification(target, payload, form=(kind == "serverchan")):
+            sent_any = True
+    return sent_any
+
+
 def refresh_bottom_volume(today: date) -> None:
     """复用已缓存的候选池刷新日线并扫描；仅首次运行时重建观察库排名。"""
     cached = load_bottom_volume_cache()
@@ -128,6 +516,7 @@ def refresh_bottom_volume(today: date) -> None:
         as_of=today.isoformat(),
         universe=source,
     )
+    notify_bottom_volume(pool, today, len(source))
 
 
 def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:

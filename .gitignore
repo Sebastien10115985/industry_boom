@@ -58,6 +58,8 @@ data/export/wechat/
 # 密钥、环境变量（不要上传Wind token、账号密码）
 .env
 *.secret
+# 用户配置的机器人 Webhook（含推送密钥，不入库）
+data/notify_webhooks.json
 
 # ===== IDE编辑器文件（可选） =====
 # VSCode

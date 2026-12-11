@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import shutil
 from datetime import date, timedelta
 from html import escape as html_escape
 from pathlib import Path
@@ -392,6 +393,13 @@ _HTML_H3_STYLE = (
     "border-left:3px solid #60a5fa;color:#1f2937;"
 )
 _HTML_P_STYLE = "margin:10px 0;font-size:15px;word-break:break-word;"
+_HTML_DISCLAIMER_STYLE = (
+    "margin:12px 0;padding:8px 12px;background:#fff8e6;"
+    "border-left:4px solid #f59e0b;border-radius:6px;"
+    "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',"
+    "'Microsoft YaHei',Arial,sans-serif;"
+    "font-size:12px;font-weight:700;line-height:1.6;color:#7a4d00;"
+)
 _HTML_IMG_STYLE = "display:block;max-width:100%;height:auto;margin:14px 0;"
 _HTML_TABLE_STYLE = "width:100%;border-collapse:collapse;margin:12px 0;font-size:13px;"
 _HTML_TH_STYLE = (
@@ -444,9 +452,10 @@ def export_blocks(
 ) -> dict[str, Any]:
     """按块导出 Markdown、PNG 与自包含 HTML。
 
-    block.kind 支持：heading / text / image / table。
+    block.kind 支持：heading / text / disclaimer / image / raw_image / table。
     heading 块可用 ``level`` 指定层级（2 为章节，3 为子章节，默认 2）。
-    image 块需提供 ``name`` 与 ``chart``，table 块需提供 ``frame``。
+    image 块需提供 ``name`` 与 ``chart``，raw_image 块需提供 ``name`` 与本地 PNG ``path``，
+    table 块需提供 ``frame``。
     ``subdir`` 用于按日期归档；Markdown、PNG 与 HTML 均写入该子目录。
     HTML 与 Markdown 同名（扩展名 .html），图片用 Base64 data URI 内嵌。
     """
@@ -496,6 +505,12 @@ def export_blocks(
                 content = str(block.get("content", ""))
                 lines.append(content)
                 html_parts.append(f'<p style="{_HTML_P_STYLE}">{_html_text(content)}</p>')
+            elif kind == "disclaimer":
+                content = str(block.get("content", ""))
+                lines.append(f"**{content}**")
+                html_parts.append(
+                    f'<div style="{_HTML_DISCLAIMER_STYLE}">{html_escape(content)}</div>'
+                )
             elif kind == "image":
                 name = str(block.get("name", "未命名"))
                 chart = block.get("chart")
@@ -505,6 +520,20 @@ def export_blocks(
                 chart.save(str(target / filename), format="png", scale=2)
                 encoded = base64.b64encode((target / filename).read_bytes()).decode("ascii")
                 lines.append(f"![{name}]({filename})")
+                html_parts.append(
+                    f'<img src="data:image/png;base64,{encoded}" '
+                    f'alt="{html_escape(name)}" style="{_HTML_IMG_STYLE}">'
+                )
+                images.append(filename)
+            elif kind == "raw_image":
+                name = str(block.get("name", "未命名"))
+                source = Path(str(block.get("path") or ""))
+                if not source.exists():
+                    continue
+                filename = f"{safe_filename(name)}.png"
+                shutil.copyfile(source, target / filename)
+                lines.append(f"![{name}]({filename})")
+                encoded = base64.b64encode((target / filename).read_bytes()).decode("ascii")
                 html_parts.append(
                     f'<img src="data:image/png;base64,{encoded}" '
                     f'alt="{html_escape(name)}" style="{_HTML_IMG_STYLE}">'

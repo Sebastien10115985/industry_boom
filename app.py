@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
+import os
 from datetime import date
 from html import escape
 from io import BytesIO
@@ -142,6 +144,16 @@ from prosperity import (
     top_companies_for_industry_ids,
 )
 from admin_auth import verify_admin_key
+from daily_refresh import (
+    DEFAULT_DINGTALK_KEYWORD,
+    WEBHOOK_KIND_LABELS,
+    add_webhook_config,
+    beijing_today,
+    daily_refresh_completed_on,
+    delete_webhook_config,
+    list_webhook_configs,
+    mask_webhook,
+)
 from wechat_export import (
     BOTTOM_VOLUME_NOTE,
     COMMODITY_SCORE_NOTE,
@@ -362,6 +374,57 @@ def _reset_tab_model_weights(sector_title: str, models: list[str]) -> None:
     for model in models:
         for metric, (weight, _) in MODEL_SPECS[str(model)].metrics.items():
             st.session_state[_model_weight_key(sector_title, str(model), metric)] = float(weight)
+
+
+def _configured_daily_refresh_token() -> str:
+    token = os.getenv("DAILY_REFRESH_TOKEN", "").strip()
+    if token:
+        return token
+    try:
+        return str(st.secrets.get("DAILY_REFRESH_TOKEN", "") or "").strip()
+    except Exception:
+        return ""
+
+
+def _consume_daily_refresh_request() -> bool:
+    """带密钥 URL 触发日任务；普通访问直接放行。"""
+    provided = str(st.query_params.get("daily_token", "") or "").strip()
+    if not provided:
+        return False
+    expected = _configured_daily_refresh_token()
+    if not expected or not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
+        st.error("每日刷新令牌无效。")
+        st.stop()
+        return True
+
+    force = str(st.query_params.get("force", "") or "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    if daily_refresh_completed_on(beijing_today()) and not force:
+        st.write(f"北京时间 {beijing_today().isoformat()} 的日刷新已完成，跳过重复触发。")
+        st.stop()
+        return True
+
+    try:
+        from daily_refresh import main as daily_refresh_main
+
+        result = daily_refresh_main(force=force)
+    except Exception as exc:
+        st.error(f"每日刷新执行失败：{exc}")
+        st.stop()
+        return True
+
+    if result == 0:
+        st.success("每日刷新已完成。")
+    else:
+        st.warning("每日刷新已完成，但部分数据源失败，请查看 data/daily_refresh_status.json。")
+    st.stop()
+    return True
+
+
+_consume_daily_refresh_request()
 
 
 def _latest_data_date() -> str:
@@ -691,8 +754,9 @@ with _ad_col:
     if WECHAT_QR_PATH.exists():
         with st.container(key="ad_card", border=True):
             st.markdown(
-                '<div style="text-align:center;font-size:13px;font-weight:700;color:#475569;line-height:1.5;white-space:nowrap;">'
-                "广告招租，请联系开发者</div>",
+                '<div style="text-align:center;font-size:12px;font-weight:700;color:#475569;line-height:1.45;">'
+                "广告位招租；面向小微企业，<br>"
+                "承接软件开发，信息技术咨询。</div>",
                 unsafe_allow_html=True,
             )
             qr_data = base64.b64encode(WECHAT_QR_PATH.read_bytes()).decode("ascii")
@@ -701,6 +765,11 @@ with _ad_col:
                 f'<img src="data:image/png;base64,{qr_data}" '
                 'style="width:132px;max-width:100%;display:block;border-radius:8px;border:1px solid #dcdfe4;">'
                 "</div>",
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                '<div style="text-align:center;font-size:12px;font-weight:700;color:#475569;line-height:1.4;margin-top:4px;">'
+                "请联系开发者。</div>",
                 unsafe_allow_html=True,
             )
 
@@ -2101,6 +2170,65 @@ def _scan_bottom_volume_pool(
     )
 
 
+@st.dialog("机器人推送配置")
+def _notify_config_dialog(owner_id: str, is_admin: bool) -> None:
+    st.write("配置 Server酱 / 企业微信 / 钉钉机器人 Webhook，获取每日通知。")
+    st.text_input(
+        "推送关键词",
+        value=DEFAULT_DINGTALK_KEYWORD,
+        disabled=True,
+        help="系统固定关键词，不可修改；推送消息始终包含该词。",
+    )
+    with st.form("notify_webhook_form", clear_on_submit=True):
+        webhook_url = st.text_input("Webhook URL", placeholder="https://...")
+        note = st.text_input("备注（可选）", placeholder="例如：手机微信 / 投资群")
+        if st.form_submit_button("保存配置", type="primary", width="stretch"):
+            try:
+                add_webhook_config(owner_id, webhook_url, note=note)
+            except ValueError as exc:
+                st.error(str(exc))
+            else:
+                st.success("已保存，日任务命中底部放量标的时会自动推送。")
+                st.rerun()
+
+    st.caption("我的配置")
+    my_configs = list_webhook_configs(owner_id)
+    if not my_configs:
+        st.caption("暂无配置。")
+    for item in my_configs:
+        cols = st.columns([5, 2, 1])
+        label = WEBHOOK_KIND_LABELS.get(item["kind"], item["kind"])
+        cols[0].markdown(f"**{escape(label)}** · {escape(item['note'] or '无备注')}")
+        cols[1].caption(escape(mask_webhook(item["webhook"])))
+        if cols[2].button("删除", key=f"del_notify_mine_{item['id']}"):
+            delete_webhook_config(item["id"], owner_id)
+            st.rerun()
+
+    if is_admin:
+        st.divider()
+        all_configs = list_webhook_configs(is_admin=True)
+        st.caption(f"管理员：全部配置（{len(all_configs)}）")
+        for item in all_configs:
+            cols = st.columns([3, 5, 1])
+            label = WEBHOOK_KIND_LABELS.get(item["kind"], item["kind"])
+            cols[0].markdown(f"**{escape(label)}** · {escape(item['owner'])}")
+            cols[1].code(item["webhook"], language="text")
+            if cols[2].button("删除", key=f"del_notify_admin_{item['id']}"):
+                delete_webhook_config(item["id"], is_admin=True)
+                st.rerun()
+
+    st.divider()
+    st.markdown(
+        """
+**说明**
+
+- Server酱：登录 `sct.ftqq.com`，复制 SendKey，Webhook 形如 `https://sctapi.ftqq.com/<SendKey>.send`。
+- 企业微信：群聊右上角 → 消息推送/群机器人 → 添加，复制 `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...`。
+- 钉钉：群设置 → 智能群助手 → 添加机器人 → 自定义；安全设置选【自定义关键词】，关键词固定填写 `底部放量标的`。程序已按此关键词格式发送，无需改动。
+"""
+    )
+
+
 with watch_tab:
     st.info("当前使用巨潮资讯正式定期报告的本地提取缓存。")
     st.caption("观察库口径：命中行业排名，且综合得分严格大于 60。")
@@ -2153,7 +2281,11 @@ with watch_tab:
             f"上次查询：{date_label} 生成，扫描 {bottom_cache['scanned']} 只；"
             "点击上方按钮可即时重扫。"
         )
-    if st.button("底部放量观察", key="bottom_volume_scan", width="stretch", type="primary"):
+    notify_owner_id = _visitor_hash() or st.session_state.setdefault(
+        "notify_owner_id", new_session_id()
+    )
+    scan_col, config_col = st.columns([3, 2], gap="small")
+    if scan_col.button("底部放量观察", key="bottom_volume_scan", width="stretch", type="primary"):
         scan_warnings: list[str] = []
         with st.spinner("正在扫描全量观察库并补齐个股日线…"):
             progress = st.progress(0.0)
@@ -2187,6 +2319,10 @@ with watch_tab:
             f"扫描完成：共 {len(bottom_volume_source)} 只，命中 {len(pool)} 只，"
             f"失败 {len(failed)} 只。"
         )
+    if config_col.button(
+        "机器人推送配置", key="notify_config_open", width="stretch", type="primary"
+    ):
+        _notify_config_dialog(notify_owner_id, is_admin)
 
     st.markdown("**底部放量观察标的池**")
     pool = st.session_state.get("bottom_volume_pool")
@@ -4490,9 +4626,9 @@ def _export_wechat_content() -> dict[str, Any]:
         if chart is not None:
             blocks.append({"kind": "image", "name": name, "chart": chart})
 
-    def add_table(title: str, frame: Any, *, max_rows: int = 60) -> None:
+    def add_table(title: str, frame: Any, *, max_rows: int = 60, level: int = 2) -> None:
         if frame is not None and not getattr(frame, "empty", False):
-            blocks.append({"kind": "heading", "title": title})
+            blocks.append({"kind": "heading", "title": title, "level": level})
             blocks.append({"kind": "table", "frame": frame, "max_rows": max_rows})
 
     # ---- 风险预警 ----
@@ -4655,7 +4791,9 @@ def _export_wechat_content() -> dict[str, Any]:
         }
     )
     add_table(
-        "景气排名表", prosperity_export_frame(globals().get("prosperity_rank_table"))
+        "景气排名表",
+        prosperity_export_frame(globals().get("prosperity_rank_table")),
+        level=3,
     )
     rank_frame = globals().get("prosperity_rank_table")
     top_frame = globals().get("top_table")
@@ -4706,7 +4844,7 @@ def _export_wechat_content() -> dict[str, Any]:
         add_image("单行业景气趋势", trend_combined)
 
     # ---- 底部放量观察 ----
-    blocks.append({"kind": "heading", "title": "底部放量观察"})
+    blocks.append({"kind": "heading", "title": "底部放量观察", "level": 3})
     blocks.append({"kind": "text", "content": BOTTOM_VOLUME_NOTE})
     cached = load_bottom_volume_cache()
     if cached is not None:
@@ -4719,7 +4857,9 @@ def _export_wechat_content() -> dict[str, Any]:
     if pool_frame.empty:
         blocks.append({"kind": "text", "content": "暂无底部起量标的可观察。"})
     else:
-        add_table("底部放量观察标的池", pool_frame, max_rows=len(pool_frame))
+        add_table(
+            "底部放量观察标的池", pool_frame, max_rows=len(pool_frame), level=3
+        )
 
     # ---- 海关数据 ----
     blocks.append({"kind": "heading", "title": "海关数据"})
@@ -4789,9 +4929,27 @@ def _export_wechat_content() -> dict[str, Any]:
     blocks.append({"kind": "heading", "title": "公网地址"})
     blocks.append({"kind": "text", "content": PUBLIC_URL_TEXT.replace("\n", "  \n")})
 
+    # ---- 广告与开发者二维码 ----
+    blocks.append(
+        {
+            "kind": "text",
+            "content": "面向小微企业，承接软件开发、信息技术咨询服务，请留言或联系：",
+        }
+    )
+    if WECHAT_QR_PATH.exists():
+        blocks.append(
+            {
+                "kind": "raw_image",
+                "name": "开发者微信二维码",
+                "path": str(WECHAT_QR_PATH),
+            }
+        )
+
     # ---- 免责声明 ----
     blocks.append({"kind": "heading", "title": "免责声明"})
-    blocks.append({"kind": "text", "content": DISCLAIMER_TEXT.replace("\n", "  \n")})
+    blocks.append(
+        {"kind": "disclaimer", "content": "".join(DISCLAIMER_TEXT.splitlines())}
+    )
 
     export_day = date.today()
     return export_wechat_blocks(

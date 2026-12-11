@@ -838,11 +838,13 @@ PDF 文本读取依赖 `pypdf`，科目定位、附注编号剔除、数字清�
 
 **功能**
 
-收盘后逐源检查缓存新鲜度，仅更新陈旧数据源，并写出刷新状态文件。底部放量观察也纳入该任务，扫描全部观察库标的后写出结果缓存。
+收盘后逐源检查缓存新鲜度，仅更新陈旧数据源，并写出刷新状态文件。底部放量观察也纳入该任务，扫描全部观察库标的后写出结果缓存；命中标的且配置群机器人时，向每个已配置的 Server酱、企业微信群和钉钉群各推送一条消息。
 
 **逻辑说明**
 
-默认周末跳过，可用强制参数执行。日频数据按是否覆盖上一工作日判断，月频数据按发布日推算应覆盖月份。每个数据源的结果分为当前、已更新、更新后仍陈旧和失败四类。单源失败不影响其它源，状态写入 `data/daily_refresh_status.json`。底部放量扫描复用缓存中的候选池清单，只刷新个股日线并重跑筛选；候选池仅在缓存缺失时按财报排名重建一次。结果与候选池清单写入 `data/catalyst/bottom_volume_pool.json`，页面打开时按 `as_of` 标注上次查询日期并直接读回表格，公众号导出也读回该缓存；用户手动重扫与日任务均全量替换该文件。
+默认周末跳过，可用强制参数执行。日频数据按是否覆盖上一工作日判断，月频数据按发布日推算应覆盖月份。每个数据源的结果分为当前、已更新、更新后仍陈旧和失败四类。单源失败不影响其它源，状态写入 `data/daily_refresh_status.json`。底部放量扫描复用缓存中的候选池清单，只刷新个股日线并重跑筛选；候选池仅在缓存缺失时按财报排名重建一次。结果与候选池清单写入 `data/catalyst/bottom_volume_pool.json`，页面打开时按 `as_of` 标注上次查询日期并直接读回表格，公众号导出也读回该缓存；用户手动重扫与日任务均全量替换该文件。通知层读取 `NOTIFY_ENABLED`、`DINGTALK_WEBHOOKS`（兼容旧变量 `DINGTALK_WEBHOOK`，多个地址用逗号、分号或换行分隔）、`DINGTALK_KEYWORD`（默认「底部放量标的」）、`WECOM_WEBHOOKS`（同样支持多个地址）与 `NOTIFY_MAX_ITEMS`（默认 20）环境变量。钉钉用 markdown 消息，企业微信用 text 消息，Server酱用表单参数 `title`/`desp`，每个目标各发一条；未配置地址或未命中时不推送，单个目标推送失败只打印日志，不影响其它目标和刷新状态。页面「底部放量观察」按钮旁提供「机器人推送配置」弹窗，用户可提交自己的 Webhook，归属按访客指纹区分，普通用户只能查看/删除自己的配置，管理员可查看/删除全部配置。配置写入 `data/notify_webhooks.json`（含推送密钥，已在 `.gitignore` 中排除，不入库）；日任务合并环境变量配置与该文件中的配置，按 URL 去重后推送。关键词固定为「底部放量标的」，页面只展示不可修改。
+
+云端定时触发通过带密钥 URL 实现：`app.py` 启动阶段检查查询参数 `daily_token`，与环境变量 `DAILY_REFRESH_TOKEN` 或 Streamlit Secrets 中的同名值一致时才调用 `daily_refresh.main()`；令牌不匹配直接终止页面渲染。北京时间当天已有成功状态记录时跳过重复触发，带 `force=1` 可强制刷新并忽略周末判断。GitHub Actions 工作流 `.github/workflows/daily-refresh.yml` 在 UTC 08:00（北京时间 16:00）访问该 URL；仓库至少需配置变量 `APP_URL_STREAMLIT` / `APP_URL_MODELSCOPE` 与共享 Secret `DAILY_REFRESH_TOKEN`，共享 Secret 的值需与两个应用各自配置的 `DAILY_REFRESH_TOKEN` 一致；也可额外配置 Secret `DAILY_REFRESH_TOKEN_STREAMLIT` / `DAILY_REFRESH_TOKEN_MODELSCOPE`，配置后对应部署优先生效（也兼容旧的单组 `APP_URL` 与 `DAILY_REFRESH_TOKEN`）。APP_URL 只填部署根地址，不带令牌；令牌由工作流在请求时以 `daily_token` 查询参数追加，不要写入源码、APP_URL 或提交到仓库。Streamlit.io 与 ModelScope 上的应用各自配置环境变量 `DAILY_REFRESH_TOKEN`（Streamlit.io 也可写入 Secrets）。
 
 #### 3.14.2 `wechat_export.py` 内容导出模块
 

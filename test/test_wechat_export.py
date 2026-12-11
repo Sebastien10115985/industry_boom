@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import base64
 import tempfile
 import unittest
 from datetime import date
@@ -251,6 +252,32 @@ class WechatExportTests(unittest.TestCase):
             self.assertIn("data:image/png;base64,", html)
             self.assertIn('alt="历史综合分曲线"', html)
 
+    def test_export_blocks_copies_raw_image(self):
+        png_bytes = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=="
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            source_dir = Path(directory) / "source"
+            source_dir.mkdir()
+            source = source_dir / "qr.png"
+            source.write_bytes(png_bytes)
+            result = wechat_export.export_blocks(
+                [
+                    {
+                        "kind": "raw_image",
+                        "name": "开发者微信二维码",
+                        "path": str(source),
+                    }
+                ],
+                output_dir=directory,
+            )
+            content = Path(result["markdown"]).read_text(encoding="utf-8")
+            html = Path(result["html"]).read_text(encoding="utf-8")
+            self.assertTrue((Path(directory) / "开发者微信二维码.png").exists())
+            self.assertIn("![开发者微信二维码](开发者微信二维码.png)", content)
+            self.assertIn('alt="开发者微信二维码"', html)
+            self.assertEqual(result["images"], ["开发者微信二维码.png"])
+
     def test_export_blocks_renders_subheadings(self):
         blocks = [
             {"kind": "heading", "title": "流动性分析"},
@@ -266,6 +293,21 @@ class WechatExportTests(unittest.TestCase):
             html = Path(result["html"]).read_text(encoding="utf-8")
             self.assertIn("流动性分析</h2>", html)
             self.assertIn("成分参数及权重</h3>", html)
+
+    def test_export_blocks_styles_disclaimer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = wechat_export.export_blocks(
+                [{"kind": "disclaimer", "content": "免责声明内容"}],
+                output_dir=directory,
+                markdown_name="disclaimer.md",
+            )
+            content = Path(result["markdown"]).read_text(encoding="utf-8")
+            html = Path(result["html"]).read_text(encoding="utf-8")
+            self.assertIn("**免责声明内容**", content)
+            self.assertIn("background:#fff8e6", html)
+            self.assertIn("font-size:12px", html)
+            self.assertIn("font-weight:700", html)
+            self.assertIn("免责声明内容</div>", html)
 
     def test_export_blocks_removes_stale_html_and_png(self):
         with tempfile.TemporaryDirectory() as directory:
