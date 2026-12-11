@@ -4436,13 +4436,14 @@ def _export_wechat_content() -> dict[str, Any]:
 
     # ---- 风险预警 ----
     blocks.append({"kind": "heading", "title": "风险预警"})
+    regime_score = globals().get("regime_value")
+    regime_state = str(globals().get("regime_state") or "")
+    regime_label = STATE_LABELS.get(regime_state, regime_state) or "样本不足"
+    regime_score_text = f"{float(regime_score):.0f}" if regime_score is not None else "—"
     blocks.append(
         {
             "kind": "text",
-            "content": (
-                "A股牛熊估算用上证50、沪深300、中证500、创业板指、科创50五个宽基指数的日线"
-                "计算综合分，并据此判定熊市/震荡市/牛市。"
-            ),
+            "content": f"A股牛熊估算，当前值为{regime_score_text}，属于{regime_label}。",
         }
     )
     add_image("牛熊游标卡尺", prepare_chart(globals().get("regime_chart"), width=900))
@@ -4568,19 +4569,16 @@ def _export_wechat_content() -> dict[str, Any]:
     )
 
     raw_charts = globals().get("liquidity_raw_charts") or []
-    export_charts = [
-        prepared
+    raw_export_items = [
+        (label, prepared)
         for label, chart in raw_charts
         if label != METRIC_LABELS["psl_balance_yoy"]
         if (prepared := prepare_chart(chart, width=900)) is not None
     ]
-    if export_charts:
-        raw_combined = (
-            export_charts[0]
-            if len(export_charts) == 1
-            else alt.vconcat(*export_charts).resolve_scale(y="independent")
-        )
-        add_image("原始指标走势", raw_combined)
+    if raw_export_items:
+        blocks.append({"kind": "heading", "title": "原始指标走势"})
+        for label, prepared in raw_export_items:
+            add_image(f"原始指标走势-{label}", prepared)
 
     # ---- 行业景气/详情 ----
     blocks.append({"kind": "heading", "title": "行业景气与详情"})
