@@ -247,6 +247,22 @@ class WechatExportTests(unittest.TestCase):
             self.assertIn("data:image/png;base64,", html)
             self.assertIn('alt="历史综合分曲线"', html)
 
+    def test_export_blocks_renders_subheadings(self):
+        blocks = [
+            {"kind": "heading", "title": "流动性分析"},
+            {"kind": "heading", "title": "成分参数及权重", "level": 3},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            result = wechat_export.export_blocks(
+                blocks, output_dir=directory, markdown_name="subheading.md"
+            )
+            content = Path(result["markdown"]).read_text(encoding="utf-8")
+            self.assertIn("## 流动性分析", content)
+            self.assertIn("### 成分参数及权重", content)
+            html = Path(result["html"]).read_text(encoding="utf-8")
+            self.assertIn("流动性分析</h2>", html)
+            self.assertIn("成分参数及权重</h3>", html)
+
     def test_export_blocks_removes_stale_html_and_png(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory)

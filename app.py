@@ -899,6 +899,11 @@ CUSTOMS_YOY_FOCUS_ITEMS: tuple[str, ...] = (
     "通用机械设备",
 )
 
+PSL_TOOL_NOTE = (
+    "PSL 是央行结构性中长期货币政策工具，用以支持国内重点领域固定资产投资。"
+    "目前科技创新和技术改造再贷款额度 1.4 万亿元；支农、支小再贷款 + 再贴现额度 4.85 万亿元。"
+)
+
 METRIC_CHART_NOTES: dict[str, str] = {
     "dr007": (
         "单位 %。银行间存款类机构 7 天回购利率（FDR007 定盘价），"
@@ -922,10 +927,12 @@ METRIC_CHART_NOTES: dict[str, str] = {
     "psl_balance": (
         "单位 亿元。PSL 抵押补充贷款期末余额：2025 年 5 月及以前为央行公告官方值，"
         "之后按月度净投放滚动推算并标注为推算值；长期流动性原始观察，暂不参与指数合成。"
+        + PSL_TOOL_NOTE
     ),
     "psl_net": (
         "单位 亿元。央行月度工具操作表中的 PSL 净投放，正数为净新增、负数为净偿还；"
         "长期流动性原始观察，暂不参与指数合成。"
+        + PSL_TOOL_NOTE
     ),
     "social_financing_stock": (
         "单位 万亿元。社会融资规模存量余额，衡量实体信用总量，"
@@ -2979,7 +2986,6 @@ with liquidity_tab:
                 )
                 chart_base = (
                     alt.Chart(raw_frame)
-                    .mark_line(color="#2563eb")
                     .encode(
                         x=alt.X("date:T", axis=x_axis),
                         y=alt.Y(
@@ -2994,10 +3000,31 @@ with liquidity_tab:
                     )
                 )
                 # 页面与公众号导出统一使用大图尺寸
-                metric_chart = chart_base.properties(height=520, width="container")
+                metric_chart = chart_base.mark_line(color="#2563eb").properties(
+                    height=520, width="container"
+                )
                 liquidity_raw_charts.append((METRIC_LABELS[metric_id], metric_chart))
                 st.altair_chart(metric_chart, width="stretch")
                 st.caption(METRIC_CHART_NOTES[metric_id])
+                if metric_id == "psl_net":
+                    bar_chart = (
+                        chart_base.mark_bar()
+                        .encode(
+                            color=alt.condition(
+                                alt.datum["数值"] >= 0,
+                                alt.value("#2563eb"),
+                                alt.value("#dc2626"),
+                            )
+                        )
+                        .properties(height=520, width="container")
+                    )
+                    bar_label = f"{METRIC_LABELS[metric_id]}（柱状图）"
+                    liquidity_raw_charts.append((bar_label, bar_chart))
+                    st.markdown(f"**{bar_label}**")
+                    st.altair_chart(bar_chart, width="stretch")
+                    st.caption(
+                        "同一数据改用柱状图呈现：蓝色为净投放，红色为净偿还，便于与折线图对比。"
+                    )
 
             st.divider()
             st.subheader("数据源留存")
@@ -4475,16 +4502,18 @@ def _export_wechat_content() -> dict[str, Any]:
                 ),
             }
         )
+    if_note_prefix = "沪深300股指期货日线图，印证牛熊状态。"
     if_daily_export = globals().get("if_daily")
-    if_note = IF_EXPORT_NOTE
+    if_note = if_note_prefix + IF_EXPORT_NOTE
     if if_daily_export is not None and not getattr(if_daily_export, "empty", False):
         if_dates = pd.to_datetime(
             if_daily_export.get("date"), format="%Y%m%d", errors="coerce"
         ).dropna()
         if not if_dates.empty:
             if_note = (
-                f"共 {len(if_daily_export)} 个交易日（"
-                f"{if_dates.min():%Y-%m-%d} ~ {if_dates.max():%Y-%m-%d}）。"
+                if_note_prefix
+                + f"共 {len(if_daily_export)} 个交易日（"
+                + f"{if_dates.min():%Y-%m-%d} ~ {if_dates.max():%Y-%m-%d}）。"
                 + IF_EXPORT_NOTE
             )
     blocks.append({"kind": "text", "content": if_note})
@@ -4563,7 +4592,7 @@ def _export_wechat_content() -> dict[str, Any]:
                 .properties(height=320, width=900)
             )
             add_image("流动性三条曲线", prepare_chart(liquidity_chart, width=900))
-    blocks.append({"kind": "heading", "title": "成分参数及权重"})
+    blocks.append({"kind": "heading", "title": "成分参数及权重", "level": 3})
     blocks.append(
         {"kind": "text", "content": format_weight_note(globals().get("liquidity_weight_table"))}
     )
@@ -4576,7 +4605,7 @@ def _export_wechat_content() -> dict[str, Any]:
         if (prepared := prepare_chart(chart, width=900)) is not None
     ]
     if raw_export_items:
-        blocks.append({"kind": "heading", "title": "原始指标走势"})
+        blocks.append({"kind": "heading", "title": "原始指标走势", "level": 3})
         for label, prepared in raw_export_items:
             add_image(f"原始指标走势-{label}", prepared)
 

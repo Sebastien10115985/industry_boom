@@ -36,7 +36,7 @@ COMMODITY_SCORE_SERIES = (
 )
 
 COMMODITY_SCORE_NOTE = (
-    "本节图片直把油、铜、金、银、碳酸锂的日线收盘价"
+    "本节图片把原油、铜、金、银、碳酸锂的日线收盘价"
     "在滚动窗口内换算为百分位 p，再线性映射为 score = 200p − 100，取值 −100~100；"
     "默认窗口 250 个交易日，参数按项目配置执行。分值表示价格相对自身历史区间的位置，"
     ">80 为深牛、>50 为牛、−50~50 为震荡、<−50 为熊、<−80 为深熊；"
@@ -387,6 +387,10 @@ _HTML_H2_STYLE = (
     "font-size:20px;line-height:1.4;margin:28px 0 12px;padding-left:10px;"
     "border-left:4px solid #2563eb;color:#111827;"
 )
+_HTML_H3_STYLE = (
+    "font-size:17px;line-height:1.4;margin:20px 0 8px;padding-left:8px;"
+    "border-left:3px solid #60a5fa;color:#1f2937;"
+)
 _HTML_P_STYLE = "margin:10px 0;font-size:15px;word-break:break-word;"
 _HTML_IMG_STYLE = "display:block;max-width:100%;height:auto;margin:14px 0;"
 _HTML_TABLE_STYLE = "width:100%;border-collapse:collapse;margin:12px 0;font-size:13px;"
@@ -441,6 +445,7 @@ def export_blocks(
     """按块导出 Markdown、PNG 与自包含 HTML。
 
     block.kind 支持：heading / text / image / table。
+    heading 块可用 ``level`` 指定层级（2 为章节，3 为子章节，默认 2）。
     image 块需提供 ``name`` 与 ``chart``，table 块需提供 ``frame``。
     ``subdir`` 用于按日期归档；Markdown、PNG 与 HTML 均写入该子目录。
     HTML 与 Markdown 同名（扩展名 .html），图片用 Base64 data URI 内嵌。
@@ -476,8 +481,17 @@ def export_blocks(
             kind = str(block.get("kind", ""))
             if kind == "heading":
                 heading = str(block.get("title", ""))
-                lines.append(f"## {heading}")
-                html_parts.append(f'<h2 style="{_HTML_H2_STYLE}">{html_escape(heading)}</h2>')
+                level = int(block.get("level", 2))
+                if level >= 3:
+                    lines.append(f"### {heading}")
+                    html_parts.append(
+                        f'<h3 style="{_HTML_H3_STYLE}">{html_escape(heading)}</h3>'
+                    )
+                else:
+                    lines.append(f"## {heading}")
+                    html_parts.append(
+                        f'<h2 style="{_HTML_H2_STYLE}">{html_escape(heading)}</h2>'
+                    )
             elif kind == "text":
                 content = str(block.get("content", ""))
                 lines.append(content)
