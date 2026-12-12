@@ -586,6 +586,11 @@ def load_bottom_volume_cache(path: str | Path | None = None) -> dict[str, Any] |
     }
 
 
+def bottom_volume_cache_stamp(cache: dict[str, Any]) -> str:
+    """返回缓存版本标识；页面据此判断是否需要替换会话里已有的旧结果。"""
+    return f"{cache.get('as_of', '')}|{cache.get('generated_at', '')}"
+
+
 def state_of(value: float, config: CatalystConfig) -> str:
     if pd.isna(value):
         return "INSUFFICIENT"

@@ -112,6 +112,7 @@ from bull_bear.scoring import STATE_LABELS
 from catalyst import (
     CatalystConfig,
     STATE_LABELS as CATALYST_STATE_LABELS,
+    bottom_volume_cache_stamp,
     build_symbol_report,
     compute_score,
     fetch_finance_news,
@@ -2297,16 +2298,20 @@ with watch_tab:
         st.caption("提示：点击表格行首复选框，或使用上方「查看大图」下拉框，查看历史趋势曲线。")
     st.caption("底部放量扫描范围为全部观察库标的（命中行业排名），不受上方 60 分展示阈值与行业筛选影响。")
     bottom_cache = load_bottom_volume_cache()
-    if bottom_cache is not None and st.session_state.get("bottom_volume_pool") is None:
-        cache_date = bottom_cache["as_of"] or str(bottom_cache["generated_at"])[:10]
-        date_label = str(cache_date).replace("-", ".")
-        st.session_state["bottom_volume_pool"] = bottom_cache["pool"]
-        st.session_state["bottom_volume_failures"] = bottom_cache["failed"]
-        st.session_state["bottom_volume_date"] = date_label
-        st.session_state["bottom_volume_cache_info"] = (
-            f"上次查询：{date_label} 生成，扫描 {bottom_cache['scanned']} 只；"
-            "点击上方按钮可即时重扫。"
-        )
+    if bottom_cache is not None:
+        cache_stamp = bottom_volume_cache_stamp(bottom_cache)
+        # 日任务会在另一个 Streamlit 会话中更新缓存文件；会话内已有旧结果时也要按版本替换
+        if st.session_state.get("bottom_volume_cache_stamp") != cache_stamp:
+            cache_date = bottom_cache["as_of"] or str(bottom_cache["generated_at"])[:10]
+            date_label = str(cache_date).replace("-", ".")
+            st.session_state["bottom_volume_pool"] = bottom_cache["pool"]
+            st.session_state["bottom_volume_failures"] = bottom_cache["failed"]
+            st.session_state["bottom_volume_date"] = date_label
+            st.session_state["bottom_volume_cache_info"] = (
+                f"上次查询：{date_label} 生成，扫描 {bottom_cache['scanned']} 只；"
+                "点击上方按钮可即时重扫。"
+            )
+            st.session_state["bottom_volume_cache_stamp"] = cache_stamp
     notify_owner_id = _visitor_hash() or st.session_state.setdefault(
         "notify_owner_id", new_session_id()
     )
@@ -2340,6 +2345,10 @@ with watch_tab:
         st.session_state["bottom_volume_cache_info"] = (
             f"本次查询：{scan_date.replace('-', '.')} 生成，扫描 {len(bottom_volume_source)} 只，"
             + ("已全量替换缓存。" if cache_saved else "缓存未更新。")
+        )
+        saved_cache = load_bottom_volume_cache() if cache_saved else None
+        st.session_state["bottom_volume_cache_stamp"] = (
+            bottom_volume_cache_stamp(saved_cache) if saved_cache else ""
         )
         st.success(
             f"扫描完成：共 {len(bottom_volume_source)} 只，命中 {len(pool)} 只，"

@@ -573,6 +573,18 @@ class BottomVolumeTests(unittest.TestCase):
                 catalyst.load_bottom_volume_cache(Path(directory) / "missing.json")
             )
 
+    def test_bottom_volume_cache_stamp_tracks_new_generation(self):
+        first = {"as_of": "2026-12-11", "generated_at": "2026-12-11T06:00:00+00:00"}
+        second = {"as_of": "2026-12-12", "generated_at": "2026-12-12T08:00:00+00:00"}
+        self.assertEqual(
+            catalyst.bottom_volume_cache_stamp(first),
+            "2026-12-11|2026-12-11T06:00:00+00:00",
+        )
+        self.assertNotEqual(
+            catalyst.bottom_volume_cache_stamp(first),
+            catalyst.bottom_volume_cache_stamp(second),
+        )
+
 
 class NotificationTests(unittest.TestCase):
     def setUp(self) -> None:
