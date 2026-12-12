@@ -779,6 +779,17 @@ class NotificationTests(unittest.TestCase):
         post.assert_called_once()
         self.assertEqual(post.call_args[0][0], url)
 
+    def test_force_nonce_is_consumed_once(self) -> None:
+        import daily_refresh
+
+        with tempfile.TemporaryDirectory() as directory:
+            nonce_path = Path(directory) / "force_nonces.json"
+            with patch.object(daily_refresh, "FORCE_NONCE_PATH", nonce_path):
+                self.assertFalse(daily_refresh.force_request_consumed("run-1"))
+                daily_refresh.mark_force_request("run-1")
+                self.assertTrue(daily_refresh.force_request_consumed("run-1"))
+                self.assertFalse(daily_refresh.force_request_consumed("run-2"))
+
     def test_config_value_prefers_environment_over_streamlit_secrets(self) -> None:
         import daily_refresh
 

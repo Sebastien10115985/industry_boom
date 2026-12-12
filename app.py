@@ -151,7 +151,9 @@ from daily_refresh import (
     beijing_today,
     daily_refresh_completed_on,
     delete_webhook_config,
+    force_request_consumed,
     list_webhook_configs,
+    mark_force_request,
     mask_webhook,
 )
 from wechat_export import (
@@ -402,6 +404,13 @@ def _consume_daily_refresh_request() -> bool:
         "true",
         "yes",
     }
+    nonce = str(st.query_params.get("nonce", "") or "").strip()
+    if force and nonce and force_request_consumed(nonce):
+        st.write("该强制刷新请求已执行，跳过重复触发。")
+        st.stop()
+        return True
+    if force and nonce:
+        mark_force_request(nonce)
     if daily_refresh_completed_on(beijing_today()) and not force:
         st.write(f"北京时间 {beijing_today().isoformat()} 的日刷新已完成，跳过重复触发。")
         st.stop()

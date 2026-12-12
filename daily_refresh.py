@@ -54,6 +54,8 @@ from wechat_export import daily_cache_status, monthly_cache_status, refresh_stal
 
 STATUS_PATH = PROJECT_DIR / "data" / "daily_refresh_status.json"
 WEBHOOK_CONFIG_PATH = PROJECT_DIR / "data" / "notify_webhooks.json"
+FORCE_NONCE_PATH = PROJECT_DIR / "data" / "daily_refresh_force_nonces.json"
+FORCE_NONCE_TTL_DAYS = 7
 BEIJING_TZ = timezone(timedelta(hours=8))
 
 # 消息催化页实际展示的日线标的；与 app.py 的 CATALYST_SCORE_GROUPS 保持一致
@@ -134,6 +136,49 @@ def daily_refresh_completed_on(day: date | None = None) -> bool:
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=timezone.utc)
     return stamp.astimezone(BEIJING_TZ).date() == target
+
+
+def _load_force_nonces() -> dict[str, str]:
+    if not FORCE_NONCE_PATH.exists():
+        return {}
+    try:
+        payload = json.loads(FORCE_NONCE_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    return {str(key): str(value) for key, value in payload.items() if str(key).strip()}
+
+
+def force_request_consumed(nonce: str) -> bool:
+    """判断一次性强制刷新请求是否已执行过。"""
+    key = str(nonce or "").strip()
+    return bool(key and key in _load_force_nonces())
+
+
+def mark_force_request(nonce: str) -> None:
+    """记录一次性强制刷新请求，并清理过期记录。"""
+    key = str(nonce or "").strip()
+    if not key:
+        return
+    store = _load_force_nonces()
+    now = datetime.now(timezone.utc)
+    store[key] = now.isoformat(timespec="seconds")
+    cutoff = now - timedelta(days=FORCE_NONCE_TTL_DAYS)
+    kept: dict[str, str] = {}
+    for stored_key, stored_at in store.items():
+        try:
+            stamp = datetime.fromisoformat(stored_at)
+        except ValueError:
+            continue
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        if stamp >= cutoff:
+            kept[stored_key] = stored_at
+    FORCE_NONCE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    FORCE_NONCE_PATH.write_text(
+        json.dumps(kept, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
 
 
 def _build_bottom_volume_source() -> pd.DataFrame:
