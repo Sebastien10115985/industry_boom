@@ -418,6 +418,45 @@ def _notification_targets() -> list[dict[str, Any]]:
     return targets
 
 
+def runtime_webhook_configs() -> list[dict[str, Any]]:
+    """返回来自环境变量 / Streamlit Secrets 的只读通知配置。
+
+    这类配置不写入本地文件，云端应用重启后仍会保留；页面只展示脱敏地址。
+    """
+    if not _env_flag(NOTIFY_ENABLED_ENV, True):
+        return []
+    max_items = _env_int(
+        NOTIFY_MAX_ITEMS_ENV, _env_int(DINGTALK_MAX_ITEMS_ENV, DEFAULT_NOTIFY_MAX_ITEMS)
+    )
+    keyword = _config_value(DINGTALK_KEYWORD_ENV, DEFAULT_DINGTALK_KEYWORD) or DEFAULT_DINGTALK_KEYWORD
+    configs: list[dict[str, Any]] = []
+    if _env_flag(DINGTALK_ENABLED_ENV, True):
+        for webhook in _split_webhooks(
+            _config_value(DINGTALK_WEBHOOKS_ENV) or _config_value(DINGTALK_WEBHOOK_ENV)
+        ):
+            configs.append(
+                {
+                    "kind": "dingtalk",
+                    "webhook": webhook,
+                    "keyword": keyword,
+                    "max_items": max_items,
+                    "source": "环境变量 / Secrets",
+                }
+            )
+    if _env_flag(WECOM_ENABLED_ENV, True):
+        for webhook in _split_webhooks(_config_value(WECOM_WEBHOOKS_ENV)):
+            configs.append(
+                {
+                    "kind": "wecom",
+                    "webhook": webhook,
+                    "keyword": keyword,
+                    "max_items": max_items,
+                    "source": "环境变量 / Secrets",
+                }
+            )
+    return configs
+
+
 def build_bottom_volume_message(
     pool: pd.DataFrame,
     as_of: date,

@@ -85,6 +85,30 @@ class RankingTests(unittest.TestCase):
         self.assertAlmostEqual(current["revenue_yoy"], 0.20)
         self.assertAlmostEqual(current["profit_growth_adjusted"], 2.0)
 
+    def test_overseas_shares_carry_forward_to_later_periods(self) -> None:
+        frame = pd.DataFrame(
+            {
+                "company_id": ["A", "A", "B"],
+                "report_period": ["2025-12-31", "2026-09-30", "2026-09-30"],
+                "announcement_date": ["2026-04-01", "2026-10-30", "2026-10-30"],
+                "revenue": [100.0, 120.0, 100.0],
+                "net_profit": [10.0, 12.0, 10.0],
+                "revenue_yoy": [np.nan, np.nan, np.nan],
+                "profit_yoy": [np.nan, np.nan, np.nan],
+                "overseas_revenue_share": [0.60, np.nan, np.nan],
+                "overseas_profit_share": [0.70, np.nan, np.nan],
+            }
+        )
+        prepared = prepare_growth_metrics(frame)
+        current = prepared.loc[
+            prepared["report_period"].eq(pd.Timestamp("2026-09-30"))
+            & prepared["company_id"].eq("A")
+        ].iloc[0]
+        self.assertAlmostEqual(current["overseas_revenue_share"], 0.60)
+        self.assertAlmostEqual(current["overseas_profit_share"], 0.70)
+        other = prepared.loc[prepared["company_id"].eq("B")].iloc[0]
+        self.assertTrue(np.isnan(other["overseas_revenue_share"]))
+
     def test_symmetric_growth_column_always_uses_symmetric_formula(self) -> None:
         """上年同期为正时，普通同比与对称增长率不同，创新药模型取后者。"""
         frame = pd.DataFrame(

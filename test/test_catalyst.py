@@ -803,6 +803,27 @@ class NotificationTests(unittest.TestCase):
                 "https://from-env.example",
             )
 
+    def test_runtime_webhook_configs_are_read_only_sources(self) -> None:
+        import daily_refresh
+
+        dingtalk = "https://oapi.dingtalk.com/robot/send?access_token=from-env"
+        wecom = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=from-env"
+        env = {
+            "NOTIFY_ENABLED": "true",
+            "DINGTALK_ENABLED": "true",
+            "WECOM_ENABLED": "true",
+            "DINGTALK_WEBHOOK": "",
+            "DINGTALK_WEBHOOKS": dingtalk,
+            "WECOM_WEBHOOKS": wecom,
+        }
+        with patch.dict(os.environ, env, clear=False), patch("streamlit.secrets", {}):
+            configs = daily_refresh.runtime_webhook_configs()
+        self.assertEqual(
+            [(item["kind"], item["webhook"]) for item in configs],
+            [("dingtalk", dingtalk), ("wecom", wecom)],
+        )
+        self.assertTrue(all(item["source"] == "环境变量 / Secrets" for item in configs))
+
     def test_notification_targets_read_streamlit_secrets(self) -> None:
         import daily_refresh
 

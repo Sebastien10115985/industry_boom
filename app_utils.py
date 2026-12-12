@@ -54,6 +54,10 @@ def apply_display_units(shown: pd.DataFrame) -> pd.DataFrame:
     for column in ("营收增长率(%)", "利润增长率(%)", "毛利率(%)"):
         if column in shown:
             shown[column] = (pd.to_numeric(shown[column], errors="coerce") * 100).round(2)
+    for column in ("海外营收占比", "利润占比"):
+        if column in shown:
+            values = (pd.to_numeric(shown[column], errors="coerce") * 100).round(2)
+            shown[column] = values.map(lambda value: "" if pd.isna(value) else f"{value:.2f}%")
     if "综合得分" in shown:
         shown["综合得分"] = pd.to_numeric(shown["综合得分"], errors="coerce").round(2)
     if "数据完整度" in shown:

@@ -387,11 +387,14 @@
 | `_extract_pages` | 通过 `pypdf` 读取 PDF 页文本，限制页数并容忍单页抽取失败。 |
 | `_statement_candidates` | 识别合并利润表候选页，合并候选页及后续页文本作为优先检索范围。 |
 | `_numbers_after_label` | 按营业总收入、归母净利润、营业成本等标签在文本窗口内取数，内部包含附注编号剔除与数字清洗。 |
-| `_unit_multiplier` | 识别报表单位“百万元 / 万元”并返回换算倍数。 |
+| `_extract_overseas_metrics` | 从分地区收入/成本表识别境外、海外地区等标签，估算海外营收占比与毛利占比。 |
+| `_unit_multiplier` | 识别报表单位“百万元 / 万元 / 千元”并返回换算倍数。 |
 
 **逻辑说明**
 
 PDF 文本读取依赖 `pypdf`，科目定位、附注编号剔除、数字清洗、单位换算、同比与毛利率计算均为本项目自定义规则。优先在合并利润表候选块中取数，失败时回退到全文；毛利率超出合理范围时置空。置信度按营收、净利润、毛利率三项有效值数量除以 3 计算，低于 `2/3` 时标记 `needs_review=True`。抽取结果保留公告链接、公告 ID 和复核标记，低置信度记录进入待复核清单，界面提供原文链接供人工核对。
+
+分地区指标作为附加字段写入缓存，不参与置信度与综合评分。海外营收占比取“境外/海外地区收入 ÷ 营业收入”；年报通常不披露分地区净利润，因此利润占比按“海外地区毛利 ÷ 合并毛利”估算，分母优先取同一张分地区表的合计收入与成本，取不到时回退到合并利润表的营业收入与营业成本。观察库界面以百分比展示这两个字段，并支持按占比从高到低排序。
 
 #### 3.5.3 `data_io.py` 输入归一化模块
 
@@ -497,6 +500,8 @@ PDF 文本读取依赖 `pypdf`，科目定位、附注编号剔除、数字清�
 `g = 2 × (本期利润 − 上期利润) / (|本期利润| + |上期利润|)`
 
 系统另生成统一对称利润增长率，供创新药模型使用，避免亏损收窄被误判成高增长。
+
+`prepare_growth_metrics` 同时把最近一次已披露的海外营收占比与利润占比按公司向后带入后续报告期。季报通常不披露分地区表，因此观察库在季度报告期仍可按最近一次年报/半年报披露的国际市场敞口展示和排序；带入仅作用于展示字段，不参与综合评分。
 
 **通用模型默认权重**
 
@@ -842,9 +847,9 @@ PDF 文本读取依赖 `pypdf`，科目定位、附注编号剔除、数字清�
 
 **逻辑说明**
 
-默认周末跳过，可用强制参数执行；强制模式会跳过各源新鲜度检查，刷新全部数据源（包括底部放量）并触发通知。日频数据按是否覆盖上一工作日判断，月频数据按发布日推算应覆盖月份。每个数据源的结果分为当前、已更新、更新后仍陈旧和失败四类。单源失败不影响其它源，状态写入 `data/daily_refresh_status.json`。底部放量扫描复用缓存中的候选池清单，只刷新个股日线并重跑筛选；候选池仅在缓存缺失时按财报排名重建一次。结果与候选池清单写入 `data/catalyst/bottom_volume_pool.json`，页面打开时按 `as_of` 标注上次查询日期并直接读回表格，公众号导出也读回该缓存；用户手动重扫与日任务均全量替换该文件。通知层读取 `NOTIFY_ENABLED`、`DINGTALK_WEBHOOKS`（兼容旧变量 `DINGTALK_WEBHOOK`，多个地址用逗号、分号或换行分隔）、`DINGTALK_KEYWORD`（默认「底部放量标的」）、`WECOM_WEBHOOKS`（同样支持多个地址）与 `NOTIFY_MAX_ITEMS`（默认 20）环境变量；Streamlit.io 也可把同名配置写入 Secrets，环境变量优先。钉钉用 markdown 消息，企业微信用 text 消息，Server酱用表单参数 `title`/`desp`，每个目标各发一条；未配置地址或未命中时不推送，单个目标推送失败只打印日志，不影响其它目标和刷新状态。页面「底部放量观察」按钮旁提供「机器人推送配置」弹窗，用户可提交自己的 Webhook，归属按访客指纹区分，普通用户只能查看/删除自己的配置，管理员可查看/删除全部配置。配置写入 `data/notify_webhooks.json`（含推送密钥，已在 `.gitignore` 中排除，不入库）；日任务合并环境变量配置与该文件中的配置，按 URL 去重后推送。关键词固定为「底部放量标的」，页面只展示不可修改。
+默认周末跳过，可用强制参数执行；强制模式会跳过各源新鲜度检查，刷新全部数据源（包括底部放量）并触发通知。日频数据按是否覆盖上一工作日判断，月频数据按发布日推算应覆盖月份。每个数据源的结果分为当前、已更新、更新后仍陈旧和失败四类。单源失败不影响其它源，状态写入 `data/daily_refresh_status.json`。底部放量扫描复用缓存中的候选池清单，只刷新个股日线并重跑筛选；候选池仅在缓存缺失时按财报排名重建一次。结果与候选池清单写入 `data/catalyst/bottom_volume_pool.json`，页面打开时按 `as_of` 标注上次查询日期并直接读回表格，公众号导出也读回该缓存；用户手动重扫与日任务均全量替换该文件。通知层读取 `NOTIFY_ENABLED`、`DINGTALK_WEBHOOKS`（兼容旧变量 `DINGTALK_WEBHOOK`，多个地址用逗号、分号或换行分隔）、`DINGTALK_KEYWORD`（默认「底部放量标的」）、`WECOM_WEBHOOKS`（同样支持多个地址）与 `NOTIFY_MAX_ITEMS`（默认 20）环境变量；Streamlit.io 也可把同名配置写入 Secrets，环境变量优先。钉钉用 markdown 消息，企业微信用 text 消息，Server酱用表单参数 `title`/`desp`，每个目标各发一条；未配置地址或未命中时不推送，单个目标推送失败只打印日志，不影响其它目标和刷新状态。页面「底部放量观察」按钮旁提供「机器人推送配置」弹窗，用户可提交自己的 Webhook，归属按访客指纹区分，普通用户只能查看/删除自己的配置，管理员可查看/删除全部配置。配置写入 `data/notify_webhooks.json`（含推送密钥，已在 `.gitignore` 中排除，不入库）；日任务合并环境变量配置与该文件中的配置，按 URL 去重后推送。关键词固定为「底部放量标的」，页面只展示不可修改。网页配置属于运行实例本地文件，重新部署或应用重启会丢失；弹窗同时以只读方式展示环境变量/Secrets 配置，并提示用户优先使用这类持久化配置。
 
-云端定时触发通过带密钥 URL 实现：`app.py` 启动阶段检查查询参数 `daily_token`，与环境变量 `DAILY_REFRESH_TOKEN` 或 Streamlit Secrets 中的同名值一致时才调用 `daily_refresh.main()`；令牌不匹配直接终止页面渲染。北京时间当天已有成功状态记录时跳过重复触发，带 `force=1` 可强制刷新并忽略周末判断；GitHub Actions 手动运行时可选择 `force=true`，工作流会追加 `force=1`。GitHub Actions 工作流 `.github/workflows/daily-refresh.yml` 在 UTC 08:00（北京时间 16:00）访问该 URL；仓库至少需配置变量 `APP_URL_STREAMLIT` / `APP_URL_MODELSCOPE` 与共享 Secret `DAILY_REFRESH_TOKEN`，共享 Secret 的值需与两个应用各自配置的 `DAILY_REFRESH_TOKEN` 一致；也可额外配置 Secret `DAILY_REFRESH_TOKEN_STREAMLIT` / `DAILY_REFRESH_TOKEN_MODELSCOPE`，配置后对应部署优先生效（也兼容旧的单组 `APP_URL` 与 `DAILY_REFRESH_TOKEN`）。APP_URL 只填部署根地址，不带令牌；Streamlit 的 `APP_URL_STREAMLIT` 填 `https://xxx.streamlit.app`，ModelScope 的 `APP_URL_MODELSCOPE` 填实际 `https://xxx.ms.show` 应用地址，不要填 `/studios/...` 工作室详情页。令牌由工作流在请求时以 `daily_token` 查询参数追加；工作流使用 Playwright 无头 Chromium 打开 URL 并以文本定位等待页面出现刷新结果，因为 Streamlit 脚本依赖浏览器 WebSocket，单纯 HTTP 请求只会拿到页面外壳；强制刷新请求带一次性 nonce，避免 Streamlit 重连或重复渲染导致同一请求多次推送；不要把令牌写入源码、APP_URL 或提交到仓库。Streamlit.io 与 ModelScope 上的应用各自配置环境变量 `DAILY_REFRESH_TOKEN`（Streamlit.io 也可写入 Secrets）。
+云端定时触发通过带密钥 URL 实现：`app.py` 启动阶段检查查询参数 `daily_token`，与环境变量 `DAILY_REFRESH_TOKEN` 或 Streamlit Secrets 中的同名值一致时才调用 `daily_refresh.main()`；令牌不匹配直接终止页面渲染。北京时间当天已有成功状态记录时跳过重复触发，带 `force=1` 可强制刷新并忽略周末判断；GitHub Actions 手动运行时可选择 `force=true`，工作流会追加 `force=1`。GitHub Actions 工作流 `.github/workflows/daily-refresh.yml` 在 UTC 08:00（北京时间 16:00）访问该 URL；仓库至少需配置变量 `APP_URL_STREAMLIT` / `APP_URL_MODELSCOPE` 与共享 Secret `DAILY_REFRESH_TOKEN`，共享 Secret 的值需与两个应用各自配置的 `DAILY_REFRESH_TOKEN` 一致；也可额外配置 Secret `DAILY_REFRESH_TOKEN_STREAMLIT` / `DAILY_REFRESH_TOKEN_MODELSCOPE`，配置后对应部署优先生效（也兼容旧的单组 `APP_URL` 与 `DAILY_REFRESH_TOKEN`）。APP_URL 只填部署根地址，不带令牌；Streamlit 的 `APP_URL_STREAMLIT` 填 `https://xxx.streamlit.app`，ModelScope 的 `APP_URL_MODELSCOPE` 填实际 `https://xxx.ms.show` 应用地址，不要填 `/studios/...` 工作室详情页。令牌由工作流在请求时以 `daily_token` 查询参数追加；工作流使用 Playwright 无头 Chromium 打开 URL 并在主文档与 iframe 中查找刷新结果文本（Streamlit Cloud 正文位于 iframe），因为 Streamlit 脚本依赖浏览器 WebSocket，单纯 HTTP 请求只会拿到页面外壳；多个已配置部署并发触发，避免一个平台超时阻塞其它平台；强制刷新请求带一次性 nonce，避免 Streamlit 重连或重复渲染导致同一请求多次推送；不要把令牌写入源码、APP_URL 或提交到仓库。Streamlit.io 与 ModelScope 上的应用各自配置环境变量 `DAILY_REFRESH_TOKEN`（Streamlit.io 也可写入 Secrets）。
 
 #### 3.14.2 `wechat_export.py` 内容导出模块
 

@@ -21,6 +21,16 @@ NOTE_REFERENCE_PATTERN = re.compile(r"[\u4e00-\u9fa5]{1,4}、\d{1,4}(?![\d,.])")
 
 MAX_GROSS_MARGIN = 0.995
 
+# 年报分地区表常用「境外 / 海外地区」，部分公司用「外销 / 出口」。
+# 括号里的口径（如「包括中国港澳台」）一并吞掉，避免把说明文字当成数据行。
+OVERSEAS_LABEL_PATTERN = re.compile(
+    r"海外地区(?:（[^）]{0,40}）|\([^)]{0,40}\))?"
+    r"|境外地区(?:（[^）]{0,40}）|\([^)]{0,40}\))?"
+    r"|中国大陆以外(?:地区)?"
+    r"|中国境外"
+    r"|海外|境外|国外|外销|出口"
+)
+
 
 def _parse_number(token: str) -> float | None:
     cleaned = token.replace(",", "").replace("，", "").replace(" ", "").replace("－", "-").replace("—", "-")
@@ -57,6 +67,8 @@ def _unit_multiplier(text: str) -> float:
         return 1_000_000.0
     if re.search(r"单位[:：](?:人民币)?万元", header):
         return 10_000.0
+    if re.search(r"单位[:：](?:人民币)?千元", header):
+        return 1_000.0
     return 1.0
 
 
@@ -88,6 +100,125 @@ def _extract_pages(pdf_content: bytes, maximum_pages: int | None = None) -> list
         except Exception:
             texts.append("")
     return texts
+
+
+def _extract_overseas_metrics(
+    page_texts: list[str],
+    revenue: float,
+    operating_cost: float,
+    statement_multiplier: float,
+) -> dict[str, float]:
+    """从分地区收入/成本表估算海外营收占比与毛利占比。
+
+    年报通常只在分地区表披露收入、成本和毛利率，不披露分地区净利润，
+    因此利润口径采用「海外毛利 / 合并毛利」，并在界面注明为估算值。
+    """
+    result = {
+        "overseas_revenue": np.nan,
+        "overseas_profit": np.nan,
+        "overseas_revenue_share": np.nan,
+        "overseas_profit_share": np.nan,
+    }
+    if not np.isfinite(revenue) or revenue <= 0:
+        return result
+
+    candidates: list[tuple[float, float, float, float, float]] = []
+    # 只拼接被换行拆开的中文字/括号，保留数字之间的空格，避免 600 320 连成 600320
+    normalized_pages = [
+        re.sub(r"(?<=[^\d\s.,，%％])\s+(?=[^\d\s.,，%％])", "", page) for page in page_texts
+    ]
+    for index, flat in enumerate(normalized_pages):
+        if not any(token in flat for token in ("海外", "境外", "国外", "外销", "出口")):
+            continue
+        multiplier = _unit_multiplier(flat)
+        if multiplier == 1.0 and statement_multiplier != 1.0 and "单位：" not in flat[:1200]:
+            multiplier = statement_multiplier
+        # 表头可能在上一页末尾（分地区表跨页时很常见），与上一页拼成上下文做校验
+        context = (normalized_pages[index - 1] + "\n" if index else "") + flat
+        offset = len(context) - len(flat)
+
+        previous_tail = normalized_pages[index - 1][-800:] if index else ""
+        for match in OVERSEAS_LABEL_PATTERN.finditer(context):
+            if match.start() < offset:
+                continue
+            local_start = match.start() - offset
+            local_head = flat[max(0, local_start - 400) : match.end() - offset + 180]
+            same_page_header = "收入" in local_head and (
+                "成本" in local_head or "毛利率" in local_head
+            )
+            continued_region_table = (
+                index > 0
+                and "分地区" in previous_tail
+                and ("收入" in previous_tail or "成本" in previous_tail)
+            )
+            # 没有收入/成本表头就跳过，避免把「境外上市外资股」等股东表数字当收入
+            if not (same_page_header or continued_region_table):
+                continue
+            segment = NOTE_REFERENCE_PATTERN.sub(" ", context[match.end() : match.end() + 180])
+            values: list[float] = []
+            for token in NUMBER_PATTERN.findall(segment):
+                parsed = _parse_number(token)
+                if parsed is not None:
+                    values.append(parsed)
+            if len(values) < 2:
+                continue
+
+            overseas_revenue = values[0] * multiplier
+            overseas_cost = values[1] * multiplier
+            # 过滤「海外布局超20家」这类叙述文字里的数字，避免误判为分地区行
+            if not revenue * 0.0001 <= overseas_revenue <= revenue * 1.05:
+                continue
+            if not 0 <= overseas_cost <= overseas_revenue * 2:
+                continue
+
+            total_revenue = revenue
+            total_cost = operating_cost
+            matched_total = False
+            totals = _numbers_after_label(segment, ("合计",), width=160)
+            if len(totals) >= 2:
+                candidate_total_revenue = totals[0] * multiplier
+                candidate_total_cost = totals[1] * multiplier
+                if (
+                    overseas_revenue * 0.95 <= candidate_total_revenue <= revenue * 1.05
+                    and 0 <= candidate_total_cost <= candidate_total_revenue * 2
+                ):
+                    total_revenue = candidate_total_revenue
+                    total_cost = candidate_total_cost
+                    matched_total = True
+
+            overseas_profit = overseas_revenue - overseas_cost
+            # 营收占比与年报披露口径一致，固定以合并利润表营业收入为分母；
+            # 分地区表的合计仅用于毛利占比，避免两张表口径微差影响毛利分母。
+            # 分地区表合计与利润表营业收入可能存在微小口径差，占比上限按 100% 处理
+            revenue_share = min(overseas_revenue / revenue, 1.0)
+            total_profit = total_revenue - total_cost if np.isfinite(total_cost) else np.nan
+            profit_share = np.nan
+            if np.isfinite(total_profit) and total_profit > 0:
+                profit_share = overseas_profit / total_profit
+                if not -10 <= profit_share <= 10:
+                    profit_share = np.nan
+
+            rank = (
+                (2.0 if matched_total else 0.0)
+                + (1.0 if np.isfinite(profit_share) else 0.0)
+                + overseas_revenue / revenue
+            )
+            candidates.append((rank, overseas_revenue, overseas_profit, revenue_share, profit_share))
+
+    if not candidates:
+        return result
+    _, overseas_revenue, overseas_profit, revenue_share, profit_share = max(
+        candidates, key=lambda item: item[0]
+    )
+    result.update(
+        {
+            "overseas_revenue": float(overseas_revenue),
+            "overseas_profit": float(overseas_profit),
+            "overseas_revenue_share": float(revenue_share),
+            "overseas_profit_share": float(profit_share) if np.isfinite(profit_share) else np.nan,
+        }
+    )
+    return result
 
 
 def extract_financial_metrics(
@@ -143,6 +274,8 @@ def extract_financial_metrics(
         elif abs(net_profit) + abs(prior_profit) > 0:
             profit_yoy = 2 * (net_profit - prior_profit) / (abs(net_profit) + abs(prior_profit))
 
+    overseas = _extract_overseas_metrics(page_texts, revenue, operating_cost, multiplier)
+
     found = sum(np.isfinite(value) for value in (revenue, net_profit, gross_margin))
     confidence = found / 3
     return {
@@ -155,6 +288,7 @@ def extract_financial_metrics(
         "revenue_yoy": revenue_yoy,
         "profit_yoy": profit_yoy,
         "gross_margin": gross_margin,
+        **overseas,
         "source_url": report.pdf_url,
         "source_title": report.title,
         "announcement_id": report.announcement_id,

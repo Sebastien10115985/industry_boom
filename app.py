@@ -155,6 +155,7 @@ from daily_refresh import (
     list_webhook_configs,
     mark_force_request,
     mask_webhook,
+    runtime_webhook_configs,
 )
 from wechat_export import (
     BOTTOM_VOLUME_NOTE,
@@ -906,6 +907,8 @@ DISPLAY_COLUMNS = [
     "revenue_yoy",
     "profit_growth_adjusted",
     "gross_margin",
+    "overseas_revenue_share",
+    "overseas_profit_share",
     "announcement_date",
     "missing_metrics",
 ]
@@ -924,6 +927,8 @@ COLUMN_LABELS = {
     "revenue_yoy": "营收增长率(%)",
     "profit_growth_adjusted": "利润增长率(%)",
     "gross_margin": "毛利率(%)",
+    "overseas_revenue_share": "海外营收占比",
+    "overseas_profit_share": "利润占比",
     "announcement_date": "公告日",
     "missing_metrics": "缺失指标",
 }
@@ -937,12 +942,16 @@ SORT_METRICS: dict[str, str] = {
     "营收增长率": "revenue_yoy",
     "利润增长率": "profit_growth_adjusted",
     "毛利率": "gross_margin",
+    "海外营收占比": "overseas_revenue_share",
+    "利润占比": "overseas_profit_share",
 }
 
 UNIT_CAPTION = (
     "单位：市值亿元，营收与净利润千万元，增长率与毛利率为百分比。"
-    "上方选定排序依据后表格按该项从高到低排列，缺失该指标的公司排在最后；"
-    "点击表头也可临时改排序。"
+    "海外营收占比为境外收入占营业收入比重；利润占比按分地区毛利占合并毛利估算，"
+    "年报未披露分地区净利润时以毛利近似，季报未披露时沿用最近一期。"
+    "上方选定排序依据后表格按该项从高到低排列，"
+    "缺失该指标的公司排在最后；点击表头也可临时改排序。"
 )
 
 # 流动性原始曲线的展示顺序：先短期三项，再长期项；PSL 余额同比参与指数，
@@ -2177,6 +2186,19 @@ def _scan_bottom_volume_pool(
 @st.dialog("机器人推送配置")
 def _notify_config_dialog(owner_id: str, is_admin: bool) -> None:
     st.write("配置 Server酱 / 企业微信 / 钉钉机器人 Webhook，获取每日通知。")
+    st.warning(
+        "网页新增的配置保存在当前运行实例的本地文件，应用重启或重新部署会丢失。"
+        "请优先在两个平台的 Secrets 或环境变量中配置 `DINGTALK_WEBHOOKS` / "
+        "`WECOM_WEBHOOKS`；这类配置重启后仍保留。"
+    )
+    runtime_configs = runtime_webhook_configs()
+    if runtime_configs:
+        st.caption("环境变量 / Secrets 配置（只读，重启后保留）")
+        for item in runtime_configs:
+            cols = st.columns([5, 2])
+            label = WEBHOOK_KIND_LABELS.get(item["kind"], item["kind"])
+            cols[0].markdown(f"**{escape(label)}** · 环境变量 / Secrets")
+            cols[1].caption(escape(mask_webhook(item["webhook"])))
     st.text_input(
         "推送关键词",
         value=DEFAULT_DINGTALK_KEYWORD,

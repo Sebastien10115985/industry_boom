@@ -192,6 +192,20 @@ def prepare_growth_metrics(
             frame[column] = np.nan
         frame[column] = pd.to_numeric(frame[column], errors="coerce")
 
+    # 季报不披露分地区表，把最近一次已披露的海外占比向后带入后续报告期，
+    # 保证切换报告期时观察库仍能按国际市场敞口筛选与排序。
+    if "company_id" in frame:
+        sort_columns = ["company_id", "report_period"]
+        if "announcement_date" in frame:
+            sort_columns.append("announcement_date")
+        chronology = frame.sort_values(sort_columns).index
+        for column in ("overseas_revenue_share", "overseas_profit_share"):
+            if column not in frame:
+                frame[column] = np.nan
+            frame[column] = pd.to_numeric(frame[column], errors="coerce")
+            filled = frame.loc[chronology].groupby("company_id")[column].ffill()
+            frame[column] = filled.reindex(frame.index)
+
     frame["_year"] = frame["report_period"].dt.year
     frame["_quarter"] = frame["report_period"].dt.quarter
     prior_source = frame.sort_values("announcement_date") if "announcement_date" in frame else frame

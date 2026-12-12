@@ -12,6 +12,7 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
+from app_utils import apply_display_units, sort_by_metric
 from cninfo_provider import ReportRecord, report_period_from_title
 from disclosure_pipeline import rank_online_financials
 from financial_extract import extract_financial_metrics
@@ -156,6 +157,72 @@ class OnlinePipelineTests(unittest.TestCase):
         self.assertAlmostEqual(result["gross_margin"], 0.40)
         self.assertFalse(result["needs_review"])
 
+    def test_extract_overseas_revenue_and_profit_shares(self) -> None:
+        report = ReportRecord(
+            company_id="300274.SZ",
+            company_name="示例股份",
+            announcement_id="A-OVERSEAS",
+            announcement_date="2026-04-01",
+            report_period="2025-12-31",
+            report_type="年度",
+            title="示例股份2025年年度报告",
+            pdf_url="https://static.cninfo.com.cn/demo-overseas.pdf",
+        )
+        statement = """
+合并利润表
+单位：元
+一、营业总收入 1,000 800
+其中：营业收入 1,000 800
+其中：营业成本 600 500
+归属于母公司所有者的净利润 100 80
+"""
+        region = """
+单位：元
+营业收入 营业成本
+中国大陆 400 300
+海外地区（包括中国
+港澳台） 600 320
+合计 1,000 620
+"""
+        with patch("financial_extract._extract_pages", return_value=[statement, region]):
+            result = extract_financial_metrics(b"%PDF-demo", report)
+        self.assertAlmostEqual(result["overseas_revenue"], 600.0)
+        self.assertAlmostEqual(result["overseas_profit"], 280.0)
+        self.assertAlmostEqual(result["overseas_revenue_share"], 0.60)
+        self.assertAlmostEqual(result["overseas_profit_share"], 280.0 / 380.0)
+        self.assertFalse(result["needs_review"])
+
+    def test_extract_ignores_overseas_shareholder_rows(self) -> None:
+        """股东表里的「境外上市外资股」不能当成海外收入。"""
+        report = ReportRecord(
+            company_id="001246.SZ",
+            company_name="示例资源",
+            announcement_id="A-OVERSEAS-NOISE",
+            announcement_date="2026-10-29",
+            report_period="2026-09-30",
+            report_type="第三季度",
+            title="示例资源2026年三季度报告",
+            pdf_url="https://static.cninfo.com.cn/demo-overseas-noise.pdf",
+        )
+        statement = """
+合并利润表
+单位：元
+一、营业总收入 1,000 800
+其中：营业收入 1,000 800
+其中：营业成本 600 500
+归属于母公司所有者的净利润 100 80
+"""
+        shareholder_table = """
+单位：股
+前 10 名股东持股情况
+宁波扬承企业管理合伙企业合计持有本公司 13,060,000 股股份，其中 12,860,000 股为人民币普通股份、200,000 股为境外上市外资股。
+"""
+        with patch("financial_extract._extract_pages", return_value=[statement, shareholder_table]):
+            result = extract_financial_metrics(b"%PDF-demo", report)
+        self.assertTrue(np.isnan(result["overseas_revenue"]))
+        self.assertTrue(np.isnan(result["overseas_revenue_share"]))
+        self.assertTrue(np.isnan(result["overseas_profit_share"]))
+
     def test_extract_skips_note_reference_column(self) -> None:
         """利润表科目后常跟附注列（如「七、61」），不能把它当金额。"""
         report = ReportRecord(
@@ -208,6 +275,27 @@ class OnlinePipelineTests(unittest.TestCase):
             result = extract_financial_metrics(b"%PDF-demo", report)
         self.assertTrue(np.isnan(result["gross_margin"]))
         self.assertLess(result["extraction_confidence"], 1.0)
+
+    def test_overseas_columns_sort_and_format(self) -> None:
+        frame = pd.DataFrame(
+            {
+                "company_name": ["A", "B", "C"],
+                "overseas_revenue_share": [0.10, 0.80, np.nan],
+                "overseas_profit_share": [0.20, 0.70, 0.30],
+            }
+        )
+        ordered = sort_by_metric(frame, "overseas_revenue_share")
+        self.assertEqual(list(ordered["company_name"]), ["B", "A", "C"])
+        shown = apply_display_units(
+            ordered.rename(
+                columns={
+                    "overseas_revenue_share": "海外营收占比",
+                    "overseas_profit_share": "利润占比",
+                }
+            )
+        )
+        self.assertEqual(list(shown["海外营收占比"]), ["80.00%", "10.00%", ""])
+        self.assertEqual(list(shown["利润占比"]), ["70.00%", "20.00%", "30.00%"])
 
     def test_parse_chinese_update_commands(self) -> None:
         seed = parse_update_command("更新知名公司 截止 2026-10-31")

@@ -47,8 +47,8 @@ jobs:
         run: |
           python - <<'PY'
           import os
-          import sys
           import time
+          from concurrent.futures import ThreadPoolExecutor, as_completed
           from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
           from playwright.sync_api import sync_playwright
@@ -61,6 +61,8 @@ jobs:
               "每日刷新令牌无效",
           ]
           FAILURE_MARKERS = ["每日刷新执行失败", "每日刷新令牌无效"]
+          # 带 token 的 URL 应直接进入日刷新；若出现声明页，说明 query 未被消费。
+          CONSENT_MARKER = "免责声明与使用条款"
 
           force = os.getenv("FORCE_REFRESH", "false").strip().lower() in {"1", "true", "yes"}
           force_nonce = os.getenv("FORCE_NONCE", "").strip()
@@ -69,9 +71,6 @@ jobs:
               ("modelscope", os.getenv("MODELSCOPE_URL", ""), os.getenv("MODELSCOPE_TOKEN", "")),
               ("legacy", os.getenv("LEGACY_URL", ""), os.getenv("LEGACY_TOKEN", "")),
           ]
-
-          configured = 0
-          failed = False
 
           def build_url(base: str, token: str) -> str:
               parts = urlsplit(base.strip().rstrip("/") + "/")
@@ -85,24 +84,16 @@ jobs:
                   (parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)
               )
 
-          with sync_playwright() as playwright:
-              browser = playwright.chromium.launch(
-                  headless=True,
-                  args=["--no-sandbox", "--disable-dev-shm-usage"],
-              )
-              for label, base, token in deployments:
-                  base = base.strip()
-                  token = token.strip()
-                  if not base:
-                      print(f"SKIP {label}: URL not configured", flush=True)
-                      continue
-                  if not token:
-                      print(f"ERROR {label}: token not configured", flush=True)
-                      failed = True
-                      continue
+          def contains_text(page, text: str) -> bool:
+              # Streamlit Cloud 的正文在 iframe 中；page.get_by_text 只看主文档。
+              return any(frame.get_by_text(text, exact=False).count() for frame in page.frames)
 
-                  configured += 1
-                  print(f"TRIGGER {label}: {base}", flush=True)
+          def trigger(label: str, base: str, token: str) -> tuple[str, bool, str]:
+              with sync_playwright() as playwright:
+                  browser = playwright.chromium.launch(
+                      headless=True,
+                      args=["--no-sandbox", "--disable-dev-shm-usage"],
+                  )
                   context = browser.new_context()
                   page = context.new_page()
                   page.set_default_navigation_timeout(PAGE_TIMEOUT_MS)
@@ -116,27 +107,55 @@ jobs:
                       deadline = time.monotonic() + PAGE_TIMEOUT_MS / 1000
                       matched = ""
                       while time.monotonic() < deadline and not matched:
-                          for marker in RESULT_MARKERS:
-                              if page.get_by_text(marker, exact=False).count():
+                          for marker in RESULT_MARKERS + [CONSENT_MARKER]:
+                              if contains_text(page, marker):
                                   matched = marker
                                   break
                           if not matched:
                               page.wait_for_timeout(1000)
                       if not matched:
-                          raise TimeoutError("refresh result not shown")
+                          raise TimeoutError()
+                      if matched == CONSENT_MARKER:
+                          return (label, False, "token query not consumed")
                       if matched in FAILURE_MARKERS:
-                          print(f"FAILED {label}: refresh reported an error", flush=True)
-                          failed = True
-                      else:
-                          print(f"DONE {label}", flush=True)
+                          return (label, False, "refresh reported an error")
+                      return (label, True, "done")
                   except Exception as exc:
-                      print(f"FAILED {label}: {type(exc).__name__}", flush=True)
-                      failed = True
+                      # 不打印异常文本，避免异常里带出含 token 的 URL。
+                      return (label, False, type(exc).__name__)
                   finally:
                       context.close()
-              browser.close()
+                      browser.close()
 
-          if configured == 0:
+          configured = 0
+          failed = False
+          tasks = []
+          for label, base, token in deployments:
+              base = base.strip()
+              token = token.strip()
+              if not base:
+                  print(f"SKIP {label}: URL not configured", flush=True)
+                  continue
+              if not token:
+                  print(f"ERROR {label}: token not configured", flush=True)
+                  failed = True
+                  continue
+              configured += 1
+              print(f"TRIGGER {label}: {base}", flush=True)
+              tasks.append((label, base, token))
+
+          if tasks:
+              with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+                  futures = [pool.submit(trigger, *task) for task in tasks]
+                  for future in as_completed(futures):
+                      label, ok, detail = future.result()
+                      if ok:
+                          print(f"DONE {label}", flush=True)
+                      else:
+                          print(f"FAILED {label}: {detail}", flush=True)
+                          failed = True
+
+          if configured == 0 and not failed:
               print("ERROR: no deployment configured", flush=True)
               failed = True
 
