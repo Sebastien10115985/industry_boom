@@ -15,74 +15,120 @@ on:
           - "false"
           - "true"
 
+permissions:
+  contents: read
+
 jobs:
   trigger:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Playwright
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+
       - name: Trigger configured deployments
         env:
-          APP_URL_STREAMLIT: ${{ vars.APP_URL_STREAMLIT }}
-          DAILY_REFRESH_TOKEN_STREAMLIT: ${{ secrets.DAILY_REFRESH_TOKEN_STREAMLIT }}
-          APP_URL_MODELSCOPE: ${{ vars.APP_URL_MODELSCOPE }}
-          DAILY_REFRESH_TOKEN_MODELSCOPE: ${{ secrets.DAILY_REFRESH_TOKEN_MODELSCOPE }}
-          APP_URL: ${{ vars.APP_URL }}
-          DAILY_REFRESH_TOKEN: ${{ secrets.DAILY_REFRESH_TOKEN }}
+          STREAMLIT_URL: ${{ vars.APP_URL_STREAMLIT }}
+          STREAMLIT_TOKEN: ${{ secrets.DAILY_REFRESH_TOKEN_STREAMLIT || secrets.DAILY_REFRESH_TOKEN }}
+          MODELSCOPE_URL: ${{ vars.APP_URL_MODELSCOPE }}
+          MODELSCOPE_TOKEN: ${{ secrets.DAILY_REFRESH_TOKEN_MODELSCOPE || secrets.DAILY_REFRESH_TOKEN }}
+          LEGACY_URL: ${{ vars.APP_URL }}
+          LEGACY_TOKEN: ${{ secrets.DAILY_REFRESH_TOKEN }}
           FORCE_REFRESH: ${{ github.event.inputs.force || 'false' }}
         run: |
-          set -uo pipefail
-          fail=0
-          configured=0
+          python - <<'PY'
+          import os
+          import sys
+          from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-          trigger() {
-            local label="$1"
-            local url="$2"
-            local token="$3"
-            local force="$4"
+          from playwright.sync_api import sync_playwright
 
-            if [ -z "${url}" ]; then
-              echo "SKIP ${label}: URL not configured"
-              return 0
-            fi
-            if [ -z "${token}" ]; then
-              echo "ERROR ${label}: token not configured"
-              fail=1
-              return 0
-            fi
+          PAGE_TIMEOUT_MS = 30 * 60 * 1000
+          RESULT_MARKERS = [
+              "每日刷新已完成",
+              "跳过重复触发",
+              "每日刷新执行失败",
+              "每日刷新令牌无效",
+          ]
+          FAILURE_MARKERS = ["每日刷新执行失败", "每日刷新令牌无效"]
 
-            configured=$((configured + 1))
-            echo "TRIGGER ${label}: ${url}"
-            local cookie_jar
-            cookie_jar="$(mktemp)"
-            local -a curl_args=(
-              -fsS -L --max-redirs 20 --retry 2 --retry-delay 10 --max-time 1800
-              --user-agent "Mozilla/5.0 (compatible; daily-refresh-bot)"
-              --cookie-jar "${cookie_jar}"
-              --cookie "${cookie_jar}"
-              --get "${url%/}/"
-              --data-urlencode "daily_token=${token}"
-            )
-            if [ "${force}" = "true" ]; then
-              curl_args+=(--data-urlencode "force=1")
-            fi
-            local curl_status=0
-            curl "${curl_args[@]}" || curl_status=$?
-            rm -f "${cookie_jar}"
-            if [ "${curl_status}" -eq 0 ]; then
-              echo "DONE ${label}"
-            else
-              echo "FAILED ${label}"
-              fail=1
-            fi
-          }
+          force = os.getenv("FORCE_REFRESH", "false").strip().lower() in {"1", "true", "yes"}
+          deployments = [
+              ("streamlit", os.getenv("STREAMLIT_URL", ""), os.getenv("STREAMLIT_TOKEN", "")),
+              ("modelscope", os.getenv("MODELSCOPE_URL", ""), os.getenv("MODELSCOPE_TOKEN", "")),
+              ("legacy", os.getenv("LEGACY_URL", ""), os.getenv("LEGACY_TOKEN", "")),
+          ]
 
-          trigger "streamlit" "${APP_URL_STREAMLIT:-}" "${DAILY_REFRESH_TOKEN_STREAMLIT:-${DAILY_REFRESH_TOKEN:-}}" "${FORCE_REFRESH:-false}"
-          trigger "modelscope" "${APP_URL_MODELSCOPE:-}" "${DAILY_REFRESH_TOKEN_MODELSCOPE:-${DAILY_REFRESH_TOKEN:-}}" "${FORCE_REFRESH:-false}"
-          trigger "legacy" "${APP_URL:-}" "${DAILY_REFRESH_TOKEN:-}" "${FORCE_REFRESH:-false}"
+          configured = 0
+          failed = False
 
-          if [ "${configured}" -eq 0 ]; then
-            echo "ERROR: no deployment configured"
-            fail=1
-          fi
+          def build_url(base: str, token: str) -> str:
+              parts = urlsplit(base.strip().rstrip("/") + "/")
+              query = dict(parse_qsl(parts.query, keep_blank_values=True))
+              query["daily_token"] = token
+              if force:
+                  query["force"] = "1"
+              return urlunsplit(
+                  (parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)
+              )
 
-          exit "${fail}"
+          with sync_playwright() as playwright:
+              browser = playwright.chromium.launch(
+                  headless=True,
+                  args=["--no-sandbox", "--disable-dev-shm-usage"],
+              )
+              for label, base, token in deployments:
+                  base = base.strip()
+                  token = token.strip()
+                  if not base:
+                      print(f"SKIP {label}: URL not configured", flush=True)
+                      continue
+                  if not token:
+                      print(f"ERROR {label}: token not configured", flush=True)
+                      failed = True
+                      continue
+
+                  configured += 1
+                  print(f"TRIGGER {label}: {base}", flush=True)
+                  context = browser.new_context()
+                  page = context.new_page()
+                  page.set_default_navigation_timeout(PAGE_TIMEOUT_MS)
+                  page.set_default_timeout(PAGE_TIMEOUT_MS)
+                  try:
+                      page.goto(
+                          build_url(base, token),
+                          wait_until="domcontentloaded",
+                          timeout=PAGE_TIMEOUT_MS,
+                      )
+                      page.wait_for_function(
+                          "(markers) => markers.some((m) => document.body && document.body.innerText.includes(m))",
+                          arg=RESULT_MARKERS,
+                          timeout=PAGE_TIMEOUT_MS,
+                      )
+                      body = page.locator("body").inner_text()
+                      if any(marker in body for marker in FAILURE_MARKERS):
+                          print(f"FAILED {label}: refresh reported an error", flush=True)
+                          failed = True
+                      else:
+                          print(f"DONE {label}", flush=True)
+                  except Exception as exc:
+                      print(f"FAILED {label}: {type(exc).__name__}", flush=True)
+                      failed = True
+                  finally:
+                      context.close()
+              browser.close()
+
+          if configured == 0:
+              print("ERROR: no deployment configured", flush=True)
+              failed = True
+
+          raise SystemExit(1 if failed else 0)
+          PY
