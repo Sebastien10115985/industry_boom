@@ -160,19 +160,35 @@ def _build_bottom_volume_source() -> pd.DataFrame:
     return ranking[ranking["in_watchlist"]].copy()
 
 
-def _env_flag(name: str, default: bool = True) -> bool:
+def _config_value(name: str, default: str = "") -> str:
+    """读取配置：环境变量优先，其次 Streamlit Secrets。"""
     raw = os.getenv(name)
-    if raw is None or not raw.strip():
+    if raw is not None and raw.strip():
+        return raw.strip()
+    try:
+        from streamlit import secrets
+    except Exception:
         return default
-    return raw.strip().lower() in {"1", "true", "yes", "on"}
+    try:
+        value = secrets.get(name, default)
+    except Exception:
+        return default
+    return str(value).strip() if value is not None else default
+
+
+def _env_flag(name: str, default: bool = True) -> bool:
+    raw = _config_value(name)
+    if not raw:
+        return default
+    return raw.lower() in {"1", "true", "yes", "on"}
 
 
 def _env_int(name: str, default: int) -> int:
-    raw = os.getenv(name)
-    if raw is None or not raw.strip():
+    raw = _config_value(name)
+    if not raw:
         return default
     try:
-        return max(1, int(raw.strip()))
+        return max(1, int(raw))
     except ValueError:
         return default
 
@@ -315,14 +331,11 @@ def _notification_targets() -> list[dict[str, Any]]:
     max_items = _env_int(
         NOTIFY_MAX_ITEMS_ENV, _env_int(DINGTALK_MAX_ITEMS_ENV, DEFAULT_NOTIFY_MAX_ITEMS)
     )
-    keyword = (
-        os.getenv(DINGTALK_KEYWORD_ENV, DEFAULT_DINGTALK_KEYWORD).strip()
-        or DEFAULT_DINGTALK_KEYWORD
-    )
+    keyword = _config_value(DINGTALK_KEYWORD_ENV, DEFAULT_DINGTALK_KEYWORD) or DEFAULT_DINGTALK_KEYWORD
     targets: list[dict[str, Any]] = []
     if _env_flag(DINGTALK_ENABLED_ENV, True):
         dingtalk_webhooks = _split_webhooks(
-            os.getenv(DINGTALK_WEBHOOKS_ENV, "") or os.getenv(DINGTALK_WEBHOOK_ENV, "")
+            _config_value(DINGTALK_WEBHOOKS_ENV) or _config_value(DINGTALK_WEBHOOK_ENV)
         )
         targets.extend(
             {
@@ -341,7 +354,7 @@ def _notification_targets() -> list[dict[str, Any]]:
                 "keyword": keyword,
                 "max_items": max_items,
             }
-            for webhook in _split_webhooks(os.getenv(WECOM_WEBHOOKS_ENV, ""))
+            for webhook in _split_webhooks(_config_value(WECOM_WEBHOOKS_ENV))
         )
     seen = {str(target["webhook"]) for target in targets}
     for record in _load_webhook_store()["configs"]:

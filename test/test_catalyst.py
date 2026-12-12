@@ -779,6 +779,38 @@ class NotificationTests(unittest.TestCase):
         post.assert_called_once()
         self.assertEqual(post.call_args[0][0], url)
 
+    def test_config_value_prefers_environment_over_streamlit_secrets(self) -> None:
+        import daily_refresh
+
+        with patch.dict(
+            os.environ, {"DINGTALK_WEBHOOKS": "https://from-env.example"}, clear=False
+        ), patch(
+            "streamlit.secrets", {"DINGTALK_WEBHOOKS": "https://from-secrets.example"}
+        ):
+            self.assertEqual(
+                daily_refresh._config_value("DINGTALK_WEBHOOKS"),
+                "https://from-env.example",
+            )
+
+    def test_notification_targets_read_streamlit_secrets(self) -> None:
+        import daily_refresh
+
+        url = "https://oapi.dingtalk.com/robot/send?access_token=from-secrets"
+        env = {
+            "DINGTALK_WEBHOOK": "",
+            "DINGTALK_WEBHOOKS": "",
+            "WECOM_WEBHOOKS": "",
+        }
+        with patch.dict(os.environ, env, clear=False), patch(
+            "streamlit.secrets", {"DINGTALK_WEBHOOKS": url}
+        ), patch.object(
+            daily_refresh.requests, "post", return_value=self.ok_response()
+        ) as post:
+            sent = daily_refresh.notify_bottom_volume(self.pool, date(2026, 12, 11), 3)
+        self.assertTrue(sent)
+        post.assert_called_once()
+        self.assertEqual(post.call_args[0][0], url)
+
     def test_serverchan_config_posts_form_payload(self) -> None:
         import daily_refresh
 
