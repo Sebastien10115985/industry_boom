@@ -767,11 +767,6 @@ with _ad_col:
                 "</div>",
                 unsafe_allow_html=True,
             )
-            st.markdown(
-                '<div style="text-align:center;font-size:12px;font-weight:700;color:#475569;line-height:1.4;margin-top:4px;">'
-                "请联系开发者。</div>",
-                unsafe_allow_html=True,
-            )
 
 components_html(AD_FIT_JS, height=0)
 
