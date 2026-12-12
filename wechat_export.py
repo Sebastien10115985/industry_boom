@@ -168,23 +168,29 @@ def monthly_cache_status(
     return False, f"本地截至 {current}"
 
 
-def refresh_stale_sources(sources: list[dict[str, Any]]) -> list[dict[str, str]]:
+def refresh_stale_sources(
+    sources: list[dict[str, Any]], *, force: bool = False
+) -> list[dict[str, str]]:
     """逐源校验，只对陈旧数据调用更新函数；单个源失败不影响其它源。
 
     每个 source 需提供 ``name``、``check``（返回 ``(是否陈旧, 说明)``），
     陈旧时还需提供 ``update``。返回结果中的 ``status`` 为
     ``current`` / ``updated`` / ``updated_stale`` / ``failed``。
+    ``force=True`` 时跳过新鲜度检查，强制调用每个数据源的 ``update``。
     """
     results: list[dict[str, str]] = []
     for source in sources:
         name = str(source.get("name", "未命名数据源"))
-        try:
-            stale, detail = source["check"]()
-        except Exception as exc:  # noqa: BLE001 - 校验失败不能阻断导出
-            results.append(
-                {"name": name, "status": "failed", "detail": f"校验失败（沿用缓存）：{exc}"}
-            )
-            continue
+        if force:
+            stale, detail = True, "强制刷新（跳过新鲜度检查）"
+        else:
+            try:
+                stale, detail = source["check"]()
+            except Exception as exc:  # noqa: BLE001 - 校验失败不能阻断导出
+                results.append(
+                    {"name": name, "status": "failed", "detail": f"校验失败（沿用缓存）：{exc}"}
+                )
+                continue
         if not stale:
             results.append({"name": name, "status": "current", "detail": str(detail)})
             continue

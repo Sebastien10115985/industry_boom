@@ -403,6 +403,24 @@ class WechatExportTests(unittest.TestCase):
         self.assertIn("沿用缓存", results[2]["detail"])
         self.assertIn("网络失败", results[2]["detail"])
 
+    def test_refresh_force_updates_even_fresh_sources(self):
+        calls: list[str] = []
+
+        def fail_check():
+            raise AssertionError("force 模式不应执行新鲜度检查")
+
+        sources = [
+            {
+                "name": "A",
+                "check": lambda: (False, "本地截至 2026-12-11"),
+                "update": lambda: calls.append("A"),
+            },
+            {"name": "B", "check": fail_check, "update": lambda: calls.append("B")},
+        ]
+        results = wechat_export.refresh_stale_sources(sources, force=True)
+        self.assertEqual(calls, ["A", "B"])
+        self.assertEqual([item["status"] for item in results], ["updated", "updated"])
+        self.assertIn("强制刷新", results[0]["detail"])
 
     def test_refresh_marks_still_stale_source_as_attempted(self):
         sources = [

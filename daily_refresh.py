@@ -647,7 +647,7 @@ def main(force: bool = False) -> int:
         return 0
 
     config = load_catalyst_config()
-    results = refresh_stale_sources(_build_sources(today, config))
+    results = refresh_stale_sources(_build_sources(today, config), force=force)
     _write_status(results, started_at)
 
     for item in results:
