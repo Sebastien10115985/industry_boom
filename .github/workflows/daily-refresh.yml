@@ -52,15 +52,23 @@ jobs:
 
             configured=$((configured + 1))
             echo "TRIGGER ${label}: ${url}"
+            local cookie_jar
+            cookie_jar="$(mktemp)"
             local -a curl_args=(
-              -fsS --retry 2 --retry-delay 10 --max-time 1800
+              -fsS -L --max-redirs 20 --retry 2 --retry-delay 10 --max-time 1800
+              --user-agent "Mozilla/5.0 (compatible; daily-refresh-bot)"
+              --cookie-jar "${cookie_jar}"
+              --cookie "${cookie_jar}"
               --get "${url%/}/"
               --data-urlencode "daily_token=${token}"
             )
             if [ "${force}" = "true" ]; then
               curl_args+=(--data-urlencode "force=1")
             fi
-            if curl "${curl_args[@]}"; then
+            local curl_status=0
+            curl "${curl_args[@]}" || curl_status=$?
+            rm -f "${cookie_jar}"
+            if [ "${curl_status}" -eq 0 ]; then
               echo "DONE ${label}"
             else
               echo "FAILED ${label}"
