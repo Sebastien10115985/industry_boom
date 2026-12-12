@@ -5,6 +5,15 @@ on:
     # UTC 08:00 = 北京时间 16:00
     - cron: '0 8 * * *'
   workflow_dispatch:
+    inputs:
+      force:
+        description: "强制刷新（忽略当天已完成与周末跳过）"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
 
 jobs:
   trigger:
@@ -19,6 +28,7 @@ jobs:
           DAILY_REFRESH_TOKEN_MODELSCOPE: ${{ secrets.DAILY_REFRESH_TOKEN_MODELSCOPE }}
           APP_URL: ${{ vars.APP_URL }}
           DAILY_REFRESH_TOKEN: ${{ secrets.DAILY_REFRESH_TOKEN }}
+          FORCE_REFRESH: ${{ github.event.inputs.force || 'false' }}
         run: |
           set -uo pipefail
           fail=0
@@ -28,6 +38,7 @@ jobs:
             local label="$1"
             local url="$2"
             local token="$3"
+            local force="$4"
 
             if [ -z "${url}" ]; then
               echo "SKIP ${label}: URL not configured"
@@ -41,9 +52,15 @@ jobs:
 
             configured=$((configured + 1))
             echo "TRIGGER ${label}: ${url}"
-            if curl -fsS --retry 2 --retry-delay 10 --max-time 1800 \
-              --get "${url%/}/" \
-              --data-urlencode "daily_token=${token}"; then
+            local -a curl_args=(
+              -fsS --retry 2 --retry-delay 10 --max-time 1800
+              --get "${url%/}/"
+              --data-urlencode "daily_token=${token}"
+            )
+            if [ "${force}" = "true" ]; then
+              curl_args+=(--data-urlencode "force=1")
+            fi
+            if curl "${curl_args[@]}"; then
               echo "DONE ${label}"
             else
               echo "FAILED ${label}"
@@ -51,9 +68,9 @@ jobs:
             fi
           }
 
-          trigger "streamlit" "${APP_URL_STREAMLIT:-}" "${DAILY_REFRESH_TOKEN_STREAMLIT:-${DAILY_REFRESH_TOKEN:-}}"
-          trigger "modelscope" "${APP_URL_MODELSCOPE:-}" "${DAILY_REFRESH_TOKEN_MODELSCOPE:-${DAILY_REFRESH_TOKEN:-}}"
-          trigger "legacy" "${APP_URL:-}" "${DAILY_REFRESH_TOKEN:-}"
+          trigger "streamlit" "${APP_URL_STREAMLIT:-}" "${DAILY_REFRESH_TOKEN_STREAMLIT:-${DAILY_REFRESH_TOKEN:-}}" "${FORCE_REFRESH:-false}"
+          trigger "modelscope" "${APP_URL_MODELSCOPE:-}" "${DAILY_REFRESH_TOKEN_MODELSCOPE:-${DAILY_REFRESH_TOKEN:-}}" "${FORCE_REFRESH:-false}"
+          trigger "legacy" "${APP_URL:-}" "${DAILY_REFRESH_TOKEN:-}" "${FORCE_REFRESH:-false}"
 
           if [ "${configured}" -eq 0 ]; then
             echo "ERROR: no deployment configured"
