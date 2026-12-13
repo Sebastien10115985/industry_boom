@@ -2,8 +2,8 @@ name: Daily Refresh Trigger
 
 on:
   schedule:
-    # UTC 08:00 = 北京时间 16:00
-    - cron: '0 8 * * *'
+    # UTC 08:17 = 北京时间 16:17；GitHub 官方建议避开整点以降低调度延迟
+    - cron: '17 8 * * *'
   workflow_dispatch:
     inputs:
       force:
@@ -53,7 +53,11 @@ jobs:
 
           from playwright.sync_api import sync_playwright
 
-          PAGE_TIMEOUT_MS = 30 * 60 * 1000
+          # 单次尝试缩短到 12 分钟，超时后换新浏览器上下文重试一次，
+          # 避免应用冷启动/认证重定向卡住时耗尽整个 job 时间。
+          PAGE_TIMEOUT_MS = 12 * 60 * 1000
+          WARMUP_TIMEOUT_MS = 90 * 1000
+          MAX_ATTEMPTS = 2
           RESULT_MARKERS = [
               "每日刷新已完成",
               "跳过重复触发",
@@ -88,7 +92,7 @@ jobs:
               # Streamlit Cloud 的正文在 iframe 中；page.get_by_text 只看主文档。
               return any(frame.get_by_text(text, exact=False).count() for frame in page.frames)
 
-          def trigger(label: str, base: str, token: str) -> tuple[str, bool, str]:
+          def attempt(base: str, token: str, warm: bool) -> tuple[bool, str]:
               with sync_playwright() as playwright:
                   browser = playwright.chromium.launch(
                       headless=True,
@@ -96,9 +100,20 @@ jobs:
                   )
                   context = browser.new_context()
                   page = context.new_page()
-                  page.set_default_navigation_timeout(PAGE_TIMEOUT_MS)
-                  page.set_default_timeout(PAGE_TIMEOUT_MS)
                   try:
+                      if warm:
+                          # 先不带 token 访问一次，唤醒休眠中的应用并完成认证重定向；
+                          # 失败仅忽略，真正的结果以带 token 的访问为准。
+                          try:
+                              page.goto(
+                                  base.strip().rstrip("/") + "/",
+                                  wait_until="domcontentloaded",
+                                  timeout=WARMUP_TIMEOUT_MS,
+                              )
+                          except Exception:
+                              pass
+                      page.set_default_navigation_timeout(PAGE_TIMEOUT_MS)
+                      page.set_default_timeout(PAGE_TIMEOUT_MS)
                       page.goto(
                           build_url(base, token),
                           wait_until="domcontentloaded",
@@ -114,18 +129,29 @@ jobs:
                           if not matched:
                               page.wait_for_timeout(1000)
                       if not matched:
-                          raise TimeoutError()
+                          return (False, "TimeoutError")
                       if matched == CONSENT_MARKER:
-                          return (label, False, "token query not consumed")
+                          return (False, "token query not consumed")
                       if matched in FAILURE_MARKERS:
-                          return (label, False, "refresh reported an error")
-                      return (label, True, "done")
+                          return (False, "refresh reported an error")
+                      return (True, "done")
                   except Exception as exc:
                       # 不打印异常文本，避免异常里带出含 token 的 URL。
-                      return (label, False, type(exc).__name__)
+                      return (False, type(exc).__name__)
                   finally:
                       context.close()
                       browser.close()
+
+          def trigger(label: str, base: str, token: str) -> tuple[str, bool, str]:
+              detail = ""
+              for attempt_no in range(1, MAX_ATTEMPTS + 1):
+                  ok, detail = attempt(base, token, warm=attempt_no == 1)
+                  if ok:
+                      return (label, True, detail)
+                  if attempt_no < MAX_ATTEMPTS:
+                      print(f"RETRY {label}: attempt {attempt_no} failed ({detail})", flush=True)
+                      time.sleep(5)
+              return (label, False, detail)
 
           configured = 0
           failed = False
