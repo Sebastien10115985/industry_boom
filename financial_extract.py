@@ -21,6 +21,20 @@ NOTE_REFERENCE_PATTERN = re.compile(r"[\u4e00-\u9fa5]{1,4}、\d{1,4}(?![\d,.])")
 
 MAX_GROSS_MARGIN = 0.995
 
+# 分地区表行标签通常独立出现，或紧跟「分地区 / 其中：」；
+# 「发行境外上市」「境外上市外资股」这类叙述不能当成地区收入行。
+ROW_PREFIX_HINTS = ("分地区", "地区分类", "分类")
+NON_ROW_LEAD_WORDS = (
+    "上市",
+    "公司",
+    "股东",
+    "持股",
+    "应收账款",
+    "应付账款",
+    "资产",
+    "负债",
+)
+
 # 年报分地区表常用「境外 / 海外地区」，部分公司用「外销 / 出口」。
 # 括号里的口径（如「包括中国港澳台」）一并吞掉，避免把说明文字当成数据行。
 OVERSEAS_LABEL_PATTERN = re.compile(
@@ -102,6 +116,28 @@ def _extract_pages(pdf_content: bytes, maximum_pages: int | None = None) -> list
     return texts
 
 
+def _normalize_page(text: str) -> tuple[str, list[int]]:
+    """按 _extract_overseas_metrics 的规则拼接换行汉字，同时保留原始下标。"""
+    chars: list[str] = []
+    positions: list[int] = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if (
+            char.isspace()
+            and chars
+            and index + 1 < len(text)
+            and not (chars[-1].isdigit() or chars[-1] in ".,，%％" or chars[-1].isspace())
+            and not (text[index + 1].isdigit() or text[index + 1] in ".,，%％" or text[index + 1].isspace())
+        ):
+            index += 1
+            continue
+        chars.append(char)
+        positions.append(index)
+        index += 1
+    return "".join(chars), positions
+
+
 def _extract_overseas_metrics(
     page_texts: list[str],
     revenue: float,
@@ -124,9 +160,8 @@ def _extract_overseas_metrics(
 
     candidates: list[tuple[float, float, float, float, float]] = []
     # 只拼接被换行拆开的中文字/括号，保留数字之间的空格，避免 600 320 连成 600320
-    normalized_pages = [
-        re.sub(r"(?<=[^\d\s.,，%％])\s+(?=[^\d\s.,，%％])", "", page) for page in page_texts
-    ]
+    normalized: list[tuple[str, list[int]]] = [_normalize_page(page) for page in page_texts]
+    normalized_pages = [flat for flat, _ in normalized]
     for index, flat in enumerate(normalized_pages):
         if not any(token in flat for token in ("海外", "境外", "国外", "外销", "出口")):
             continue
@@ -154,7 +189,21 @@ def _extract_overseas_metrics(
             # 没有收入/成本表头就跳过，避免把「境外上市外资股」等股东表数字当收入
             if not (same_page_header or continued_region_table):
                 continue
-            segment = NOTE_REFERENCE_PATTERN.sub(" ", context[match.end() : match.end() + 180])
+            # 用原始页面判断行首：归一化后「增加4.70个百分点\n境外」会被粘成
+            # 「个百分点境外」，只看归一化文本会误删真实分地区行。
+            raw_positions = normalized[index][1]
+            raw_start = raw_positions[local_start] if local_start < len(raw_positions) else local_start
+            prefix = page_texts[index][max(0, raw_start - 10) : raw_start]
+            if re.search(r"[\u4e00-\u9fffA-Za-z]\Z", prefix) and not any(
+                hint in prefix for hint in ROW_PREFIX_HINTS
+            ):
+                continue
+            raw_segment = context[match.end() : match.end() + 180]
+            first_number = NUMBER_PATTERN.search(raw_segment)
+            lead = raw_segment[: first_number.start()] if first_number else raw_segment
+            if any(word in lead for word in NON_ROW_LEAD_WORDS):
+                continue
+            segment = NOTE_REFERENCE_PATTERN.sub(" ", raw_segment)
             values: list[float] = []
             for token in NUMBER_PATTERN.findall(segment):
                 parsed = _parse_number(token)

@@ -223,6 +223,79 @@ class OnlinePipelineTests(unittest.TestCase):
         self.assertTrue(np.isnan(result["overseas_revenue_share"]))
         self.assertTrue(np.isnan(result["overseas_profit_share"]))
 
+    def test_extract_ignores_overseas_listing_narrative_next_page(self) -> None:
+        """「发行境外上市」后的应收账款不能覆盖上一页真实分地区行。"""
+        report = ReportRecord(
+            company_id="002747.SZ",
+            company_name="埃斯顿",
+            announcement_id="A-OVERSEAS-LISTING",
+            announcement_date="2026-08-21",
+            report_period="2026-06-30",
+            report_type="半年度",
+            title="埃斯顿2026年半年度报告",
+            pdf_url="https://static.cninfo.com.cn/demo-overseas-listing.pdf",
+        )
+        statement = """
+合并利润表
+单位：元
+一、营业总收入 2,577.5 2,548.6
+其中：营业收入 2,577.5 2,548.6
+其中：营业成本 1,757.5 1,844.2
+归属于母公司所有者的净利润 161.3 6.7
+"""
+        region = """
+单位：元
+营业收入 营业成本 毛利率
+分地区
+境内 1,641.0 1,124.2 31.49%
+境外 936.5 633.4 32.37%
+四、非主营业务分析
+"""
+        narrative = """
+发行境外上市
+应收账款 2,201.2 20.99% 1,906.0
+"""
+        with patch("financial_extract._extract_pages", return_value=[statement, region, narrative]):
+            result = extract_financial_metrics(b"%PDF-demo", report)
+        self.assertAlmostEqual(result["overseas_revenue"], 936.5)
+        self.assertAlmostEqual(result["overseas_revenue_share"], 936.5 / 2577.5, places=5)
+        self.assertLess(result["overseas_revenue_share"], 0.40)
+
+    def test_extract_keeps_region_row_after_wrapped_prose(self) -> None:
+        """换行汉字归一化后，行文末字不能把真实分地区行当成叙述行删掉。"""
+        report = ReportRecord(
+            company_id="603799.SH",
+            company_name="示例材料",
+            announcement_id="A-OVERSEAS-WRAP",
+            announcement_date="2026-04-08",
+            report_period="2025-12-31",
+            report_type="年度",
+            title="示例材料2025年年度报告",
+            pdf_url="https://static.cninfo.com.cn/demo-overseas-wrap.pdf",
+        )
+        statement = """
+合并利润表
+单位：元
+一、营业总收入 1,000 800
+其中：营业收入 1,000 800
+其中：营业成本 600 500
+归属于母公司所有者的净利润 100 80
+"""
+        region = """
+单位：元
+营业收入 营业成本 毛利率
+境内 400 300 25.00%
+主营业务分行业情况
+毛利率比上年增减 增加4.70个
+百分点
+境外 600 320 46.67%
+合计 1,000 620
+"""
+        with patch("financial_extract._extract_pages", return_value=[statement, region]):
+            result = extract_financial_metrics(b"%PDF-demo", report)
+        self.assertAlmostEqual(result["overseas_revenue"], 600.0)
+        self.assertAlmostEqual(result["overseas_revenue_share"], 0.60)
+
     def test_extract_skips_note_reference_column(self) -> None:
         """利润表科目后常跟附注列（如「七、61」），不能把它当金额。"""
         report = ReportRecord(
