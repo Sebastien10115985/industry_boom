@@ -586,6 +586,92 @@ class BottomVolumeTests(unittest.TestCase):
         )
 
 
+class RecentListingTests(unittest.TestCase):
+    def test_load_candidates_filters_by_listing_date_and_deduplicates(self):
+        catalog = pd.DataFrame(
+            {
+                "industry_l3_name": ["行业A", "行业B", "行业B", "行业C", "行业D"],
+                "company_id": [
+                    "600001.SH",
+                    "600002.SH",
+                    "600002.SH",
+                    "300001.SZ",
+                    "000001.SZ",
+                ],
+                "company_name": ["老公司", "新公司", "新公司", "未来公司", "缺日期"],
+                "include_date": ["2020-01-01"] * 5,
+            }
+        )
+        financing = pd.DataFrame(
+            {
+                "company_id": catalog["company_id"],
+                "listing_date": [
+                    "2020-01-01",
+                    "2025-01-01",
+                    "2025-01-01",
+                    "2027-01-01",
+                    "",
+                ],
+            }
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            catalog_path = Path(directory) / "catalog.csv"
+            financing_path = Path(directory) / "financing.csv"
+            catalog.to_csv(catalog_path, index=False, encoding="utf-8-sig")
+            financing.to_csv(financing_path, index=False, encoding="utf-8-sig")
+            result = catalyst.load_recent_listing_candidates(
+                as_of="2026-12-13",
+                catalog_path=catalog_path,
+                financing_path=financing_path,
+            )
+        self.assertEqual(result["证券代码"].tolist(), ["600002.SH"])
+        self.assertEqual(result.iloc[0]["上市日期"], "2025-01-01")
+        self.assertEqual(list(result.columns), list(catalyst.RECENT_LISTING_SOURCE_COLUMNS))
+
+    def test_recent_listing_amount_signal_applies_50m_threshold(self):
+        liquid = make_volume_daily(
+            [10.0] * 20, [9.0] * 20, [10_000_000.0] * 20
+        )
+        signal = catalyst.recent_listing_amount_signal(liquid)
+        self.assertIsNotNone(signal)
+        self.assertAlmostEqual(signal["近20日日均成交额(亿元)"], 1.0)
+        self.assertEqual(signal["数据日期"], "2026-01-20")
+
+        illiquid = make_volume_daily([10.0] * 20, [9.0] * 20, [1_000.0] * 20)
+        self.assertIsNone(catalyst.recent_listing_amount_signal(illiquid))
+        self.assertIsNone(catalyst.recent_listing_amount_signal(pd.DataFrame()))
+
+    def test_screen_recent_listings_returns_hits_and_failure_details(self):
+        candidates = pd.DataFrame(
+            {
+                "证券代码": ["600001.SH", "600002.SH", "600003.SH"],
+                "公司名称": ["甲", "乙", "丙"],
+                "申万三级行业": ["行业A", "行业B", "行业C"],
+                "上市日期": ["2025-01-01", "2025-02-01", "2025-03-01"],
+            }
+        )
+        liquid = make_volume_daily([10.0] * 20, [9.0] * 20, [10_000_000.0] * 20)
+
+        def loader(code: str) -> pd.DataFrame:
+            if code == "600001.SH":
+                return liquid
+            if code == "600002.SH":
+                raise RuntimeError("网络失败")
+            return pd.DataFrame(columns=catalyst.DAILY_COLUMNS)
+
+        progress: list[tuple[int, int]] = []
+        result, failures = catalyst.screen_recent_listings(
+            candidates,
+            daily_loader=loader,
+            progress=lambda done, total: progress.append((done, total)),
+            max_workers=1,
+        )
+        self.assertEqual(result["证券代码"].tolist(), ["600001.SH"])
+        self.assertEqual(list(result.columns), list(catalyst.RECENT_LISTING_RESULT_COLUMNS))
+        self.assertEqual(failures, ["600002.SH 乙：网络失败"])
+        self.assertEqual(progress, [(1, 3), (2, 3), (3, 3)])
+
+
 class NotificationTests(unittest.TestCase):
     def setUp(self) -> None:
         import daily_refresh

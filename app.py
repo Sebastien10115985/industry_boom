@@ -126,6 +126,10 @@ from catalyst import (
     load_watch_daily,
     save_bottom_volume_cache,
     screen_bottom_volume,
+    screen_recent_listings,
+    load_recent_listing_candidates,
+    RECENT_LISTING_SOURCE_COLUMNS,
+    daily_path,
     stock_source_symbol,
     save_config as save_catalyst_config,
     save_keywords_for,
@@ -890,6 +894,13 @@ except Exception as exc:
 watchlist = select_watchlist(ranking, min_score=60.0)
 # 底部放量扫描用全部观察库标的（命中行业排名），不受页面 60 分展示阈值影响
 bottom_volume_source = ranking[ranking["in_watchlist"]].copy()
+# 次新观察池只从当前申万三级成份股中选，上市日期取融资分红缓存
+try:
+    recent_listing_source = load_recent_listing_candidates()
+    recent_listing_source_error = ""
+except Exception as exc:
+    recent_listing_source = pd.DataFrame(columns=list(RECENT_LISTING_SOURCE_COLUMNS))
+    recent_listing_source_error = str(exc)
 industry_count = ranking["industry_l3_id"].nunique() if not ranking.empty else 0
 eligible_count = int(ranking["eligible"].sum()) if not ranking.empty else 0
 
@@ -2183,6 +2194,11 @@ def _load_watch_daily(company_id: str, warnings: list[str] | None = None) -> pd.
     return load_watch_daily(company_id, warnings)
 
 
+def _load_recent_listing_cached_daily(company_id: str) -> pd.DataFrame:
+    """次新观察池本地缓存日线：缓存文件使用不带交易所后缀的六位代码。"""
+    return load_daily(str(company_id).split(".")[0])
+
+
 def _scan_bottom_volume_pool(
     warnings: list[str] | None = None, progress: Any | None = None
 ) -> tuple[pd.DataFrame, list[str]]:
@@ -2404,6 +2420,85 @@ with watch_tab:
         with st.expander(f"扫描失败明细（{len(failed)} 只）", expanded=False):
             for item in failed:
                 st.caption(item)
+
+    st.divider()
+    st.markdown("**次新观察池**")
+    if recent_listing_source_error:
+        st.warning(f"次新观察池候选读取失败：{recent_listing_source_error}")
+    else:
+        st.caption(
+            "筛选口径：申万三级成份股中上市日期距今天不超过 2 年，近 20 个交易日"
+            "日均成交额代理值（收盘价×成交量）> 5000 万元；上市日期来自融资分红缓存。"
+        )
+        recent_scan_col, _ = st.columns([3, 2])
+        recent_scan_clicked = recent_scan_col.button(
+            "扫描次新观察池（更新日均成交额）",
+            key="recent_listing_scan",
+            width="stretch",
+            type="primary",
+        )
+        if recent_scan_clicked:
+            recent_warnings: list[str] = []
+            with st.spinner("正在补齐次新候选日线并重新筛选…"):
+                recent_progress = st.progress(0.0)
+
+                def _advance_recent(done: int, total: int) -> None:
+                    recent_progress.progress(done / total if total else 1.0)
+
+                recent_pool, recent_failures = screen_recent_listings(
+                    recent_listing_source,
+                    daily_loader=lambda code: _load_watch_daily(code, recent_warnings),
+                    progress=_advance_recent,
+                    max_workers=4,
+                )
+            recent_failures = sorted(set(recent_failures + recent_warnings))
+            st.session_state["recent_listing_pool"] = recent_pool
+            st.session_state["recent_listing_failures"] = recent_failures
+            st.session_state["recent_listing_source_count"] = len(recent_listing_source)
+            st.success(
+                f"扫描完成：候选 {len(recent_listing_source)} 只，命中 {len(recent_pool)} 只，"
+                f"失败 {len(recent_failures)} 只。"
+            )
+            recent_full_scan = True
+        elif (
+            st.session_state.get("recent_listing_pool") is not None
+            and st.session_state.get("recent_listing_source_count") == len(recent_listing_source)
+        ):
+            recent_pool = st.session_state["recent_listing_pool"]
+            recent_failures = st.session_state.get("recent_listing_failures", [])
+            recent_full_scan = True
+        else:
+            recent_pool, recent_failures = screen_recent_listings(
+                recent_listing_source,
+                daily_loader=_load_recent_listing_cached_daily,
+                max_workers=4,
+            )
+            recent_full_scan = False
+
+        cached_recent_count = sum(
+            1
+            for code in recent_listing_source["证券代码"].astype(str)
+            if daily_path(str(code).split(".")[0]).exists()
+        )
+        st.caption(
+            f"候选 {len(recent_listing_source)} 只，本地已有日线 {cached_recent_count} 只；"
+            f"当前显示 {len(recent_pool)} 只。"
+            + ("已按全部候选扫描。" if recent_full_scan else "点击上方按钮可补齐全部候选日线。")
+        )
+        if recent_pool.empty:
+            st.info("暂无符合次新观察池条件的股票。")
+        else:
+            display_recent = recent_pool.copy()
+            display_recent["近20日日均成交额(亿元)"] = display_recent[
+                "近20日日均成交额(亿元)"
+            ].map(lambda value: f"{value:.2f}")
+            st.dataframe(display_recent, width="stretch", hide_index=True)
+        if recent_failures:
+            with st.expander(
+                f"次新观察池扫描失败明细（{len(recent_failures)} 只）", expanded=False
+            ):
+                for item in recent_failures:
+                    st.caption(item)
 
 with prosperity_tab:
     st.caption(

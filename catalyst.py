@@ -18,7 +18,7 @@ import os
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -73,6 +73,24 @@ BOTTOM_VOLUME_RESULT_COLUMNS = (
     "筑底交易日",
     "连续放量天数",
     "近5日日均成交额(亿元)",
+    "数据日期",
+)
+
+# 观察库「次新观察池」口径：申万三级成份股、上市两年内、近 20 个交易日日均成交额 > 5000 万元。
+RECENT_LISTING_YEARS = 2
+RECENT_AMOUNT_LOOKBACK_DAYS = 20
+RECENT_MIN_AVG_AMOUNT = 5e7
+RECENT_LISTING_CATALOG_PATH = PROJECT_DIR / "catalog" / "sw_l3_constituents.csv"
+RECENT_LISTING_FINANCING_PATH = PROJECT_DIR / "data" / "financing_dividend.csv"
+RECENT_LISTING_SOURCE_COLUMNS = (
+    "证券代码",
+    "公司名称",
+    "申万三级行业",
+    "上市日期",
+)
+RECENT_LISTING_RESULT_COLUMNS = (
+    *RECENT_LISTING_SOURCE_COLUMNS,
+    "近20日日均成交额(亿元)",
     "数据日期",
 )
 
@@ -514,6 +532,152 @@ def load_watch_daily(company_id: str, warnings: list[str] | None = None) -> pd.D
         if warning and warnings is not None:
             warnings.append(warning)
     return frame
+
+
+def load_recent_listing_candidates(
+    as_of: date | str | pd.Timestamp | None = None,
+    catalog_path: str | Path = RECENT_LISTING_CATALOG_PATH,
+    financing_path: str | Path = RECENT_LISTING_FINANCING_PATH,
+) -> pd.DataFrame:
+    """从申万三级成份股中选出上市日期在近两年内的公司。"""
+    reference = pd.Timestamp(as_of) if as_of is not None else pd.Timestamp(date.today())
+    cutoff = reference - pd.DateOffset(years=RECENT_LISTING_YEARS)
+    catalog = pd.read_csv(catalog_path, dtype={"company_id": str}, encoding="utf-8-sig")
+    source_columns = ["company_id", "company_name", "industry_l3_name"]
+    missing = [column for column in source_columns if column not in catalog.columns]
+    if missing:
+        raise ValueError(f"申万三级成份表缺少字段：{', '.join(missing)}")
+
+    financing = pd.read_csv(financing_path, dtype={"company_id": str}, encoding="utf-8-sig")
+    if "listing_date" not in financing.columns:
+        raise ValueError("融资分红缓存缺少 listing_date 字段")
+    listing = financing[["company_id", "listing_date"]].drop_duplicates(
+        "company_id", keep="last"
+    )
+
+    merged = (
+        catalog[source_columns]
+        .merge(listing, on="company_id", how="left")
+        .drop_duplicates("company_id", keep="first")
+    )
+    listing_dates = pd.to_datetime(merged["listing_date"], errors="coerce")
+    mask = listing_dates.between(cutoff, reference, inclusive="both")
+    selected = merged.loc[mask].copy()
+    selected["上市日期"] = listing_dates.loc[mask].dt.strftime("%Y-%m-%d")
+    return (
+        selected.rename(
+            columns={
+                "company_id": "证券代码",
+                "company_name": "公司名称",
+                "industry_l3_name": "申万三级行业",
+            }
+        )
+        .reindex(columns=list(RECENT_LISTING_SOURCE_COLUMNS))
+        .sort_values(["上市日期", "证券代码"], ascending=[False, True])
+        .reset_index(drop=True)
+    )
+
+
+def recent_listing_amount_signal(
+    daily: pd.DataFrame | None,
+    *,
+    lookback: int = RECENT_AMOUNT_LOOKBACK_DAYS,
+    min_amount: float = RECENT_MIN_AVG_AMOUNT,
+) -> dict[str, Any] | None:
+    """近 20 个交易日日均成交额代理（收盘价×成交量）是否超过阈值。"""
+    if daily is None or daily.empty:
+        return None
+    frame = daily
+    if "date" in frame.columns:
+        frame = _normalise_daily(frame, "recent_listing")
+    frame = frame.dropna(subset=["close", "volume"])
+    if frame.empty:
+        return None
+    tail = frame.tail(int(lookback))
+    close = pd.to_numeric(tail["close"], errors="coerce")
+    volume = pd.to_numeric(tail["volume"], errors="coerce")
+    average = (close * volume).mean()
+    if pd.isna(average) or float(average) <= float(min_amount):
+        return None
+    last_date = frame.index[-1]
+    date_text = (
+        last_date.date().isoformat()
+        if hasattr(last_date, "date")
+        else str(last_date)[:10]
+    )
+    return {
+        "近20日日均成交额(亿元)": float(average) / 1e8,
+        "数据日期": date_text,
+    }
+
+
+def screen_recent_listings(
+    candidates: pd.DataFrame,
+    *,
+    daily_loader: Callable[[str], pd.DataFrame],
+    progress: Callable[[int, int], None] | None = None,
+    max_workers: int = 4,
+    lookback: int = RECENT_AMOUNT_LOOKBACK_DAYS,
+    min_amount: float = RECENT_MIN_AVG_AMOUNT,
+) -> tuple[pd.DataFrame, list[str]]:
+    """扫描次新候选，返回命中池与逐只失败原因；空日线视为未缓存，不计失败。"""
+    missing = [column for column in RECENT_LISTING_SOURCE_COLUMNS if column not in candidates.columns]
+    if missing:
+        raise ValueError(f"缺少次新候选字段：{', '.join(missing)}")
+    if candidates.empty:
+        return pd.DataFrame(columns=RECENT_LISTING_RESULT_COLUMNS), []
+
+    criteria = {"lookback": lookback, "min_amount": min_amount}
+    rows = candidates.to_dict("records")
+    total = len(rows)
+    records: list[dict[str, Any]] = []
+    failures: list[str] = []
+
+    def scan(row: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+        code = str(row.get("证券代码") or "").strip()
+        label = str(row.get("公司名称") or "").strip()
+        if not code:
+            return None, "空证券代码"
+        try:
+            signal = recent_listing_amount_signal(daily_loader(code), **criteria)
+        except Exception as exc:
+            return None, f"{code} {label}".strip() + f"：{exc}"
+        if signal is None:
+            return None, ""
+        record = {column: row.get(column) for column in RECENT_LISTING_SOURCE_COLUMNS}
+        record["上市日期"] = str(record.get("上市日期") or "")[:10]
+        record.update(signal)
+        return record, ""
+
+    workers = max(1, int(max_workers or 1))
+    if workers == 1:
+        for index, row in enumerate(rows, start=1):
+            record, error = scan(row)
+            if record:
+                records.append(record)
+            if error:
+                failures.append(error)
+            if progress:
+                progress(index, total)
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            futures = {executor.submit(scan, row): row for row in rows}
+            for index, future in enumerate(as_completed(futures), start=1):
+                record, error = future.result()
+                if record:
+                    records.append(record)
+                if error:
+                    failures.append(error)
+                if progress:
+                    progress(index, total)
+
+    if not records:
+        return pd.DataFrame(columns=RECENT_LISTING_RESULT_COLUMNS), sorted(failures)
+    result = pd.DataFrame(records).reindex(columns=RECENT_LISTING_RESULT_COLUMNS)
+    return (
+        result.sort_values("近20日日均成交额(亿元)", ascending=False).reset_index(drop=True),
+        sorted(failures),
+    )
 
 
 def save_bottom_volume_cache(
