@@ -34,7 +34,6 @@ from bull_bear import (  # noqa: E402
 )
 from bull_bear.data_loader import _append_spot_if_needed  # noqa: E402
 from regime_provider import (  # noqa: E402
-    _restore_cache_from_bundled,
     compute_or_cached_report,
     load_cached_report,
 )
@@ -315,22 +314,6 @@ class BullBearAlgorithmTests(unittest.TestCase):
         self.assertIn("fallback_reason", report)
         self.assertIn("`000016`（上证50）", report["fallback_reason"])
         self.assertIn("改用已缓存的上次估算结果", report["latest"]["warnings"][0])
-
-    def test_bundled_cache_restores_empty_data_dir(self) -> None:
-        temp_dir = TemporaryDirectory(dir=str(Path(__file__).resolve().parent))
-        self.addCleanup(temp_dir.cleanup)
-        base = Path(temp_dir.name)
-        config = replace(
-            self.config,
-            cache_dir=base / "regime",
-            latest_path=base / "latest.json",
-            history_path=base / "history.csv",
-        )
-        _restore_cache_from_bundled(config)
-        self.assertTrue((config.cache_dir / "000016.csv").exists())
-        self.assertTrue(config.latest_path.exists())
-        self.assertTrue(config.history_path.exists())
-        self.assertIsNotNone(load_cached_report(self._write_config_with_paths(base)))
 
     def _write_config_with_paths(self, base: Path) -> Path:
         payload = self.config.to_dict()

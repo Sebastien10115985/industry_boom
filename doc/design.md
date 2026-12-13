@@ -975,7 +975,6 @@ PDF 文本读取依赖 `pypdf`，科目定位、附注编号剔除、数字清�
 | `data/regime/<代码>.csv` | CSV | 牛熊数据模块 | 五个宽基指数日线。 |
 | `data/regime/bull_bear_history.csv` | CSV | 牛熊报告模块 | 综合分历史序列。 |
 | `data/regime/bull_bear_latest.json` | JSON | 牛熊报告模块 | 最新结果与状态。 |
-| `bundled_data/regime/` | CSV/JSON | 随软件分发 | 缓存缺失时的只读备份。 |
 | `data/catalyst/<代码>_daily.csv` | CSV | 消息催化模块 | 商品或股票日线。 |
 | `data/catalyst/score_<代码>.csv` | CSV | 消息催化模块 | 分值曲线缓存。 |
 | `data/catalyst/meta_<代码>.json` | JSON | 消息催化模块 | 日线指纹与参数签名。 |
