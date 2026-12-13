@@ -296,6 +296,45 @@ class OnlinePipelineTests(unittest.TestCase):
         self.assertAlmostEqual(result["overseas_revenue"], 600.0)
         self.assertAlmostEqual(result["overseas_revenue_share"], 0.60)
 
+    def test_extract_ignores_external_sales_for_600862(self) -> None:
+        """中航高科「对外销售」是全公司对外销售，不能当成海外营收。"""
+        report = ReportRecord(
+            company_id="600862.SH",
+            company_name="中航高科",
+            announcement_id="A-OVERSEAS-600862",
+            announcement_date="2026-03-14",
+            report_period="2025-12-31",
+            report_type="年度",
+            title="中航高科2025年年度报告",
+            pdf_url="https://static.cninfo.com.cn/demo-600862.pdf",
+        )
+        statement = """
+合并利润表
+单位：元
+一、营业总收入 5,007,841,402.15 5,072,195,000.00
+其中：营业收入 5,007,841,402.15 5,072,195,000.00
+其中：营业成本 3,124,943,113.36 3,180,000,000.00
+归属于母公司所有者的净利润 1,030,822,682.94 1,156,000,000.00
+"""
+        region = """
+单位：万元 币种：人民币
+主营业务分地区情况
+分地区 营业收入 营业成本 毛利率（%）
+境内销售 476,967.18 297,311.95 37.67 -2.32 -0.44 -1.18
+境外销售 15,791.56 9,007.01 42.96 43.37 9.39 17.71
+主营业务分销售模式情况
+销售模式 营业收入 营业成本 毛利率（%）
+对外销售 492,758.74 306,318.96 37.84 -1.31 -0.17 减少 0.71
+个百分点
+"""
+        with patch("financial_extract._extract_pages", return_value=[statement, "", "", region]):
+            result = extract_financial_metrics(b"%PDF-demo", report)
+        self.assertAlmostEqual(result["revenue"], 5_007_841_402.15)
+        self.assertAlmostEqual(result["overseas_revenue"], 157_915_600.0)
+        self.assertAlmostEqual(result["overseas_revenue_share"], 0.0315336664, places=8)
+        self.assertAlmostEqual(result["overseas_profit"], 67_845_500.0)
+        self.assertAlmostEqual(result["overseas_profit_share"], 0.0360324782, places=8)
+
     def test_extract_skips_note_reference_column(self) -> None:
         """利润表科目后常跟附注列（如「七、61」），不能把它当金额。"""
         report = ReportRecord(
@@ -373,21 +412,38 @@ class OnlinePipelineTests(unittest.TestCase):
         )
         self.assertEqual(
             list(shown["海外营收占比(海外营收金额)"]),
-            ["80.00%(9.36亿)", "10.00%(2.00千万)", ""],
+            [" 80.00%(9.36亿)", " 10.00%(2.00千万)", ""],
         )
         self.assertEqual(
             list(shown["海外利润占比(海外利润)"]),
-            ["70.00%(1.88亿)", "20.00%(100.00万)", "30.00%(3.00千万)"],
+            [" 70.00%(1.88亿)", " 20.00%(100.00万)", " 30.00%(3.00千万)"],
         )
         self.assertNotIn("海外营收金额(元)", shown.columns)
         self.assertNotIn("海外利润金额(元)", shown.columns)
+
+    def test_overseas_ratio_text_sorts_by_numeric_value(self) -> None:
+        """表头点击排序时，8.07% 不能因字典序排在 77.58% 前面。"""
+        frame = pd.DataFrame(
+            {
+                "company_name": ["海螺水泥", "山推股份", "永杰新材"],
+                "海外营收占比(海外营收金额)": [
+                    "  8.07%(297.88万)",
+                    " 77.58%(64.22亿)",
+                    "100.00%(96.41元)",
+                ],
+            }
+        )
+        ordered = sort_by_metric(frame, "海外营收占比(海外营收金额)")
+        self.assertEqual(
+            list(ordered["company_name"]), ["永杰新材", "山推股份", "海螺水泥"]
+        )
 
     def test_overseas_amount_column_missing_falls_back_to_ratio(self) -> None:
         """没有金额辅助列时仍只展示百分比，兼容行业明细等不含金额的表。"""
         shown = apply_display_units(
             pd.DataFrame({"海外营收占比(海外营收金额)": [0.3633, np.nan]})
         )
-        self.assertEqual(list(shown["海外营收占比(海外营收金额)"]), ["36.33%", ""])
+        self.assertEqual(list(shown["海外营收占比(海外营收金额)"]), [" 36.33%", ""])
 
     def test_parse_chinese_update_commands(self) -> None:
         seed = parse_update_command("更新知名公司 截止 2026-10-31")

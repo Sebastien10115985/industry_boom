@@ -34,6 +34,11 @@ def sort_by_metric(frame: pd.DataFrame, metric_column: str | None) -> pd.DataFra
     if frame.empty or not metric_column or metric_column not in frame.columns:
         return frame
     values = pd.to_numeric(frame[metric_column], errors="coerce")
+    # 表格列可能已经是「8.07%(2.98百万)」这类文本，表头点击排序时补一次数值解析
+    if values.isna().any():
+        texts = frame[metric_column].astype(str).str.strip()
+        parsed = texts.str.extract(r"^(-?\d+(?:\.\d+)?)")[0]
+        values = values.fillna(pd.to_numeric(parsed, errors="coerce"))
     ordered = frame.assign(_sort_value=values).sort_values(
         "_sort_value", ascending=False, na_position="last", kind="mergesort"
     )
@@ -45,6 +50,11 @@ OVERSEAS_RATIO_AMOUNT_PAIRS = (
     ("海外营收占比(海外营收金额)", "海外营收金额(元)"),
     ("海外利润占比(海外利润)", "海外利润金额(元)"),
 )
+
+
+def _sortable_ratio_text(value: float) -> str:
+    """固定百分比宽度，使表头按文本排序时也与数值大小一致。"""
+    return f"{value:.2f}%".rjust(7)
 
 
 def _format_overseas_amount(value: object) -> str:
@@ -81,7 +91,9 @@ def apply_display_units(shown: pd.DataFrame) -> pd.DataFrame:
             continue
         values = (pd.to_numeric(shown[ratio_column], errors="coerce") * 100).round(2)
         if amount_column in shown:
-            ratio_text = values.map(lambda value: "" if pd.isna(value) else f"{value:.2f}%")
+            ratio_text = values.map(
+                lambda value: "" if pd.isna(value) else _sortable_ratio_text(value)
+            )
             amount_text = shown[amount_column].map(_format_overseas_amount)
             shown[ratio_column] = [
                 f"{ratio}({amount})" if ratio and amount else ratio or amount
@@ -90,7 +102,7 @@ def apply_display_units(shown: pd.DataFrame) -> pd.DataFrame:
             shown = shown.drop(columns=[amount_column])
         else:
             shown[ratio_column] = values.map(
-                lambda value: "" if pd.isna(value) else f"{value:.2f}%"
+                lambda value: "" if pd.isna(value) else _sortable_ratio_text(value)
             )
     if "综合得分" in shown:
         shown["综合得分"] = pd.to_numeric(shown["综合得分"], errors="coerce").round(2)
