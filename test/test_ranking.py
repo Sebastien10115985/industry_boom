@@ -97,6 +97,8 @@ class RankingTests(unittest.TestCase):
                 "profit_yoy": [np.nan, np.nan, np.nan],
                 "overseas_revenue_share": [0.60, np.nan, np.nan],
                 "overseas_profit_share": [0.70, np.nan, np.nan],
+                "overseas_revenue": [6.0e8, np.nan, np.nan],
+                "overseas_profit": [7.0e7, np.nan, np.nan],
             }
         )
         prepared = prepare_growth_metrics(frame)
@@ -106,6 +108,8 @@ class RankingTests(unittest.TestCase):
         ].iloc[0]
         self.assertAlmostEqual(current["overseas_revenue_share"], 0.60)
         self.assertAlmostEqual(current["overseas_profit_share"], 0.70)
+        self.assertAlmostEqual(current["overseas_revenue"], 6.0e8)
+        self.assertAlmostEqual(current["overseas_profit"], 7.0e7)
         other = prepared.loc[prepared["company_id"].eq("B")].iloc[0]
         self.assertTrue(np.isnan(other["overseas_revenue_share"]))
 

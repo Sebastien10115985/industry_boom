@@ -199,7 +199,14 @@ def prepare_growth_metrics(
         if "announcement_date" in frame:
             sort_columns.append("announcement_date")
         chronology = frame.sort_values(sort_columns).index
-        for column in ("overseas_revenue_share", "overseas_profit_share"):
+        # 占比与金额一并向后带入，避免季报只显示占比而金额为空；
+        # 金额沿用最近一期年报/半年报披露的当年累计数。
+        for column in (
+            "overseas_revenue_share",
+            "overseas_profit_share",
+            "overseas_revenue",
+            "overseas_profit",
+        ):
             if column not in frame:
                 frame[column] = np.nan
             frame[column] = pd.to_numeric(frame[column], errors="coerce")

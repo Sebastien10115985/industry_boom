@@ -910,6 +910,8 @@ DISPLAY_COLUMNS = [
     "gross_margin",
     "overseas_revenue_share",
     "overseas_profit_share",
+    "overseas_revenue",
+    "overseas_profit",
     "announcement_date",
     "missing_metrics",
 ]
@@ -928,8 +930,10 @@ COLUMN_LABELS = {
     "revenue_yoy": "营收增长率(%)",
     "profit_growth_adjusted": "利润增长率(%)",
     "gross_margin": "毛利率(%)",
-    "overseas_revenue_share": "海外营收占比",
-    "overseas_profit_share": "利润占比",
+    "overseas_revenue_share": "海外营收占比(海外营收金额)",
+    "overseas_profit_share": "海外利润占比(海外利润)",
+    "overseas_revenue": "海外营收金额(元)",
+    "overseas_profit": "海外利润金额(元)",
     "announcement_date": "公告日",
     "missing_metrics": "缺失指标",
 }
@@ -943,14 +947,15 @@ SORT_METRICS: dict[str, str] = {
     "营收增长率": "revenue_yoy",
     "利润增长率": "profit_growth_adjusted",
     "毛利率": "gross_margin",
-    "海外营收占比": "overseas_revenue_share",
-    "利润占比": "overseas_profit_share",
+    "海外营收占比(海外营收金额)": "overseas_revenue_share",
+    "海外利润占比(海外利润)": "overseas_profit_share",
 }
 
 UNIT_CAPTION = (
     "单位：市值亿元，营收与净利润千万元，增长率与毛利率为百分比。"
-    "海外营收占比为境外收入占营业收入比重；利润占比按分地区毛利占合并毛利估算，"
-    "年报未披露分地区净利润时以毛利近似，季报未披露时沿用最近一期。"
+    "海外营收占比为境外收入占营业收入比重，海外利润占比按分地区毛利占合并毛利估算，"
+    "年报未披露分地区净利润时以毛利近似；括号内为最近一期年报/半年报披露的当年累计金额，"
+    "按亿元或千万元显示，季报未披露时沿用最近一期。"
     "上方选定排序依据后表格按该项从高到低排列，"
     "缺失该指标的公司排在最后；点击表头也可临时改排序。"
 )

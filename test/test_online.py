@@ -355,6 +355,8 @@ class OnlinePipelineTests(unittest.TestCase):
                 "company_name": ["A", "B", "C"],
                 "overseas_revenue_share": [0.10, 0.80, np.nan],
                 "overseas_profit_share": [0.20, 0.70, 0.30],
+                "overseas_revenue": [2e7, 9.36e8, np.nan],
+                "overseas_profit": [1e6, 1.88e8, 3e7],
             }
         )
         ordered = sort_by_metric(frame, "overseas_revenue_share")
@@ -362,13 +364,30 @@ class OnlinePipelineTests(unittest.TestCase):
         shown = apply_display_units(
             ordered.rename(
                 columns={
-                    "overseas_revenue_share": "海外营收占比",
-                    "overseas_profit_share": "利润占比",
+                    "overseas_revenue_share": "海外营收占比(海外营收金额)",
+                    "overseas_profit_share": "海外利润占比(海外利润)",
+                    "overseas_revenue": "海外营收金额(元)",
+                    "overseas_profit": "海外利润金额(元)",
                 }
             )
         )
-        self.assertEqual(list(shown["海外营收占比"]), ["80.00%", "10.00%", ""])
-        self.assertEqual(list(shown["利润占比"]), ["70.00%", "20.00%", "30.00%"])
+        self.assertEqual(
+            list(shown["海外营收占比(海外营收金额)"]),
+            ["80.00%(9.36亿)", "10.00%(2.00千万)", ""],
+        )
+        self.assertEqual(
+            list(shown["海外利润占比(海外利润)"]),
+            ["70.00%(1.88亿)", "20.00%(100.00万)", "30.00%(3.00千万)"],
+        )
+        self.assertNotIn("海外营收金额(元)", shown.columns)
+        self.assertNotIn("海外利润金额(元)", shown.columns)
+
+    def test_overseas_amount_column_missing_falls_back_to_ratio(self) -> None:
+        """没有金额辅助列时仍只展示百分比，兼容行业明细等不含金额的表。"""
+        shown = apply_display_units(
+            pd.DataFrame({"海外营收占比(海外营收金额)": [0.3633, np.nan]})
+        )
+        self.assertEqual(list(shown["海外营收占比(海外营收金额)"]), ["36.33%", ""])
 
     def test_parse_chinese_update_commands(self) -> None:
         seed = parse_update_command("更新知名公司 截止 2026-10-31")

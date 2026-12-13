@@ -40,6 +40,28 @@ def sort_by_metric(frame: pd.DataFrame, metric_column: str | None) -> pd.DataFra
     return ordered.drop(columns="_sort_value")
 
 
+# 海外占比列与金额辅助列的对应关系：金额在展示时并入占比单元格后删除辅助列
+OVERSEAS_RATIO_AMOUNT_PAIRS = (
+    ("海外营收占比(海外营收金额)", "海外营收金额(元)"),
+    ("海外利润占比(海外利润)", "海外利润金额(元)"),
+)
+
+
+def _format_overseas_amount(value: object) -> str:
+    """把以元为单位的金额格式化为「9.36亿 / 1.20千万 / 3.45万」文本。"""
+    number = pd.to_numeric(pd.Series([value]), errors="coerce").iloc[0]
+    if pd.isna(number):
+        return ""
+    number = float(number)
+    if abs(number) >= 1e8:
+        return f"{number / 1e8:.2f}亿"
+    if abs(number) >= 1e7:
+        return f"{number / 1e7:.2f}千万"
+    if abs(number) >= 1e4:
+        return f"{number / 1e4:.2f}万"
+    return f"{number:.0f}元"
+
+
 def apply_display_units(shown: pd.DataFrame) -> pd.DataFrame:
     """把原始数值换算成表格展示单位并统一小数位。"""
     shown = shown.copy()
@@ -54,10 +76,22 @@ def apply_display_units(shown: pd.DataFrame) -> pd.DataFrame:
     for column in ("营收增长率(%)", "利润增长率(%)", "毛利率(%)"):
         if column in shown:
             shown[column] = (pd.to_numeric(shown[column], errors="coerce") * 100).round(2)
-    for column in ("海外营收占比", "利润占比"):
-        if column in shown:
-            values = (pd.to_numeric(shown[column], errors="coerce") * 100).round(2)
-            shown[column] = values.map(lambda value: "" if pd.isna(value) else f"{value:.2f}%")
+    for ratio_column, amount_column in OVERSEAS_RATIO_AMOUNT_PAIRS:
+        if ratio_column not in shown:
+            continue
+        values = (pd.to_numeric(shown[ratio_column], errors="coerce") * 100).round(2)
+        if amount_column in shown:
+            ratio_text = values.map(lambda value: "" if pd.isna(value) else f"{value:.2f}%")
+            amount_text = shown[amount_column].map(_format_overseas_amount)
+            shown[ratio_column] = [
+                f"{ratio}({amount})" if ratio and amount else ratio or amount
+                for ratio, amount in zip(ratio_text, amount_text)
+            ]
+            shown = shown.drop(columns=[amount_column])
+        else:
+            shown[ratio_column] = values.map(
+                lambda value: "" if pd.isna(value) else f"{value:.2f}%"
+            )
     if "综合得分" in shown:
         shown["综合得分"] = pd.to_numeric(shown["综合得分"], errors="coerce").round(2)
     if "数据完整度" in shown:
