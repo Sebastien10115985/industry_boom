@@ -335,6 +335,66 @@ class OnlinePipelineTests(unittest.TestCase):
         self.assertAlmostEqual(result["overseas_profit"], 67_845_500.0)
         self.assertAlmostEqual(result["overseas_profit_share"], 0.0360324782, places=8)
 
+    def test_extract_rejects_tiny_overseas_revenue(self) -> None:
+        """海外金额 96.41 元不能相对 96.41 亿元营收算成 100%。"""
+        report = ReportRecord(
+            company_id="603271.SH",
+            company_name="永杰新材",
+            announcement_id="A-OVERSEAS-TINY",
+            announcement_date="2026-03-31",
+            report_period="2025-12-31",
+            report_type="年度",
+            title="永杰新材2025年年度报告",
+            pdf_url="https://static.cninfo.com.cn/demo-tiny-overseas.pdf",
+        )
+        statement = """
+合并利润表
+单位：元
+一、营业总收入 9,641,060,941.74 8,111,357,795.24
+其中：营业收入 9,641,060,941.74 8,111,357,795.24
+其中：营业成本 8,759,418,000.49 7,403,195,952.88
+归属于母公司所有者的净利润 415,271,234.11 318,781,000.00
+"""
+        region = """
+单位：元 币种：人民币
+营业收入 营业成本
+境外 96.41 92.26
+"""
+        with patch("financial_extract._extract_pages", return_value=[statement, "", "", region]):
+            result = extract_financial_metrics(b"%PDF-demo", report)
+        self.assertTrue(np.isnan(result["overseas_revenue"]))
+        self.assertTrue(np.isnan(result["overseas_revenue_share"]))
+
+    def test_extract_rejects_overseas_profit_far_above_net_profit(self) -> None:
+        """海外毛利远超归母净利润时，说明金额列取错，不能参与占比计算。"""
+        report = ReportRecord(
+            company_id="000002.SZ",
+            company_name="示例股份",
+            announcement_id="A-OVERSEAS-PROFIT",
+            announcement_date="2026-04-01",
+            report_period="2025-12-31",
+            report_type="年度",
+            title="示例股份2025年年度报告",
+            pdf_url="https://static.cninfo.com.cn/demo-overseas-profit.pdf",
+        )
+        statement = """
+合并利润表
+单位：元
+一、营业总收入 1,000 800
+其中：营业收入 1,000 800
+其中：营业成本 700 650
+归属于母公司所有者的净利润 10 8
+"""
+        region = """
+单位：元
+营业收入 营业成本
+境外 800 0
+"""
+        with patch("financial_extract._extract_pages", return_value=[statement, "", "", region]):
+            result = extract_financial_metrics(b"%PDF-demo", report)
+        self.assertTrue(np.isnan(result["overseas_profit"]))
+        self.assertTrue(np.isnan(result["overseas_profit_share"]))
+
     def test_extract_skips_note_reference_column(self) -> None:
         """利润表科目后常跟附注列（如「七、61」），不能把它当金额。"""
         report = ReportRecord(

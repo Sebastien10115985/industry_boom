@@ -143,6 +143,7 @@ def _extract_overseas_metrics(
     revenue: float,
     operating_cost: float,
     statement_multiplier: float,
+    net_profit: float = np.nan,
 ) -> dict[str, float]:
     """从分地区收入/成本表估算海外营收占比与毛利占比。
 
@@ -214,7 +215,8 @@ def _extract_overseas_metrics(
 
             overseas_revenue = values[0] * multiplier
             overseas_cost = values[1] * multiplier
-            # 过滤「海外布局超20家」这类叙述文字里的数字，避免误判为分地区行
+            # 先与合并利润表已抽取的营业收入对照：海外营收不能小于营收的万分之一，
+            # 也不能大于营收；否则多半是叙述里的「96.41亿元」或单位换算错误。
             if not revenue * 0.0001 <= overseas_revenue <= revenue * 1.05:
                 continue
             if not 0 <= overseas_cost <= overseas_revenue * 2:
@@ -236,6 +238,11 @@ def _extract_overseas_metrics(
                     matched_total = True
 
             overseas_profit = overseas_revenue - overseas_cost
+            # 海外金额来自分地区毛利，与归母净利润不是同一口径，但数量级不应离谱；
+            # 若远超净利润，通常说明把百分比或附注数字当成了金额。
+            if np.isfinite(net_profit) and net_profit > 0:
+                if abs(overseas_profit) > net_profit * 20:
+                    continue
             # 营收占比与年报披露口径一致，固定以合并利润表营业收入为分母；
             # 分地区表的合计仅用于毛利占比，避免两张表口径微差影响毛利分母。
             # 分地区表合计与利润表营业收入可能存在微小口径差，占比上限按 100% 处理
@@ -323,7 +330,9 @@ def extract_financial_metrics(
         elif abs(net_profit) + abs(prior_profit) > 0:
             profit_yoy = 2 * (net_profit - prior_profit) / (abs(net_profit) + abs(prior_profit))
 
-    overseas = _extract_overseas_metrics(page_texts, revenue, operating_cost, multiplier)
+    overseas = _extract_overseas_metrics(
+        page_texts, revenue, operating_cost, multiplier, net_profit
+    )
 
     found = sum(np.isfinite(value) for value in (revenue, net_profit, gross_margin))
     confidence = found / 3
