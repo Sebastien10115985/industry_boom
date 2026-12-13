@@ -46,7 +46,6 @@ from liquidity_sources import (  # noqa: E402
     load_cached_metric,
     update_liquidity_cache,
 )
-from market_cap_provider import load_market_caps, sync_market_caps  # noqa: E402
 from nbs_provider import load_history, update_history  # noqa: E402
 from ranking import prepare_growth_metrics, score_snapshot, select_snapshot  # noqa: E402
 from regime_provider import compute_or_cached_report, load_cached_report  # noqa: E402
@@ -668,11 +667,6 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
             return True, "、".join(stale_notes)
         return False, f"{len(CATALYST_SYMBOLS)} 个催化标的日线均已覆盖最近工作日"
 
-    def market_cap_check() -> tuple[bool, str]:
-        frame = load_market_caps()
-        latest = pd.to_datetime(frame["quote_date"], errors="coerce").max()
-        return daily_cache_status(latest, today=today)
-
     def bottom_volume_check() -> tuple[bool, str]:
         cached = load_bottom_volume_cache()
         if cached is None:
@@ -682,13 +676,6 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
     def refresh_catalyst() -> None:
         for item in CATALYST_SYMBOLS:
             build_symbol_report(item, config, force_refresh=True)
-
-    def refresh_market_caps() -> None:
-        frame = load_all_industry_financials()
-        if frame.empty or "company_id" not in frame.columns:
-            return
-        codes = [str(value).strip() for value in frame["company_id"].dropna().tolist()]
-        sync_market_caps(codes, refresh=True)
 
     return [
         {
@@ -720,11 +707,6 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
             "name": "消息催化标的日线",
             "check": catalyst_check,
             "update": refresh_catalyst,
-        },
-        {
-            "name": "个股市值行情",
-            "check": market_cap_check,
-            "update": refresh_market_caps,
         },
         {
             "name": "底部放量观察扫描",

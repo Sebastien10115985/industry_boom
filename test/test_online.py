@@ -499,6 +499,14 @@ class OnlinePipelineTests(unittest.TestCase):
             list(ordered["company_name"]), ["永杰新材", "山推股份", "海螺水泥"]
         )
 
+    def test_daily_sources_exclude_market_caps_and_financials(self) -> None:
+        """每日刷新固定不拉取财报与个股市值行情。"""
+        sources = daily_refresh._build_sources(daily_refresh.date.today(), object())
+        names = [str(item["name"]) for item in sources]
+        self.assertNotIn("个股市值行情", names)
+        self.assertFalse(any("财报" in name for name in names))
+        self.assertEqual(len(names), 7)
+
     def test_force_does_not_refresh_all_sources_by_default(self) -> None:
         """工作流 force 只跳过调度限制，不强制重刷每个数据源。"""
         with (
