@@ -12,6 +12,7 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
+import daily_refresh
 from app_utils import apply_display_units, sort_by_metric
 from cninfo_provider import ReportRecord, report_period_from_title
 from disclosure_pipeline import rank_online_financials
@@ -497,6 +498,26 @@ class OnlinePipelineTests(unittest.TestCase):
         self.assertEqual(
             list(ordered["company_name"]), ["永杰新材", "山推股份", "海螺水泥"]
         )
+
+    def test_force_does_not_refresh_all_sources_by_default(self) -> None:
+        """工作流 force 只跳过调度限制，不强制重刷每个数据源。"""
+        with (
+            patch.object(daily_refresh, "load_catalyst_config", return_value=object()),
+            patch.object(daily_refresh, "refresh_stale_sources", return_value=[]) as refresh,
+            patch.object(daily_refresh, "_write_status"),
+        ):
+            self.assertEqual(daily_refresh.main(force=True, force_sources=False), 0)
+        self.assertFalse(refresh.call_args.kwargs["force"])
+
+    def test_force_sources_keeps_full_refresh(self) -> None:
+        """显式 force_sources 仍保留全量刷新能力。"""
+        with (
+            patch.object(daily_refresh, "load_catalyst_config", return_value=object()),
+            patch.object(daily_refresh, "refresh_stale_sources", return_value=[]) as refresh,
+            patch.object(daily_refresh, "_write_status"),
+        ):
+            self.assertEqual(daily_refresh.main(force=True, force_sources=True), 0)
+        self.assertTrue(refresh.call_args.kwargs["force"])
 
     def test_overseas_amount_column_missing_falls_back_to_ratio(self) -> None:
         """没有金额辅助列时仍只展示百分比，兼容行业明细等不含金额的表。"""

@@ -63,6 +63,8 @@ data/export/wechat/
 data/notify_webhooks.json
 
 # ===== IDE编辑器文件（可选） =====
+# AI 助手工作区数据（运行台账，不入库）
+.workbuddy/
 # VSCode
 .vscode/
 # Pycharm

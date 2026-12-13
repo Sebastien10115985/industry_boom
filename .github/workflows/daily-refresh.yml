@@ -14,6 +14,14 @@ on:
         options:
           - "false"
           - "true"
+      force_sources:
+        description: "同时强制刷新所有数据源（耗时更久，默认只跳过调度限制）"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
 
 permissions:
   contents: read
@@ -43,6 +51,7 @@ jobs:
           LEGACY_URL: ${{ vars.APP_URL }}
           LEGACY_TOKEN: ${{ secrets.DAILY_REFRESH_TOKEN }}
           FORCE_REFRESH: ${{ github.event.inputs.force || 'false' }}
+          FORCE_SOURCES: ${{ github.event.inputs.force_sources || 'false' }}
           FORCE_NONCE: force-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           python - <<'PY'
@@ -69,6 +78,7 @@ jobs:
           CONSENT_MARKER = "免责声明与使用条款"
 
           force = os.getenv("FORCE_REFRESH", "false").strip().lower() in {"1", "true", "yes"}
+          force_sources = os.getenv("FORCE_SOURCES", "false").strip().lower() in {"1", "true", "yes"}
           force_nonce = os.getenv("FORCE_NONCE", "").strip()
           deployments = [
               ("streamlit", os.getenv("STREAMLIT_URL", ""), os.getenv("STREAMLIT_TOKEN", "")),
@@ -84,6 +94,11 @@ jobs:
                   query["force"] = "1"
                   if force_nonce:
                       query["nonce"] = force_nonce
+              # force=1 默认只跳过调度限制；只有显式选择 force_sources 才重刷全部数据源。
+              if force_sources:
+                  query["force_sources"] = "1"
+              elif force:
+                  query["force_sources"] = "0"
               return urlunsplit(
                   (parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)
               )

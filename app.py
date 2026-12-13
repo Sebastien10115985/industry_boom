@@ -418,10 +418,16 @@ def _consume_daily_refresh_request() -> bool:
         st.stop()
         return True
 
+    raw_force_sources = st.query_params.get("force_sources")
+    force_sources = (
+        None
+        if raw_force_sources is None
+        else str(raw_force_sources).strip().lower() in {"1", "true", "yes"}
+    )
     try:
         from daily_refresh import main as daily_refresh_main
 
-        result = daily_refresh_main(force=force)
+        result = daily_refresh_main(force=force, force_sources=force_sources)
     except Exception as exc:
         st.error(f"每日刷新执行失败：{exc}")
         st.stop()

@@ -734,7 +734,7 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
     ]
 
 
-def main(force: bool = False) -> int:
+def main(force: bool = False, force_sources: bool | None = None) -> int:
     started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     today = date.today()
     if not force and today.weekday() >= 5:
@@ -743,8 +743,11 @@ def main(force: bool = False) -> int:
         _write_status([{"name": "调度", "status": "skipped", "detail": message}], started_at, True)
         return 0
 
+    if force_sources is None:
+        # 兼容命令行与旧调用：--force 仍表示强制刷新全部数据源
+        force_sources = force
     config = load_catalyst_config()
-    results = refresh_stale_sources(_build_sources(today, config), force=force)
+    results = refresh_stale_sources(_build_sources(today, config), force=force_sources)
     _write_status(results, started_at)
 
     for item in results:
