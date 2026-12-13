@@ -336,6 +336,40 @@ class OnlinePipelineTests(unittest.TestCase):
         self.assertAlmostEqual(result["overseas_profit"], 67_845_500.0)
         self.assertAlmostEqual(result["overseas_profit_share"], 0.0360324782, places=8)
 
+    def test_extract_uses_region_table_amount_for_300083(self) -> None:
+        """创世纪境外收入取分地区表，不能拿营业总收入金额当海外金额。"""
+        report = ReportRecord(
+            company_id="300083.SZ",
+            company_name="创世纪",
+            announcement_id="A-OVERSEAS-300083",
+            announcement_date="2026-03-31",
+            report_period="2025-12-31",
+            report_type="年度",
+            title="创世纪2025年年度报告",
+            pdf_url="https://static.cninfo.com.cn/demo-300083.pdf",
+        )
+        statement = """
+合并利润表
+单位：元
+一、营业总收入 5,320,296,624.98 4,605,307,394.86
+其中：营业收入 5,320,296,624.98 4,605,307,394.86
+其中：营业成本 3,994,998,271.27 3,547,000,000.00
+归属于母公司所有者的净利润 143,252,612.46 237,287,414.49
+"""
+        region = """
+单位：元 币种：人民币
+分地区 营业收入 营业成本 毛利率（%）
+境内 4,929,689,492.06 3,738,436,133.40 24.16 12.09 10.30 1.23
+境外 390,607,132.92 256,562,137.87 34.32 88.26 67.59 8.10
+"""
+        with patch("financial_extract._extract_pages", return_value=[statement, "", "", region]):
+            result = extract_financial_metrics(b"%PDF-demo", report)
+        self.assertAlmostEqual(result["revenue"], 5_320_296_624.98)
+        self.assertAlmostEqual(result["overseas_revenue"], 390_607_132.92)
+        self.assertAlmostEqual(result["overseas_revenue_share"], 0.0734182999, places=8)
+        self.assertAlmostEqual(result["overseas_profit"], 134_044_995.05)
+        self.assertAlmostEqual(result["overseas_profit_share"], 0.1011432593, places=8)
+
     def test_extract_rejects_tiny_overseas_revenue(self) -> None:
         """海外金额 96.41 元不能相对 96.41 亿元营收算成 100%。"""
         report = ReportRecord(
