@@ -2,8 +2,8 @@ name: Daily Refresh Trigger
 
 on:
   schedule:
-    # UTC 08:17 = 北京时间 16:17；GitHub 官方建议避开整点以降低调度延迟
-    - cron: '17 8 * * *'
+    # UTC 08:17 = 北京时间 16:17；GitHub 官方建议避开整点以降低调度延迟，cron 17 8在清晨7:47触发了，加8试验
+    - cron: '17 16 * * *'
   workflow_dispatch:
     inputs:
       force:
