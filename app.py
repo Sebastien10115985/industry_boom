@@ -5070,22 +5070,6 @@ def _export_wechat_content() -> dict[str, Any]:
     blocks.append({"kind": "heading", "title": "公网地址"})
     blocks.append({"kind": "text", "content": PUBLIC_URL_TEXT.replace("\n", "  \n")})
 
-    # ---- 广告与开发者二维码 ----
-    blocks.append(
-        {
-            "kind": "text",
-            "content": "面向小微企业，承接软件开发、信息技术咨询服务，请留言或联系：",
-        }
-    )
-    if WECHAT_QR_PATH.exists():
-        blocks.append(
-            {
-                "kind": "raw_image",
-                "name": "开发者微信二维码",
-                "path": str(WECHAT_QR_PATH),
-            }
-        )
-
     # ---- 免责声明 ----
     blocks.append({"kind": "heading", "title": "免责声明"})
     blocks.append(
