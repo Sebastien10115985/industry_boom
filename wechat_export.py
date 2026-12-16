@@ -400,13 +400,19 @@ _HTML_H3_STYLE = (
     "border-left:3px solid #60a5fa;color:#1f2937;"
 )
 _HTML_P_STYLE = "margin:10px 0;font-size:15px;word-break:break-word;"
+# 公众号粘贴会改写 <div> 并丢弃其内联样式；改用 section 容器 + span 文字高亮，
+# 即使容器样式被剥掉，黄底高亮仍能随文字保留。
 _HTML_DISCLAIMER_STYLE = (
-    "margin:12px 0;padding:8px 12px;background:#fff8e6;"
-    "border-left:4px solid #f59e0b;border-radius:6px;"
-    "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',"
+    "margin:12px 0;padding:8px 12px;background-color:#fff8e6;"
+    "border-left:4px solid #f59e0b;border-radius:6px;box-sizing:border-box;"
+)
+_HTML_DISCLAIMER_TEXT_STYLE = (
+    "margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',"
     "'Microsoft YaHei',Arial,sans-serif;"
     "font-size:12px;font-weight:700;line-height:1.6;color:#7a4d00;"
+    "word-break:break-word;overflow-wrap:anywhere;"
 )
+_HTML_DISCLAIMER_HIGHLIGHT_STYLE = "background-color:#fff8e6;color:#7a4d00;font-weight:700;"
 _HTML_IMG_STYLE = "display:block;max-width:100%;height:auto;margin:14px 0;"
 # 公众号 #1.4 width：编辑器会把 <th> 上的列宽固化为 px 的 data-colwidth，
 # 宽表在手机端必然溢出；列数超过阈值时不再输出 <table>，改为纯文本卡片列表。
@@ -575,7 +581,12 @@ def export_blocks(
             elif kind == "disclaimer":
                 content = str(block.get("content", ""))
                 lines.append(f"**{content}**")
-                tag = f'<div style="{_HTML_DISCLAIMER_STYLE}">{html_escape(content)}</div>'
+                tag = (
+                    f'<section style="{_HTML_DISCLAIMER_STYLE}">'
+                    f'<p style="{_HTML_DISCLAIMER_TEXT_STYLE}">'
+                    f'<span style="{_HTML_DISCLAIMER_HIGHLIGHT_STYLE}">'
+                    f"{_html_text(content)}</span></p></section>"
+                )
                 html_parts.append(tag)
                 wp_html_parts.append(tag)
             elif kind == "image":

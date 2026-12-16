@@ -395,11 +395,17 @@ class WechatExportTests(unittest.TestCase):
             )
             content = Path(result["markdown"]).read_text(encoding="utf-8")
             html = Path(result["html"]).read_text(encoding="utf-8")
+            wp_html = Path(result["wordpress_html"]).read_text(encoding="utf-8")
             self.assertIn("**免责声明内容**", content)
-            self.assertIn("background:#fff8e6", html)
-            self.assertIn("font-size:12px", html)
-            self.assertIn("font-weight:700", html)
-            self.assertIn("免责声明内容</div>", html)
+            for output in (html, wp_html):
+                self.assertIn("background-color:#fff8e6", output)
+                self.assertIn("border-left:4px solid #f59e0b", output)
+                self.assertIn("font-size:12px", output)
+                self.assertIn("font-weight:700", output)
+                self.assertIn('<section style="margin:12px 0;', output)
+                self.assertIn('<span style="background-color:#fff8e6', output)
+                self.assertIn("免责声明内容</span>", output)
+                self.assertNotIn("<div", output)
 
     def test_export_blocks_removes_stale_html_and_png(self):
         with tempfile.TemporaryDirectory() as directory:
