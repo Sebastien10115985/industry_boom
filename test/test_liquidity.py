@@ -474,6 +474,9 @@ class FiscalTaxMetadataTests(unittest.TestCase):
         self.assertIn("alt.layer(tax_bars, tax_line)", tax_block)
         self.assertNotIn("最近 12 个月", tax_block)
         self.assertNotIn("vat_amount_yi", tax_block)
+        self.assertIn("扣除留抵退税因素", notes_block)
+        self.assertIn("大白话", notes_block)
+        self.assertIn("并不代表企业当期经营活动变差", notes_block)
 
 
 class CacheTests(unittest.TestCase):
