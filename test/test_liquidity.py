@@ -433,8 +433,8 @@ class FiscalTaxMetadataTests(unittest.TestCase):
         self.assertEqual(len(ls.FISCAL_TAX_SPECS), 6)
         expected_labels = [
             "国内增值税累计同比",
-            "国内消费税累计同比",
             "企业所得税累计同比",
+            "国内消费税累计同比",
             "个人所得税累计同比",
             "证券交易印花税累计同比",
             "契税累计同比",
@@ -442,6 +442,10 @@ class FiscalTaxMetadataTests(unittest.TestCase):
         self.assertEqual(
             [ls.METRIC_LABELS[metric_id] for metric_id in ls.FISCAL_TAX_METRICS],
             expected_labels,
+        )
+        self.assertEqual(
+            ls.FISCAL_TAX_METRICS[:3],
+            ("fiscal_vat_yoy", "fiscal_cit_yoy", "fiscal_consumption_tax_yoy"),
         )
         for metric_id, tax_name in ls.FISCAL_TAX_SPECS.items():
             with self.subTest(metric_id=metric_id):
@@ -471,12 +475,22 @@ class FiscalTaxMetadataTests(unittest.TestCase):
         self.assertIn("fetch_fiscal_taxes()", tax_block)
         self.assertIn("enumerate(FISCAL_TAX_METRICS)", tax_block)
         self.assertIn("amount_yi", tax_block)
-        self.assertIn("alt.layer(tax_bars, tax_line)", tax_block)
+        self.assertIn("_build_fiscal_tax_chart(frame, tax_name)", tax_block)
+        self.assertIn("def _build_fiscal_tax_chart", app_source)
+        self.assertIn("alt.layer(bars, line)", app_source)
         self.assertNotIn("最近 12 个月", tax_block)
         self.assertNotIn("vat_amount_yi", tax_block)
         self.assertIn("扣除留抵退税因素", notes_block)
         self.assertIn("大白话", notes_block)
         self.assertIn("并不代表企业当期经营活动变差", notes_block)
+
+    def test_wechat_export_includes_first_three_tax_charts(self):
+        app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+        export_block = app_source.split("def _export_wechat_content", 1)[1]
+        self.assertIn('"title": "国税数据"', export_block)
+        self.assertIn("FISCAL_TAX_METRICS[:3]", export_block)
+        self.assertIn("_build_fiscal_tax_chart(", export_block)
+        self.assertIn("prepare_chart(tax_export_chart, width=900)", export_block)
 
 
 class CacheTests(unittest.TestCase):

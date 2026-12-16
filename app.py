@@ -1062,12 +1062,12 @@ METRIC_CHART_NOTES: dict[str, str] = {
         "大白话：企业以前垫付、还没抵完的税，那一年被集中退还了，财政账面税收自然少一截；"
         "这只是退老账，并不代表企业当期经营活动变差，剔除后的同比更能反映真实经营变化。"
     ),
-    "fiscal_consumption_tax_yoy": (
-        "蓝色柱为财政部《财政收支情况》中的国内消费税累计金额（亿元，左轴），"
-        "红色曲线为累计同比（%，右轴）；仅作原始观察，不参与流动性指数合成。"
-    ),
     "fiscal_cit_yoy": (
         "蓝色柱为财政部《财政收支情况》中的企业所得税累计金额（亿元，左轴），"
+        "红色曲线为累计同比（%，右轴）；仅作原始观察，不参与流动性指数合成。"
+    ),
+    "fiscal_consumption_tax_yoy": (
+        "蓝色柱为财政部《财政收支情况》中的国内消费税累计金额（亿元，左轴），"
         "红色曲线为累计同比（%，右轴）；仅作原始观察，不参与流动性指数合成。"
     ),
     "fiscal_iit_yoy": (
@@ -2859,6 +2859,51 @@ def render_liquidity_history_chart(overlay: pd.DataFrame, label: str) -> None:
     st.altair_chart(chart, width="stretch")
 
 
+def _build_fiscal_tax_chart(
+    frame: pd.DataFrame,
+    tax_name: str,
+    *,
+    width: int | str = "container",
+    height: int = 360,
+) -> alt.Chart:
+    """财政部税种累计金额柱 + 累计同比曲线，页面与公众号导出共用。"""
+    base = alt.Chart(frame).encode(
+        x=alt.X(
+            "date:T",
+            axis=alt.Axis(format="%Y-%m", title="月份", labelAngle=-30, tickCount=8),
+        ),
+        tooltip=[
+            alt.Tooltip("date:T", title="月份", format="%Y-%m"),
+            alt.Tooltip("amount_yi:Q", title=f"{tax_name}（亿元）", format=",.0f"),
+            alt.Tooltip("value:Q", title="累计同比（%）", format="+.1f"),
+        ],
+    )
+    bars = base.mark_bar(color="#93c5fd", opacity=0.8).encode(
+        y=alt.Y(
+            "amount_yi:Q",
+            title=f"{tax_name}（亿元）",
+            axis=alt.Axis(
+                orient="left", titleColor="#2563eb", labelColor="#2563eb", tickCount=6
+            ),
+        )
+    )
+    line = base.mark_line(point=True, color="#dc2626").encode(
+        y=alt.Y(
+            "value:Q",
+            title="累计同比（%）",
+            axis=alt.Axis(
+                orient="right", titleColor="#dc2626", labelColor="#dc2626", tickCount=6
+            ),
+        )
+    )
+    return (
+        alt.layer(bars, line)
+        .resolve_scale(y="independent")
+        .properties(width=width, height=height)
+        .configure_view(stroke=None)
+    )
+
+
 LIQUIDITY_WEIGHTS_FILE = (
     Path(__file__).resolve().parent / "data" / "liquidity" / "custom_weights.json"
 )
@@ -3149,7 +3194,7 @@ with tax_tab:
     st.caption(
         "数据源：财政部每月《财政收支情况》正文「主要税收收入项目」；"
         "柱为 1—N 月累计金额（亿元，左轴），曲线为累计金额比上年同期增减（%，右轴）。"
-        "覆盖国内增值税、国内消费税、企业所得税、个人所得税、"
+        "覆盖国内增值税、企业所得税、国内消费税、个人所得税、"
         "证券交易印花税（股市交易活跃度）、契税（房市交易活跃度），数据从 2022 年起。"
         "仅作实体生产景气原始观察，不参与流动性指数合成。"
     )
@@ -3204,42 +3249,7 @@ with tax_tab:
             amount_text,
         )
 
-        tax_base = alt.Chart(frame).encode(
-            x=alt.X(
-                "date:T",
-                axis=alt.Axis(format="%Y-%m", title="月份", labelAngle=-30, tickCount=8),
-            ),
-            tooltip=[
-                alt.Tooltip("date:T", title="月份", format="%Y-%m"),
-                alt.Tooltip("amount_yi:Q", title=f"{tax_name}（亿元）", format=",.0f"),
-                alt.Tooltip("value:Q", title="累计同比（%）", format="+.1f"),
-            ],
-        )
-        tax_bars = tax_base.mark_bar(color="#93c5fd", opacity=0.8).encode(
-            y=alt.Y(
-                "amount_yi:Q",
-                title=f"{tax_name}（亿元）",
-                axis=alt.Axis(
-                    orient="left", titleColor="#2563eb", labelColor="#2563eb", tickCount=6
-                ),
-            )
-        )
-        tax_line = tax_base.mark_line(point=True, color="#dc2626").encode(
-            y=alt.Y(
-                "value:Q",
-                title="累计同比（%）",
-                axis=alt.Axis(
-                    orient="right", titleColor="#dc2626", labelColor="#dc2626", tickCount=6
-                ),
-            )
-        )
-        tax_chart = (
-            alt.layer(tax_bars, tax_line)
-            .resolve_scale(y="independent")
-            .properties(width="container", height=360)
-            .configure_view(stroke=None)
-        )
-        st.altair_chart(tax_chart, width="stretch")
+        st.altair_chart(_build_fiscal_tax_chart(frame, tax_name), width="stretch")
         st.caption(METRIC_CHART_NOTES[metric_id])
 
     st.caption(
@@ -5197,6 +5207,39 @@ def _export_wechat_content() -> dict[str, Any]:
             "海关重点出口商品累计金额同比曲线",
             prepare_chart(yoy_export_chart, width=900),
         )
+
+    # ---- 国税数据：前三个税种图表 ----
+    blocks.append({"kind": "heading", "title": "国税数据"})
+    blocks.append(
+        {
+            "kind": "text",
+            "content": (
+                "财政部《财政收支情况》中的国内增值税、企业所得税、国内消费税。"
+                "蓝色柱为 1—N 月累计金额（亿元，左轴），红色曲线为累计同比（%，右轴）；"
+                "2022 年 4—11 月增值税同比为扣除留抵退税因素后口径，只是退老账，"
+                "并不代表企业当期经营活动变差。"
+            ),
+        }
+    )
+    for metric_id in FISCAL_TAX_METRICS[:3]:
+        tax_name = FISCAL_TAX_SPECS[metric_id]
+        frame = load_cached_metric(metric_id).dropna(subset=["value"]).sort_values("date")
+        if frame.empty:
+            continue
+        image_name = f"{tax_name}累计金额与同比"
+        tax_export_chart = _build_fiscal_tax_chart(
+            frame, tax_name, width=900, height=360
+        ).properties(
+            title=alt.TitleParams(
+                text=image_name,
+                anchor="start",
+                fontSize=16,
+                fontWeight="bold",
+                color="#111827",
+                offset=8,
+            )
+        )
+        add_image(image_name, prepare_chart(tax_export_chart, width=900))
 
     # ---- 大宗商品价格 ----
     blocks.append({"kind": "heading", "title": "大宗商品价格"})
