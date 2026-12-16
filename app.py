@@ -79,11 +79,15 @@ from liquidity import (
     summarize_index,
 )
 from liquidity_sources import (
+    FISCAL_TAX_METRICS,
+    FISCAL_TAX_SPECS,
     MANUAL_IMPORT_NOTE,
     METRIC_LABELS,
     SOURCE_REGISTRY,
+    fetch_fiscal_taxes,
     load_all_metrics,
     load_cached_metric,
+    save_metric,
     update_liquidity_cache,
 )
 from nbs_provider import DEFAULT_HISTORY_PATH, load_history, update_history
@@ -1049,6 +1053,33 @@ METRIC_CHART_NOTES: dict[str, str] = {
         "单位 %。社融存量同比增速，直接取央行存量统计表中的「增速」列，"
         "与公众号月度报告同源，参与信用货币长期利率与增速指数合成。越高越宽松。"
     ),
+    "fiscal_vat_yoy": (
+        "蓝色柱为财政部《财政收支情况》中的国内增值税累计金额（亿元，左轴），"
+        "红色曲线为累计同比（%，右轴）。与生产企业经营活动和工业景气度相关性较强；"
+        "仅作原始观察，不参与流动性指数合成。"
+    ),
+    "fiscal_consumption_tax_yoy": (
+        "蓝色柱为财政部《财政收支情况》中的国内消费税累计金额（亿元，左轴），"
+        "红色曲线为累计同比（%，右轴）；仅作原始观察，不参与流动性指数合成。"
+    ),
+    "fiscal_cit_yoy": (
+        "蓝色柱为财政部《财政收支情况》中的企业所得税累计金额（亿元，左轴），"
+        "红色曲线为累计同比（%，右轴）；仅作原始观察，不参与流动性指数合成。"
+    ),
+    "fiscal_iit_yoy": (
+        "蓝色柱为财政部《财政收支情况》中的个人所得税累计金额（亿元，左轴），"
+        "红色曲线为累计同比（%，右轴）；仅作原始观察，不参与流动性指数合成。"
+    ),
+    "fiscal_stock_stamp_duty_yoy": (
+        "蓝色柱为财政部《财政收支情况》中的证券交易印花税累计金额（亿元，左轴），"
+        "红色曲线为累计同比（%，右轴），可观察股市交易活跃度；"
+        "仅作原始观察，不参与流动性指数合成。"
+    ),
+    "fiscal_deed_tax_yoy": (
+        "蓝色柱为财政部《财政收支情况》中的契税累计金额（亿元，左轴），"
+        "红色曲线为累计同比（%，右轴），可观察房市交易活跃度；"
+        "仅作原始观察，不参与流动性指数合成。"
+    ),
     "margin_balance_yoy": (
         "单位 %。两融余额相对 52 周前的同比增速（由两融余额水平派生），"
         "参与短期资金价格与市场风偏指数合成。越高越宽松。"
@@ -1671,8 +1702,32 @@ def render_stat_industry_block(
         else:
             st.dataframe(display_frame(companies), width="stretch", hide_index=True)
 
-risk_tab, watch_tab, prosperity_tab, detail_tab, customs_tab, liquidity_tab, catalyst_tab, quality_tab, evidence_tab, method_tab = st.tabs(
-    ["风险预警", "观察库", "行业景气度", "行业详情", "海关数据", "流动性分析", "消息催化", "数据质量", "公告证据", "算法说明"]
+(
+    risk_tab,
+    watch_tab,
+    prosperity_tab,
+    detail_tab,
+    customs_tab,
+    tax_tab,
+    liquidity_tab,
+    catalyst_tab,
+    quality_tab,
+    evidence_tab,
+    method_tab,
+) = st.tabs(
+    [
+        "风险预警",
+        "观察库",
+        "行业景气度",
+        "行业详情",
+        "海关数据",
+        "国税数据",
+        "流动性分析",
+        "消息催化",
+        "数据质量",
+        "公告证据",
+        "算法说明",
+    ]
 )
 
 with risk_tab:
@@ -3085,6 +3140,110 @@ with customs_tab:
         )
 
 
+with tax_tab:
+    st.subheader("财政部主要税种累计金额与同比")
+    st.caption(
+        "数据源：财政部每月《财政收支情况》正文「主要税收收入项目」；"
+        "柱为 1—N 月累计金额（亿元，左轴），曲线为累计金额比上年同期增减（%，右轴）。"
+        "覆盖国内增值税、国内消费税、企业所得税、个人所得税、"
+        "证券交易印花税（股市交易活跃度）、契税（房市交易活跃度），数据从 2022 年起。"
+        "仅作实体生产景气原始观察，不参与流动性指数合成。"
+    )
+    fiscal_frames = {
+        metric_id: load_cached_metric(metric_id).dropna(subset=["value"]).sort_values("date")
+        for metric_id in FISCAL_TAX_METRICS
+    }
+    if st.button(
+        "从财政部更新",
+        width="content",
+        key="fiscal_taxes_update",
+        type="primary",
+    ):
+        with st.spinner("正在抓取财政部《财政收支情况》……"):
+            try:
+                fetched_taxes = fetch_fiscal_taxes()
+                for metric_id in FISCAL_TAX_METRICS:
+                    save_metric(metric_id, fetched_taxes[metric_id])
+                    fiscal_frames[metric_id] = (
+                        load_cached_metric(metric_id)
+                        .dropna(subset=["value"])
+                        .sort_values("date")
+                    )
+                fetched_count = sum(len(frame) for frame in fetched_taxes.values())
+                if fetched_count:
+                    st.success(f"已更新六项税种，共 {fetched_count} 条观测。")
+                else:
+                    st.warning("财政部页面未解析到可更新的税种记录，沿用本地缓存。")
+            except Exception as exc:  # noqa: BLE001 - 单项抓取失败不影响页面展示
+                st.warning(f"自动抓取失败：{exc}")
+
+    for index, metric_id in enumerate(FISCAL_TAX_METRICS):
+        if index:
+            st.divider()
+        tax_name = FISCAL_TAX_SPECS[metric_id]
+        frame = fiscal_frames[metric_id]
+        st.markdown(f"**{tax_name}累计金额与同比**")
+        if frame.empty:
+            st.info(f"本地暂无财政部{tax_name}数据，点击「从财政部更新」抓取。")
+            continue
+
+        latest = frame.iloc[-1]
+        latest_amount = latest.get("amount_yi")
+        amount_text = "—" if pd.isna(latest_amount) else f"{latest_amount:,.0f} 亿元"
+        latest_cols = st.columns(2)
+        latest_cols[0].metric(
+            f"最新累计同比（{latest['date']:%Y-%m}）",
+            f"{latest['value']:+.1f}%",
+        )
+        latest_cols[1].metric(
+            f"最新累计金额（{latest['date']:%Y-%m}）",
+            amount_text,
+        )
+
+        tax_base = alt.Chart(frame).encode(
+            x=alt.X(
+                "date:T",
+                axis=alt.Axis(format="%Y-%m", title="月份", labelAngle=-30, tickCount=8),
+            ),
+            tooltip=[
+                alt.Tooltip("date:T", title="月份", format="%Y-%m"),
+                alt.Tooltip("amount_yi:Q", title=f"{tax_name}（亿元）", format=",.0f"),
+                alt.Tooltip("value:Q", title="累计同比（%）", format="+.1f"),
+            ],
+        )
+        tax_bars = tax_base.mark_bar(color="#93c5fd", opacity=0.8).encode(
+            y=alt.Y(
+                "amount_yi:Q",
+                title=f"{tax_name}（亿元）",
+                axis=alt.Axis(
+                    orient="left", titleColor="#2563eb", labelColor="#2563eb", tickCount=6
+                ),
+            )
+        )
+        tax_line = tax_base.mark_line(point=True, color="#dc2626").encode(
+            y=alt.Y(
+                "value:Q",
+                title="累计同比（%）",
+                axis=alt.Axis(
+                    orient="right", titleColor="#dc2626", labelColor="#dc2626", tickCount=6
+                ),
+            )
+        )
+        tax_chart = (
+            alt.layer(tax_bars, tax_line)
+            .resolve_scale(y="independent")
+            .properties(width="container", height=360)
+            .configure_view(stroke=None)
+        )
+        st.altair_chart(tax_chart, width="stretch")
+        st.caption(METRIC_CHART_NOTES[metric_id])
+
+    st.caption(
+        "六项税种完整历史按日留存于 data/liquidity/ 下各自缓存，"
+        "每条记录带财政部文章来源链接与抓取时间；流动性分析页的统一更新按钮也会刷新这些缓存。"
+    )
+
+
 with liquidity_tab:
     st.caption(
         "流动性指数把指标同向化（宽松=数值变大）后按滚动窗口 Z-score 标准化，再分组合成。"
@@ -3099,6 +3258,7 @@ with liquidity_tab:
         "月度数据按次月 10 日生效，避免使用未公布数据。"
         "社融存量与存量同比从央行「调查统计司-统计数据-社会融资规模」年度栏目自动解析，"
         "与央行公众号月度报告同源。"
+        "财政部六税种累计金额与同比在「国税数据」页单独展示，不参与指数合成。"
     )
     if st.button(
         "从公开数据源更新流动性数据",
@@ -3112,7 +3272,7 @@ with liquidity_tab:
             liquidity_progress.progress(step / max(total, 1), text=message)
 
         try:
-            with st.spinner("正在更新 DR007、国债收益率、两融余额、货币数据、PSL 与社融存量表，约 1-2 分钟。"):
+            with st.spinner("正在更新 DR007、国债收益率、两融余额、货币数据、PSL、社融与财政部六税种，约 1-2 分钟。"):
                 liquidity_counts = update_liquidity_cache(progress=show_liquidity_progress)
             liquidity_progress.progress(1.0, text="更新完成")
             st.success(
@@ -4696,7 +4856,9 @@ def _export_preflight_sources() -> list[dict[str, str]]:
             frame = load_cached_metric(metric_id)
             latest = frame["date"].max() if not frame.empty else None
             if str(spec.get("frequency", "")).startswith("月"):
-                stale, note = monthly_cache_status(latest, release_day=10, today=today)
+                stale, note = monthly_cache_status(
+                    latest, release_day=int(spec.get("release_day", 10)), today=today
+                )
             else:
                 stale, note = daily_cache_status(latest, today=today)
             label = METRIC_LABELS.get(metric_id, metric_id)

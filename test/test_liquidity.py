@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -273,6 +274,208 @@ class SocialFinancingParseTests(unittest.TestCase):
         self.assertEqual(ls._decode_best(text.encode("utf-8")), text)
 
 
+class FiscalVatSourceTests(unittest.TestCase):
+    """财政部《财政收支情况》国内增值税累计同比解析。"""
+
+    def test_period_titles_map_to_month_end(self):
+        cases = {
+            "2026年1-10月财政收支情况": "2026-10-31",
+            "2026年1—2月财政收支情况": "2026-02-28",
+            "2026年前三季度财政收支情况": "2026-09-30",
+            "2026年上半年财政收支情况": "2026-06-30",
+            "2026年一季度财政收支情况": "2026-03-31",
+            "2026年1-12月财政收支情况": "2026-12-31",
+            "2025年财政收支情况": "2025-12-31",
+            "2026年7月财政收支情况": "2026-07-31",
+        }
+        for title, expected in cases.items():
+            with self.subTest(title=title):
+                self.assertEqual(ls.parse_mof_fiscal_period(title), pd.Timestamp(expected))
+
+    def test_parse_fiscal_vat_yoy_handles_growth_decline_and_flat(self):
+        growth = "<p>1.国内增值税15838亿元，同比增长4.7%。</p>"
+        decline = "<p>1.国内增值税15838亿元，同比下降4.7%。</p>"
+        flat = "<p>1.国内增值税15838亿元，同比持平。</p>"
+        decoy = "<p>5.进口货物增值税、消费税16988亿元，同比增长13.2%。</p>"
+        self.assertAlmostEqual(ls.parse_fiscal_vat_yoy(growth), 4.7)
+        self.assertAlmostEqual(ls.parse_fiscal_vat_yoy(decline), -4.7)
+        self.assertEqual(ls.parse_fiscal_vat_yoy(flat), 0.0)
+        self.assertIsNone(ls.parse_fiscal_vat_yoy(decoy))
+
+    def test_parse_fiscal_vat_observation_reads_amount_and_yoy(self):
+        cases = [
+            ("<p>1.国内增值税15838亿元，同比增长4.7%。</p>", 15838.0, 4.7),
+            ("<p>1.国内增值税1,234.5亿元，同比下降1.2%。</p>", 1234.5, -1.2),
+            ("<p>1.国内增值税15838亿元，同比持平。</p>", 15838.0, 0.0),
+        ]
+        for html, amount, yoy in cases:
+            with self.subTest(html=html):
+                parsed = ls.parse_fiscal_vat_observation(html)
+                self.assertAlmostEqual(parsed["amount_yi"], amount)
+                self.assertAlmostEqual(parsed["yoy"], yoy)
+        decoy = "<p>5.进口货物增值税、消费税16988亿元，同比增长13.2%。</p>"
+        self.assertIsNone(ls.parse_fiscal_vat_observation(decoy)["amount_yi"])
+
+    def test_parse_fiscal_tax_observation_reads_all_six_items(self):
+        html = (
+            "<p>1.国内增值税61996亿元，同比增长5.3%。"
+            "2.国内消费税13917亿元，同比下降3.3%。"
+            "3.企业所得税41480亿元，同比增长5.9%。"
+            "4.个人所得税16428亿元，同比增长22.9%。"
+            "9.印花税4712亿元，同比增长24.6%。其中，证券交易印花税2511亿元，同比增长54.1%。"
+            "11.契税3102亿元，同比下降14.9%。</p>"
+        )
+        expected = {
+            "fiscal_vat_yoy": (61996.0, 5.3),
+            "fiscal_consumption_tax_yoy": (13917.0, -3.3),
+            "fiscal_cit_yoy": (41480.0, 5.9),
+            "fiscal_iit_yoy": (16428.0, 22.9),
+            "fiscal_stock_stamp_duty_yoy": (2511.0, 54.1),
+            "fiscal_deed_tax_yoy": (3102.0, -14.9),
+        }
+        for metric_id, (amount, yoy) in expected.items():
+            with self.subTest(metric_id=metric_id):
+                parsed = ls.parse_fiscal_tax_observation(html, ls.FISCAL_TAX_SPECS[metric_id])
+                self.assertAlmostEqual(parsed["amount_yi"], amount)
+                self.assertAlmostEqual(parsed["yoy"], yoy)
+
+    def test_parse_fiscal_tax_observation_handles_spaced_digits(self):
+        html = "<p>11.契税 3 1 0 2 亿元， 同比 下降 1 4.9 % 。</p>"
+        parsed = ls.parse_fiscal_tax_observation(html, "契税")
+        self.assertEqual(parsed, {"amount_yi": 3102.0, "yoy": -14.9})
+
+    def test_parse_mof_fiscal_links_reads_relative_links(self):
+        html = """
+        <ul>
+          <li><a href="202611/t20261119_4004986.htm">2026年1-10月财政收支情况</a></li>
+          <li><a href="202610/t20261023_4003380.htm">2026年前三季度财政收支情况</a></li>
+          <li><a href="202609/x.pdf">2026年1-8月财政收支情况</a></li>
+          <li><a href="foo.htm">2025年全国政府采购简要情况</a></li>
+        </ul>
+        """
+        links = ls.parse_mof_fiscal_links(html, "https://gks.mof.gov.cn/tongjishuju/index.htm")
+        self.assertEqual(
+            [row[0] for row in links],
+            [pd.Timestamp("2026-09-30"), pd.Timestamp("2026-10-31")],
+        )
+        self.assertEqual(
+            links[1][1], "https://gks.mof.gov.cn/tongjishuju/202611/t20261119_4004986.htm"
+        )
+
+    def test_fetch_fiscal_taxes_collects_pages_and_sorts(self):
+        first_page = """
+        <a href="202611/oct.htm">2026年1-10月财政收支情况</a>
+        <a href="202610/sep.htm">2026年前三季度财政收支情况</a>
+        """
+        second_page = """
+        <a href="202603/feb.htm">2026年1-2月财政收支情况</a>
+        <a href="202601/dec.htm">2025年财政收支情况</a>
+        """
+
+        def article(vat: str) -> str:
+            return (
+                f"<p>1.国内增值税{vat}亿元，同比增长5.3%。"
+                "2.国内消费税13917亿元，同比下降3.3%。"
+                "3.企业所得税41480亿元，同比增长5.9%。"
+                "4.个人所得税16428亿元，同比增长22.9%。"
+                "9.印花税4712亿元，同比增长24.6%。其中，证券交易印花税2511亿元，同比增长54.1%。"
+                "11.契税3102亿元，同比下降14.9%。</p>"
+            )
+
+        articles = {
+            "https://gks.mof.gov.cn/tongjishuju/202611/oct.htm": article("61996"),
+            "https://gks.mof.gov.cn/tongjishuju/202610/sep.htm": article("50000"),
+            "https://gks.mof.gov.cn/tongjishuju/202603/feb.htm": article("10000"),
+            "https://gks.mof.gov.cn/tongjishuju/202601/dec.htm": article("80000"),
+        }
+
+        def fake_request(url: str) -> str:
+            if url == ls.MOF_FISCAL_INDEX_URL:
+                return first_page
+            if url == f"{ls.MOF_FISCAL_INDEX_URL}index_1.htm":
+                return second_page
+            return articles[url]
+
+        with mock.patch.object(ls, "_request_text", side_effect=fake_request), mock.patch.object(
+            ls.time, "sleep"
+        ):
+            frames = ls.fetch_fiscal_taxes(pages=2, years=3)
+
+        self.assertEqual(set(frames), set(ls.FISCAL_TAX_SPECS))
+        expected_dates = [
+            pd.Timestamp("2025-12-31"),
+            pd.Timestamp("2026-02-28"),
+            pd.Timestamp("2026-09-30"),
+            pd.Timestamp("2026-10-31"),
+        ]
+        for frame in frames.values():
+            self.assertEqual(list(frame["date"]), expected_dates)
+        vat = frames["fiscal_vat_yoy"]
+        self.assertEqual(list(vat["value"]), [5.3, 5.3, 5.3, 5.3])
+        self.assertEqual(list(vat["amount_yi"]), [80000.0, 10000.0, 50000.0, 61996.0])
+        self.assertEqual(
+            vat.iloc[-1]["source_url"],
+            "https://gks.mof.gov.cn/tongjishuju/202611/oct.htm",
+        )
+        self.assertEqual(frames["fiscal_consumption_tax_yoy"]["value"].iloc[-1], -3.3)
+        self.assertEqual(frames["fiscal_cit_yoy"]["value"].iloc[-1], 5.9)
+        self.assertEqual(frames["fiscal_iit_yoy"]["value"].iloc[-1], 22.9)
+        self.assertEqual(frames["fiscal_stock_stamp_duty_yoy"]["value"].iloc[-1], 54.1)
+        self.assertEqual(frames["fiscal_deed_tax_yoy"]["value"].iloc[-1], -14.9)
+
+
+class FiscalTaxMetadataTests(unittest.TestCase):
+    """六税种只在国税数据页展示，保留共享缓存且不进入指数权重。"""
+
+    def test_registered_as_raw_observation_only(self):
+        self.assertEqual(ls.DEFAULT_FISCAL_TAX_YEARS, 5)
+        self.assertGreaterEqual(ls.DEFAULT_MOF_FISCAL_PAGES, 7)
+        self.assertEqual(len(ls.FISCAL_TAX_SPECS), 6)
+        expected_labels = [
+            "国内增值税累计同比",
+            "国内消费税累计同比",
+            "企业所得税累计同比",
+            "个人所得税累计同比",
+            "证券交易印花税累计同比",
+            "契税累计同比",
+        ]
+        self.assertEqual(
+            [ls.METRIC_LABELS[metric_id] for metric_id in ls.FISCAL_TAX_METRICS],
+            expected_labels,
+        )
+        for metric_id, tax_name in ls.FISCAL_TAX_SPECS.items():
+            with self.subTest(metric_id=metric_id):
+                self.assertIn(metric_id, ls.SOURCE_REGISTRY)
+                self.assertEqual(
+                    ls.SOURCE_REGISTRY[metric_id]["provider"],
+                    f"财政部《财政收支情况》·{tax_name}",
+                )
+                self.assertEqual(ls.SOURCE_REGISTRY[metric_id]["release_day"], "20")
+                self.assertNotIn(metric_id, lq.METRICS)
+
+    def test_app_shows_taxes_only_in_tax_tab(self):
+        app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+        tabs_block = app_source.split(") = st.tabs(", 1)[1].split(")", 1)[0]
+        customs_block = app_source.split("with customs_tab:", 1)[1].split("\nwith tax_tab:", 1)[0]
+        tax_block = app_source.split("with tax_tab:", 1)[1].split("\nwith liquidity_tab:", 1)[0]
+        order_block = app_source.split("METRIC_CHART_ORDER", 1)[1].split(")", 1)[0]
+        axis_block = app_source.split("YEAR_MONTH_AXIS_METRICS", 1)[1][:200]
+        notes_block = app_source.split("METRIC_CHART_NOTES", 1)[1].split("\n}\n", 1)[0]
+
+        self.assertIn('"国税数据"', tabs_block)
+        for metric_id in ls.FISCAL_TAX_METRICS:
+            self.assertNotIn(metric_id, customs_block)
+            self.assertIn(f'"{metric_id}":', notes_block)
+            self.assertNotIn(f'"{metric_id}"', order_block)
+            self.assertNotIn(f'"{metric_id}"', axis_block)
+        self.assertIn("fetch_fiscal_taxes()", tax_block)
+        self.assertIn("enumerate(FISCAL_TAX_METRICS)", tax_block)
+        self.assertIn("amount_yi", tax_block)
+        self.assertIn("alt.layer(tax_bars, tax_line)", tax_block)
+        self.assertNotIn("最近 12 个月", tax_block)
+        self.assertNotIn("vat_amount_yi", tax_block)
+
+
 class CacheTests(unittest.TestCase):
     def setUp(self):
         import tempfile
@@ -312,6 +515,25 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(len(loaded), 1)
         self.assertAlmostEqual(loaded["value"].iloc[0], 1.40)
         self.assertEqual(loaded["retrieved_at"].iloc[0], "2026-11-04")
+
+    def test_fiscal_tax_cache_roundtrip(self):
+        frame = pd.DataFrame(
+            {
+                "date": pd.to_datetime(["2026-09-30", "2026-10-31"]),
+                "value": [4.1, 5.3],
+                "amount_yi": [50000.0, 61996.0],
+                "source_url": [
+                    "https://gks.mof.gov.cn/tongjishuju/202610/t20261023_4003380.htm",
+                    "https://gks.mof.gov.cn/tongjishuju/202611/t20261119_4004986.htm",
+                ],
+            }
+        )
+        count = ls.save_metric("fiscal_vat_yoy", frame, retrieved_at="2026-11-21")
+        self.assertEqual(count, 2)
+        loaded = ls.load_cached_metric("fiscal_vat_yoy")
+        self.assertEqual(list(loaded["value"]), [4.1, 5.3])
+        self.assertEqual(list(loaded["amount_yi"]), [50000.0, 61996.0])
+        self.assertTrue((loaded["retrieved_at"] == "2026-11-21").all())
 
 
 class PslSourceTests(unittest.TestCase):

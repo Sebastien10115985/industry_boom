@@ -690,7 +690,9 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
             frame = load_cached_metric(metric_id)
             latest = frame["date"].max() if not frame.empty else None
             if str(spec.get("frequency", "")).startswith("月"):
-                stale, note = monthly_cache_status(latest, release_day=10, today=today)
+                stale, note = monthly_cache_status(
+                    latest, release_day=int(spec.get("release_day", 10)), today=today
+                )
             else:
                 stale, note = daily_cache_status(latest, today=today)
             label = METRIC_LABELS.get(metric_id, metric_id)

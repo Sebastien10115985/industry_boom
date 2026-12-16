@@ -16,6 +16,9 @@
   逐月解析《社会融资规模存量统计表》（htm 附件），与央行公众号月度报告同源。
 - PSL：央行「中央银行各项工具操作情况」月度表的抵押补充贷款行，
   以及「抵押补充贷款工作信息」历史公告；余额在官方月度公告停更后按净投放推算。
+- 财政部六税种：从《财政收支情况》正文「主要税收收入项目」解析国内增值税、
+  国内消费税、企业所得税、个人所得税、证券交易印花税、契税的累计金额（亿元）
+  与累计同比（%），仅作原始观察，不参与流动性指数合成。
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ import requests
 PROJECT_DIR = Path(__file__).resolve().parent
 LIQUIDITY_DATA_DIR = PROJECT_DIR / "data" / "liquidity"
 DEFAULT_HISTORY_YEARS = 3
+DEFAULT_FISCAL_TAX_YEARS = 5  # 财政部四税种从 2022 年起保留
 REQUEST_TIMEOUT = 30
 REQUEST_RETRIES = 3
 REQUEST_HEADERS = {
@@ -59,6 +63,20 @@ PBC_TOOLS_INDEX_URL = f"{PBC_HTTPS_BASE}/zhengcehuobisi/125207/125213/5727710/in
 PBC_PSL_WORK_INDEX_URL = (
     f"{PBC_HTTPS_BASE}/zhengcehuobisi/125207/125213/125437/2161446/2161457/index.html"
 )
+MOF_FISCAL_INDEX_URL = "https://gks.mof.gov.cn/tongjishuju/"
+DEFAULT_MOF_FISCAL_PAGES = 7  # 覆盖 2022 年以来的《财政收支情况》
+
+# 财政部《财政收支情况》「主要税收收入项目」：指标 ID → 正文项目名
+# 证券交易印花税对应股市交易活跃度，契税对应房市交易活跃度
+FISCAL_TAX_SPECS: dict[str, str] = {
+    "fiscal_vat_yoy": "国内增值税",
+    "fiscal_consumption_tax_yoy": "国内消费税",
+    "fiscal_cit_yoy": "企业所得税",
+    "fiscal_iit_yoy": "个人所得税",
+    "fiscal_stock_stamp_duty_yoy": "证券交易印花税",
+    "fiscal_deed_tax_yoy": "契税",
+}
+FISCAL_TAX_METRICS: tuple[str, ...] = tuple(FISCAL_TAX_SPECS)
 
 # 数据源登记：页面上展示，也是数据留存清单
 SOURCE_REGISTRY: dict[str, dict[str, str]] = {
@@ -125,6 +143,54 @@ SOURCE_REGISTRY: dict[str, dict[str, str]] = {
         "url": PBC_TOOLS_INDEX_URL,
         "mode": "自动",
     },
+    "fiscal_vat_yoy": {
+        "label": "国内增值税累计同比",
+        "frequency": "月频（财政部月度累计，次月中下旬发布）",
+        "provider": "财政部《财政收支情况》·国内增值税",
+        "url": MOF_FISCAL_INDEX_URL,
+        "mode": "自动",
+        "release_day": "20",
+    },
+    "fiscal_consumption_tax_yoy": {
+        "label": "国内消费税累计同比",
+        "frequency": "月频（财政部月度累计，次月中下旬发布）",
+        "provider": "财政部《财政收支情况》·国内消费税",
+        "url": MOF_FISCAL_INDEX_URL,
+        "mode": "自动",
+        "release_day": "20",
+    },
+    "fiscal_cit_yoy": {
+        "label": "企业所得税累计同比",
+        "frequency": "月频（财政部月度累计，次月中下旬发布）",
+        "provider": "财政部《财政收支情况》·企业所得税",
+        "url": MOF_FISCAL_INDEX_URL,
+        "mode": "自动",
+        "release_day": "20",
+    },
+    "fiscal_iit_yoy": {
+        "label": "个人所得税累计同比",
+        "frequency": "月频（财政部月度累计，次月中下旬发布）",
+        "provider": "财政部《财政收支情况》·个人所得税",
+        "url": MOF_FISCAL_INDEX_URL,
+        "mode": "自动",
+        "release_day": "20",
+    },
+    "fiscal_stock_stamp_duty_yoy": {
+        "label": "证券交易印花税累计同比",
+        "frequency": "月频（财政部月度累计，次月中下旬发布）",
+        "provider": "财政部《财政收支情况》·证券交易印花税",
+        "url": MOF_FISCAL_INDEX_URL,
+        "mode": "自动",
+        "release_day": "20",
+    },
+    "fiscal_deed_tax_yoy": {
+        "label": "契税累计同比",
+        "frequency": "月频（财政部月度累计，次月中下旬发布）",
+        "provider": "财政部《财政收支情况》·契税",
+        "url": MOF_FISCAL_INDEX_URL,
+        "mode": "自动",
+        "release_day": "20",
+    },
 }
 
 METRIC_LABELS = {
@@ -139,6 +205,12 @@ METRIC_LABELS = {
     "psl_balance_yoy": "PSL余额同比",
     "psl_balance": "PSL抵押补充贷款余额",
     "psl_net": "PSL净新增/净偿还",
+    "fiscal_vat_yoy": "国内增值税累计同比",
+    "fiscal_consumption_tax_yoy": "国内消费税累计同比",
+    "fiscal_cit_yoy": "企业所得税累计同比",
+    "fiscal_iit_yoy": "个人所得税累计同比",
+    "fiscal_stock_stamp_duty_yoy": "证券交易印花税累计同比",
+    "fiscal_deed_tax_yoy": "契税累计同比",
 }
 
 MANUAL_IMPORT_NOTE = (
@@ -781,6 +853,185 @@ def fetch_social_financing(
     return stock_frame.reset_index(drop=True), yoy_frame.reset_index(drop=True)
 
 
+def _html_to_text(html: str) -> str:
+    """去掉标签、脚本与多余空白，得到可用于正则抽取的纯文本。"""
+    text = re.sub(
+        r"<\s*(script|style)[^>]*>.*?<\s*/\s*\1\s*>", " ", html, flags=re.I | re.S
+    )
+    text = re.sub(r"<[^>]+>", " ", text)
+    return re.sub(r"\s+", " ", unescape(text)).strip()
+
+
+def parse_mof_fiscal_period(title: str) -> pd.Timestamp | None:
+    """把财政部《财政收支情况》标题映射为累计截止月末。
+
+    支持 1-N 月、一季度/上半年/前三季度、单月与全年标题。
+    """
+
+    text = _html_to_text(title)
+    year_match = re.search(r"(20\d{2})年", text)
+    if not year_match:
+        return None
+    year = int(year_match.group(1))
+
+    month: int | None = None
+    range_match = re.search(r"1\s*[-—–至~]\s*(\d{1,2})\s*月", text)
+    if range_match:
+        month = int(range_match.group(1))
+    elif "前三季度" in text:
+        month = 9
+    elif "上半年" in text:
+        month = 6
+    elif "一季度" in text or "第一季度" in text:
+        month = 3
+    elif "二季度" in text or "第二季度" in text:
+        month = 6
+    elif "三季度" in text or "第三季度" in text:
+        month = 9
+    elif "四季度" in text or "第四季度" in text or "全年" in text:
+        month = 12
+    elif re.search(r"^\d{4}年财政收支情况$", text):
+        month = 12
+    else:
+        single_match = re.search(r"(\d{1,2})月", text)
+        if single_match:
+            month = int(single_match.group(1))
+
+    if month is None or not 1 <= month <= 12:
+        return None
+    return pd.Timestamp(year=year, month=month, day=1) + pd.offsets.MonthEnd(0)
+
+
+def parse_mof_fiscal_links(
+    html: str, base_url: str = MOF_FISCAL_INDEX_URL
+) -> list[tuple[pd.Timestamp, str, str]]:
+    """解析财政部统计数据栏目页，返回 [(月末, 文章地址, 标题)]。"""
+    anchors = re.findall(
+        r"<a\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", html, flags=re.I | re.S
+    )
+    links: dict[pd.Timestamp, tuple[pd.Timestamp, str, str]] = {}
+    for href, label in anchors:
+        title = _html_to_text(label).strip()
+        if "财政收支情况" not in title:
+            continue
+        target = unescape(href.strip())
+        if target.lower().endswith(".pdf"):
+            continue
+        period = parse_mof_fiscal_period(title)
+        if period is None:
+            continue
+        links.setdefault(
+            period, (period, urljoin(base_url, target), title)
+        )
+    return [links[key] for key in sorted(links)]
+
+
+def parse_fiscal_tax_observation(html: str, tax_name: str) -> dict[str, float | None]:
+    """从《财政收支情况》正文抽取指定税种的累计金额（亿元）与同比（%）。"""
+    text = _html_to_text(html)
+    # 财政部部分正文用标签把数字拆开，如“下降 1 4.9 %”，先合并被空格切断的数字
+    text = re.sub(r"(?<=\d)\s+(?=\d)", "", text)
+    text = re.sub(r"(?<=\d)\s+([.,])\s*(?=\d)", r"\1", text)
+    amount_pattern = re.escape(tax_name) + r"[^。；;]{0,24}?([\d,]+(?:\.\d+)?)\s*亿元"
+    match = re.search(
+        amount_pattern + r"[^。；;]{0,12}?(?:同比)?\s*(增长|下降)\s*(\d+(?:\.\d+)?)\s*%",
+        text,
+    )
+    if match:
+        yoy = float(match.group(3))
+        return {
+            "amount_yi": float(match.group(1).replace(",", "")),
+            "yoy": -yoy if match.group(2) == "下降" else yoy,
+        }
+    flat = re.search(amount_pattern + r"[^。；;]{0,12}?(?:同比)?\s*持平", text)
+    if flat:
+        return {"amount_yi": float(flat.group(1).replace(",", "")), "yoy": 0.0}
+    return {"amount_yi": None, "yoy": None}
+
+
+def parse_fiscal_vat_observation(html: str) -> dict[str, float | None]:
+    """兼容旧调用：抽取国内增值税累计金额与同比。"""
+    return parse_fiscal_tax_observation(html, FISCAL_TAX_SPECS["fiscal_vat_yoy"])
+
+
+def parse_fiscal_vat_yoy(html: str) -> float | None:
+    """兼容旧调用：仅返回国内增值税累计同比（%）。"""
+    return parse_fiscal_vat_observation(html)["yoy"]
+
+
+def _mof_fiscal_page_url(page: int) -> str:
+    return MOF_FISCAL_INDEX_URL if page <= 0 else f"{MOF_FISCAL_INDEX_URL}index_{page}.htm"
+
+
+def fetch_fiscal_taxes(
+    pages: int = DEFAULT_MOF_FISCAL_PAGES, years: int = DEFAULT_FISCAL_TAX_YEARS
+) -> dict[str, pd.DataFrame]:
+    """一次抓取财政部文章，解析四个税种的累计金额与同比 DataFrame。"""
+    if pages < 1:
+        raise ValueError("pages 至少为 1")
+
+    discovered: dict[pd.Timestamp, tuple[pd.Timestamp, str, str]] = {}
+    for page in range(pages):
+        page_url = _mof_fiscal_page_url(page)
+        try:
+            page_html = _request_text(page_url)
+        except ConnectionError:
+            if page == 0:
+                raise
+            break
+        links = parse_mof_fiscal_links(page_html, page_url)
+        if not links:
+            if page == 0:
+                raise ValueError(f"财政部栏目页未解析到财政收支情况文章：{page_url}")
+            break
+        for period, article_url, title in links:
+            discovered.setdefault(period, (period, article_url, title))
+
+    empty_columns = ["date", "value", "amount_yi", "source_url"]
+    if not discovered:
+        return {metric_id: pd.DataFrame(columns=empty_columns) for metric_id in FISCAL_TAX_SPECS}
+
+    latest_year = max(period.year for period in discovered)
+    cutoff_year = latest_year - years + 1
+    articles: dict[pd.Timestamp, tuple[str, str]] = {}
+    for period, article_url, _ in sorted(discovered.values(), key=lambda row: row[0], reverse=True):
+        if period.year < cutoff_year:
+            continue
+        try:
+            articles[period] = (article_url, _request_text(article_url))
+        except ConnectionError:
+            continue
+        time.sleep(0.2)
+
+    frames: dict[str, pd.DataFrame] = {}
+    for metric_id, tax_name in FISCAL_TAX_SPECS.items():
+        rows: list[dict] = []
+        for period, (article_url, html) in articles.items():
+            observation = parse_fiscal_tax_observation(html, tax_name)
+            if observation["yoy"] is None:
+                continue
+            rows.append(
+                {
+                    "date": period,
+                    "value": observation["yoy"],
+                    "amount_yi": observation["amount_yi"],
+                    "source_url": article_url,
+                }
+            )
+        frame = pd.DataFrame(rows, columns=empty_columns)
+        frames[metric_id] = (
+            frame.drop_duplicates("date").sort_values("date").reset_index(drop=True)
+        )
+    return frames
+
+
+def fetch_fiscal_vat_yoy(
+    pages: int = DEFAULT_MOF_FISCAL_PAGES, years: int = DEFAULT_FISCAL_TAX_YEARS
+) -> pd.DataFrame:
+    """兼容旧调用：仅返回国内增值税 DataFrame。"""
+    return fetch_fiscal_taxes(pages, years)["fiscal_vat_yoy"]
+
+
 def update_liquidity_cache(progress=None) -> dict[str, int]:
     """抓取全部自动源并合并入本地缓存；返回各指标缓存后的总行数。"""
 
@@ -794,7 +1045,7 @@ def update_liquidity_cache(progress=None) -> dict[str, int]:
         ("margin_balance", lambda: fetch_margin_balance()),
         ("psl_net", lambda: fetch_psl_net(work_records=psl_work_records)),
     ]
-    total = len(jobs) + 3
+    total = len(jobs) + 4
     psl_work_records: list[dict[str, object]] | None = None
     try:
         psl_work_records = fetch_psl_work_records()
@@ -812,7 +1063,17 @@ def update_liquidity_cache(progress=None) -> dict[str, int]:
             report(index, total, f"{METRIC_LABELS[metric_id]} 更新失败：{exc}")
         counts[metric_id] = len(load_cached_metric(metric_id))
 
-    report(len(jobs), total, "正在更新 M1/M2 与剪刀差")
+    report(len(jobs), total, "正在更新财政部六税种累计金额与同比")
+    try:
+        fiscal_frames = fetch_fiscal_taxes()
+        for metric_id in FISCAL_TAX_METRICS:
+            save_metric(metric_id, fiscal_frames[metric_id])
+    except Exception as exc:  # noqa: BLE001 - 单项失败不影响其它指标
+        report(len(jobs) + 1, total, f"财政部税种数据更新失败：{exc}")
+    for metric_id in FISCAL_TAX_METRICS:
+        counts[metric_id] = len(load_cached_metric(metric_id))
+
+    report(len(jobs) + 1, total, "正在更新 M1/M2 与剪刀差")
     try:
         supply = fetch_money_supply()
         save_metric(
@@ -824,18 +1085,18 @@ def update_liquidity_cache(progress=None) -> dict[str, int]:
         gap = gap.dropna(subset=["value"])[["date", "value"]]
         save_metric("m1_m2_gap", gap.assign(source_url=PBC_SOCIAL_FINANCE_PAGE_URL))
     except Exception as exc:  # noqa: BLE001
-        report(len(jobs) + 1, total, f"M1/M2 更新失败：{exc}")
+        report(len(jobs) + 2, total, f"M1/M2 更新失败：{exc}")
     counts["m2_yoy"] = len(load_cached_metric("m2_yoy"))
     counts["m1_m2_gap"] = len(load_cached_metric("m1_m2_gap"))
 
-    report(len(jobs) + 1, total, "正在更新 PSL 余额")
+    report(len(jobs) + 2, total, "正在更新 PSL 余额")
     try:
         save_metric(
             "psl_balance",
             fetch_psl_balance(net_frame=fetched.get("psl_net"), work_records=psl_work_records),
         )
     except Exception as exc:  # noqa: BLE001
-        report(len(jobs) + 2, total, f"PSL 余额更新失败：{exc}")
+        report(len(jobs) + 3, total, f"PSL 余额更新失败：{exc}")
     counts["psl_balance"] = len(load_cached_metric("psl_balance"))
 
     report(total, total, "正在更新社融存量与同比")
