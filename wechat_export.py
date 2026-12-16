@@ -15,6 +15,7 @@ import base64
 import json
 import re
 import shutil
+import unicodedata
 from datetime import date, timedelta
 from html import escape as html_escape
 from pathlib import Path
@@ -408,12 +409,23 @@ _HTML_DISCLAIMER_STYLE = (
     "font-size:12px;font-weight:700;line-height:1.6;color:#7a4d00;"
 )
 _HTML_IMG_STYLE = "display:block;max-width:100%;height:auto;margin:14px 0;"
-_HTML_TABLE_STYLE = "width:100%;border-collapse:collapse;margin:12px 0;font-size:13px;"
-_HTML_TH_STYLE = (
-    "border:1px solid #d1d5db;padding:6px 8px;background:#f3f4f6;"
-    "text-align:left;white-space:nowrap;"
+# 公众号 #1.4 width：表格用百分比列宽与可换行单元格；外层横向滚动容器标记豁免。
+# data-ignore-width 为官方豁免属性，跳过该段落及所有子节点的 width/溢出检测。
+_HTML_TABLE_WRAPPER_STYLE = (
+    "max-width:100%;box-sizing:border-box;overflow-x:auto;-webkit-overflow-scrolling:touch;"
 )
-_HTML_TD_STYLE = "border:1px solid #d1d5db;padding:6px 8px;vertical-align:top;"
+_HTML_TABLE_STYLE = (
+    "width:100%;max-width:100%;border-collapse:collapse;margin:12px 0;"
+    "font-size:12px;table-layout:fixed;box-sizing:border-box;"
+)
+_HTML_TH_STYLE = (
+    "border:1px solid #d1d5db;padding:5px 4px;background:#f3f4f6;"
+    "text-align:left;white-space:normal;word-break:break-word;overflow-wrap:anywhere;"
+)
+_HTML_TD_STYLE = (
+    "border:1px solid #d1d5db;padding:5px 4px;vertical-align:top;"
+    "white-space:normal;word-break:break-word;overflow-wrap:anywhere;"
+)
 
 
 def _html_text(value: Any) -> str:
@@ -421,8 +433,28 @@ def _html_text(value: Any) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
 
 
+def _display_width(text: str) -> int:
+    """粗略估计文本显示宽度：中文/全角按 2，其余按 1。"""
+    return sum(
+        2 if unicodedata.east_asian_width(char) in ("W", "F") else 1 for char in text
+    )
+
+
+def _html_column_widths(shown: pd.DataFrame, columns: list[str]) -> list[int]:
+    """按表头与单元格内容分配百分比列宽，避免窄屏把长表头挤成竖排。"""
+    weights: list[int] = []
+    for position, column in enumerate(columns):
+        sample = [_display_width(str(value)) for value in shown.iloc[:, position].head(10)]
+        weight = max([_display_width(column), *sample])
+        weights.append(min(max(weight, 6), 28))
+    total = sum(weights)
+    widths = [max(5, round(100 * weight / total)) for weight in weights]
+    widths[widths.index(max(widths))] += 100 - sum(widths)
+    return widths
+
+
 def frame_to_html(frame: pd.DataFrame | None, max_rows: int = 50) -> str:
-    """DataFrame 转 HTML 表格，供自包含导出文档使用。"""
+    """DataFrame 转自适应 HTML 表格，供自包含导出文档与公众号粘贴使用。"""
     if frame is None or frame.empty:
         return f'<p style="{_HTML_P_STYLE}"><em>（无数据）</em></p>'
     shown = frame.copy()
@@ -431,16 +463,20 @@ def frame_to_html(frame: pd.DataFrame | None, max_rows: int = 50) -> str:
         shown = shown.head(max_rows)
         truncated = True
     columns = [str(column) for column in shown.columns]
+    widths = _html_column_widths(shown, columns)
     header = "".join(
-        f'<th style="{_HTML_TH_STYLE}">{html_escape(column)}</th>' for column in columns
+        f'<th style="{_HTML_TH_STYLE}width:{width}%;">{html_escape(column)}</th>'
+        for column, width in zip(columns, widths)
     )
     rows = []
     for row in shown.itertuples(index=False, name=None):
         cells = "".join(f'<td style="{_HTML_TD_STYLE}">{_html_text(value)}</td>' for value in row)
         rows.append(f"<tr>{cells}</tr>")
     html = (
+        f'<section data-ignore-width style="{_HTML_TABLE_WRAPPER_STYLE}">'
         f'<table style="{_HTML_TABLE_STYLE}">'
         f"<thead><tr>{header}</tr></thead><tbody>{''.join(rows)}</tbody></table>"
+        "</section>"
     )
     if truncated:
         html += (
