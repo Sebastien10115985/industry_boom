@@ -76,13 +76,14 @@ jobs:
           FAILURE_MARKERS = ["每日刷新执行失败", "每日刷新令牌无效"]
           # 带 token 的 URL 应直接进入日刷新；若出现声明页，说明 query 未被消费。
           CONSENT_MARKER = "免责声明与使用条款"
+          # Streamlit Community Cloud 休眠页：必须点击按钮才会启动，单纯打开 URL 不会唤醒。
+          WAKE_MARKER = "Yes, get this app back up!"
 
           force = os.getenv("FORCE_REFRESH", "false").strip().lower() in {"1", "true", "yes"}
           force_sources = os.getenv("FORCE_SOURCES", "false").strip().lower() in {"1", "true", "yes"}
           force_nonce = os.getenv("FORCE_NONCE", "").strip()
           deployments = [
-              # Streamlit Cloud 定时触发连续超时，暂时停用，只保留 ModelScope。
-              # ("streamlit", os.getenv("STREAMLIT_URL", ""), os.getenv("STREAMLIT_TOKEN", "")),
+              ("streamlit", os.getenv("STREAMLIT_URL", ""), os.getenv("STREAMLIT_TOKEN", "")),
               ("modelscope", os.getenv("MODELSCOPE_URL", ""), os.getenv("MODELSCOPE_TOKEN", "")),
               ("legacy", os.getenv("LEGACY_URL", ""), os.getenv("LEGACY_TOKEN", "")),
           ]
@@ -109,6 +110,28 @@ jobs:
               # Streamlit Cloud 的正文在 iframe 中；page.get_by_text 只看主文档。
               return any(frame.get_by_text(text, exact=False).count() for frame in page.frames)
 
+          def wake_if_sleeping(page) -> bool:
+              """Community Cloud 休眠页必须点击按钮，单纯 goto 不会启动应用。"""
+              for frame in list(page.frames):
+                  try:
+                      button = frame.get_by_role("button", name=WAKE_MARKER, exact=False)
+                      if button.count():
+                          button.first.click(timeout=15000)
+                      else:
+                          label = frame.get_by_text(WAKE_MARKER, exact=False)
+                          if not label.count():
+                              continue
+                          label.first.click(timeout=15000)
+                  except Exception:
+                      continue
+                  try:
+                      page.wait_for_load_state("domcontentloaded", timeout=WARMUP_TIMEOUT_MS)
+                  except Exception:
+                      pass
+                  page.wait_for_timeout(1500)
+                  return True
+              return False
+
           def attempt(base: str, token: str, warm: bool) -> tuple[bool, str]:
               with sync_playwright() as playwright:
                   browser = playwright.chromium.launch(
@@ -118,24 +141,36 @@ jobs:
                   context = browser.new_context()
                   page = context.new_page()
                   try:
+                      target_url = build_url(base, token)
                       if warm:
-                          # 先不带 token 访问一次，唤醒休眠中的应用并完成认证重定向；
-                          # 失败仅忽略，真正的结果以带 token 的访问为准。
+                          # 先不带 token 访问一次：若落在休眠页就点击唤醒按钮，
+                          # 再完成认证/冷启动；失败仅忽略，结果仍以带 token 访问为准。
                           try:
                               page.goto(
                                   base.strip().rstrip("/") + "/",
                                   wait_until="domcontentloaded",
                                   timeout=WARMUP_TIMEOUT_MS,
                               )
+                              wake_if_sleeping(page)
                           except Exception:
                               pass
                       page.set_default_navigation_timeout(PAGE_TIMEOUT_MS)
                       page.set_default_timeout(PAGE_TIMEOUT_MS)
                       page.goto(
-                          build_url(base, token),
+                          target_url,
                           wait_until="domcontentloaded",
                           timeout=PAGE_TIMEOUT_MS,
                       )
+                      if wake_if_sleeping(page):
+                          # 唤醒按钮可能把 query 丢掉，重新带 token 访问一次。
+                          try:
+                              page.goto(
+                                  target_url,
+                                  wait_until="domcontentloaded",
+                                  timeout=PAGE_TIMEOUT_MS,
+                              )
+                          except Exception:
+                              pass
                       deadline = time.monotonic() + PAGE_TIMEOUT_MS / 1000
                       matched = ""
                       while time.monotonic() < deadline and not matched:
