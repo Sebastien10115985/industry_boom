@@ -19,6 +19,7 @@ from datetime import date, timedelta
 from html import escape as html_escape
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import altair as alt
 import pandas as pd
@@ -455,15 +456,20 @@ def export_blocks(
     output_dir: str | Path = DEFAULT_OUTPUT_DIR,
     markdown_name: str | None = None,
     subdir: str | None = None,
+    wordpress_url_prefix: str = "",
 ) -> dict[str, Any]:
-    """按块导出 Markdown、PNG 与自包含 HTML。
+    """按块导出 Markdown、PNG、自包含 HTML 与可直接粘贴到 WordPress 的 HTML。
 
     block.kind 支持：heading / text / disclaimer / image / raw_image / table。
     heading 块可用 ``level`` 指定层级（2 为章节，3 为子章节，默认 2）。
     image 块需提供 ``name`` 与 ``chart``，raw_image 块需提供 ``name`` 与本地 PNG ``path``，
     table 块需提供 ``frame``。
     ``subdir`` 用于按日期归档；Markdown、PNG 与 HTML 均写入该子目录。
-    HTML 与 Markdown 同名（扩展名 .html），图片用 Base64 data URI 内嵌。
+    HTML 与 Markdown 同名（扩展名 .html），图片用 Base64 data URI 内嵌，供公众号复制。
+    同时生成同名 ``.wp.html``：去掉最外层 html/body 与标题，图片改为文件引用，
+    可直接粘贴到 WordPress 后台「文章 → 写文章」的文本模式。
+    ``wordpress_url_prefix`` 用于给图片引用加统一 URL 前缀（如媒体库地址）；
+    留空则使用相对文件名，上传到媒体库后再批量替换。
     """
     md_name = markdown_name or dated_markdown_name()
     title = Path(md_name).stem
@@ -487,6 +493,16 @@ def export_blocks(
         '<article style="max-width:900px;margin:0 auto;">',
         f'<h1 style="{_HTML_H1_STYLE}">{html_escape(title)}</h1>',
     ]
+    # WordPress 版：去掉最外层 html/body 与文章标题（标题在 WP 后台单独填写）。
+    wp_html_parts: list[str] = []
+
+    def wp_image_tag(filename: str, name: str) -> str:
+        if wordpress_url_prefix:
+            src = f"{wordpress_url_prefix.rstrip('/')}/{quote(filename)}"
+        else:
+            src = quote(filename)
+        return f'<img src="{src}" alt="{html_escape(name)}" style="{_HTML_IMG_STYLE}">'
+
     images: list[str] = []
     previous_transformer = alt.data_transformers.active
     # 导出图片已内联数据；放开 Altair 默认 5000 行限制，避免长历史分值曲线被截断。
@@ -499,24 +515,26 @@ def export_blocks(
                 level = int(block.get("level", 2))
                 if level >= 3:
                     lines.append(f"### {heading}")
-                    html_parts.append(
-                        f'<h3 style="{_HTML_H3_STYLE}">{html_escape(heading)}</h3>'
-                    )
+                    tag = f'<h3 style="{_HTML_H3_STYLE}">{html_escape(heading)}</h3>'
+                    html_parts.append(tag)
+                    wp_html_parts.append(tag)
                 else:
                     lines.append(f"## {heading}")
-                    html_parts.append(
-                        f'<h2 style="{_HTML_H2_STYLE}">{html_escape(heading)}</h2>'
-                    )
+                    tag = f'<h2 style="{_HTML_H2_STYLE}">{html_escape(heading)}</h2>'
+                    html_parts.append(tag)
+                    wp_html_parts.append(tag)
             elif kind == "text":
                 content = str(block.get("content", ""))
                 lines.append(content)
-                html_parts.append(f'<p style="{_HTML_P_STYLE}">{_html_text(content)}</p>')
+                tag = f'<p style="{_HTML_P_STYLE}">{_html_text(content)}</p>'
+                html_parts.append(tag)
+                wp_html_parts.append(tag)
             elif kind == "disclaimer":
                 content = str(block.get("content", ""))
                 lines.append(f"**{content}**")
-                html_parts.append(
-                    f'<div style="{_HTML_DISCLAIMER_STYLE}">{html_escape(content)}</div>'
-                )
+                tag = f'<div style="{_HTML_DISCLAIMER_STYLE}">{html_escape(content)}</div>'
+                html_parts.append(tag)
+                wp_html_parts.append(tag)
             elif kind == "image":
                 name = str(block.get("name", "未命名"))
                 chart = block.get("chart")
@@ -530,6 +548,7 @@ def export_blocks(
                     f'<img src="data:image/png;base64,{encoded}" '
                     f'alt="{html_escape(name)}" style="{_HTML_IMG_STYLE}">'
                 )
+                wp_html_parts.append(wp_image_tag(filename, name))
                 images.append(filename)
             elif kind == "raw_image":
                 name = str(block.get("name", "未命名"))
@@ -544,12 +563,15 @@ def export_blocks(
                     f'<img src="data:image/png;base64,{encoded}" '
                     f'alt="{html_escape(name)}" style="{_HTML_IMG_STYLE}">'
                 )
+                wp_html_parts.append(wp_image_tag(filename, name))
                 images.append(filename)
             elif kind == "table":
                 max_rows = int(block.get("max_rows", 50))
                 frame = block.get("frame")
                 lines.append(frame_to_markdown(frame, max_rows=max_rows))
-                html_parts.append(frame_to_html(frame, max_rows=max_rows))
+                table_html = frame_to_html(frame, max_rows=max_rows)
+                html_parts.append(table_html)
+                wp_html_parts.append(table_html)
             lines.append("")
     finally:
         alt.data_transformers.enable(previous_transformer)
@@ -559,9 +581,12 @@ def export_blocks(
     markdown_path.write_text("\n".join(lines), encoding="utf-8")
     html_path = target / f"{title}.html"
     html_path.write_text("\n".join(html_parts), encoding="utf-8")
+    wp_html_path = target / f"{title}.wp.html"
+    wp_html_path.write_text("\n".join(wp_html_parts).strip(), encoding="utf-8")
     return {
         "markdown": str(markdown_path),
         "html": str(html_path),
+        "wordpress_html": str(wp_html_path),
         "images": images,
         "blocks": len(blocks),
     }

@@ -5109,7 +5109,8 @@ with st.sidebar:
                     export_result = _export_wechat_content()
                     st.success(
                         f"已生成 {export_result['markdown']}，图片 {len(export_result['images'])} 张；"
-                        f"自包含 HTML：{export_result['html']}（浏览器打开后可整页复制到公众号后台）。"
+                        f"自包含 HTML：{export_result['html']}（浏览器打开后可整页复制到公众号后台）；"
+                        f"WordPress 版：{export_result['wordpress_html']}（文本模式粘贴，图片上传到媒体库后替换文件名）。"
                     )
                 except Exception as exc:
                     st.error(f"导出失败：{exc}")

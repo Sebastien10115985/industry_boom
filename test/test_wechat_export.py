@@ -252,6 +252,34 @@ class WechatExportTests(unittest.TestCase):
             self.assertIn("data:image/png;base64,", html)
             self.assertIn('alt="历史综合分曲线"', html)
 
+            wp_path = Path(result["wordpress_html"])
+            self.assertEqual(wp_path, markdown_path.with_suffix(".wp.html"))
+            wp_html = wp_path.read_text(encoding="utf-8")
+            self.assertNotIn("<!doctype html>", wp_html)
+            self.assertNotIn("data:image/png;base64,", wp_html)
+            self.assertIn("风险预警</h2>", wp_html)
+            self.assertIn("说明文字", wp_html)
+            self.assertIn("<table", wp_html)
+            self.assertIn('src="%E5%8E%86%E5%8F%B2%E7%BB%BC%E5%90%88%E5%88%86%E6%9B%B2%E7%BA%BF.png"', wp_html)
+
+    def test_export_blocks_wordpress_url_prefix(self):
+        chart = (
+            alt.Chart(pd.DataFrame({"x": [1], "y": [1]}))
+            .mark_line()
+            .encode(x="x:Q", y="y:Q")
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            result = wechat_export.export_blocks(
+                [{"kind": "image", "name": "曲线", "chart": chart}],
+                output_dir=directory,
+                wordpress_url_prefix="https://example.cn/uploads/2026/12/",
+            )
+            wp_html = Path(result["wordpress_html"]).read_text(encoding="utf-8")
+            self.assertIn(
+                'src="https://example.cn/uploads/2026/12/%E6%9B%B2%E7%BA%BF.png"',
+                wp_html,
+            )
+
     def test_export_blocks_copies_raw_image(self):
         png_bytes = base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=="
