@@ -219,7 +219,7 @@ class WechatExportTests(unittest.TestCase):
         self.assertIn("仅展示前 2 行，共 3 行", html)
         self.assertNotIn("第三行", html)
 
-    def test_frame_to_html_uses_responsive_layout_for_wechat_width_check(self):
+    def test_frame_to_html_keeps_narrow_table_without_fixed_widths(self):
         frame = pd.DataFrame(
             {
                 "工业增加值增长率（最新月）": [1.2, 3.4],
@@ -228,12 +228,10 @@ class WechatExportTests(unittest.TestCase):
             }
         )
         html = wechat_export.frame_to_html(frame)
-        self.assertTrue(html.startswith('<section data-ignore-width style="'))
-        self.assertIn("</table></section>", html)
+        self.assertTrue(html.startswith('<table style="'))
         for fragment in (
-            "overflow-x:auto",
-            "max-width:100%",
             "width:100%",
+            "max-width:100%",
             "table-layout:fixed",
             "word-break:break-word",
             "overflow-wrap:anywhere",
@@ -241,24 +239,42 @@ class WechatExportTests(unittest.TestCase):
         ):
             self.assertIn(fragment, html)
         self.assertNotIn("white-space:nowrap", html)
-        self.assertNotIn("width:200px", html)
-        self.assertRegex(html, r'<th style="[^"]*width:\d+%;"')
+        self.assertNotIn("data-colwidth", html)
+        self.assertNotIn("data-ignore-width", html)
+        self.assertNotIn("overflow-x:auto", html)
         self.assertNotRegex(html, r'width:\d+px')
+        self.assertNotRegex(html, r'<th style="[^"]*width:')
 
-    def test_html_column_widths_sum_to_100_and_favor_long_headers(self):
-        frame = pd.DataFrame(
+    @staticmethod
+    def _wide_frame(rows: int = 2) -> pd.DataFrame:
+        names = ["计算机、通信和其他电子设备制造业", "专用设备制造业"][:rows]
+        return pd.DataFrame(
             {
-                "工业增加值增长率（最新月）": [1.2],
-                "营收增长率（最新月）": [2.3],
-                "景气度": [80.0],
-                "状态": ["牛市"],
+                "统计行业大类": names + ["其他行业"] * (rows - len(names)),
+                "景气度": [80.0] * rows,
+                "营业收入（亿元）": [1234.5] * rows,
+                "营收增长率（最新月）": [12.3] * rows,
+                "利润增长率（最新月）": [45.6] * rows,
+                "工业增加值增长率（最新月）": [7.8] * rows,
             }
         )
-        widths = wechat_export._html_column_widths(frame, [str(c) for c in frame.columns])
-        self.assertEqual(len(widths), 4)
-        self.assertEqual(sum(widths), 100)
-        self.assertTrue(all(width >= 5 for width in widths))
-        self.assertEqual(widths.index(max(widths)), 0)
+
+    def test_frame_to_html_converts_wide_table_to_cards(self):
+        html = wechat_export.frame_to_html(self._wide_frame())
+        self.assertNotIn("<table", html)
+        self.assertNotIn("data-colwidth", html)
+        self.assertNotIn("data-ignore-width", html)
+        self.assertEqual(html.count('<section style="'), 2)
+        self.assertIn("计算机、通信和其他电子设备制造业", html)
+        self.assertIn("景气度 80.0", html)
+        self.assertIn("工业增加值增长率（最新月） 7.8", html)
+        self.assertIn("word-break:break-word", html)
+
+    def test_frame_to_html_limits_card_rows(self):
+        html = wechat_export.frame_to_html(self._wide_frame(rows=3), max_rows=2)
+        self.assertNotIn("<table", html)
+        self.assertEqual(html.count('<section style="'), 2)
+        self.assertIn("仅展示前 2 行，共 3 行", html)
 
     def test_export_blocks_writes_markdown_and_images(self):
         frame = pd.DataFrame({"指标": ["分数"], "值": [12.3]})
@@ -272,6 +288,7 @@ class WechatExportTests(unittest.TestCase):
             {"kind": "text", "content": "说明文字"},
             {"kind": "image", "name": "历史综合分曲线", "chart": chart},
             {"kind": "table", "frame": frame},
+            {"kind": "table", "frame": self._wide_frame()},
         ]
         with tempfile.TemporaryDirectory() as directory:
             result = wechat_export.export_blocks(blocks, output_dir=directory)
@@ -289,9 +306,10 @@ class WechatExportTests(unittest.TestCase):
             self.assertTrue(html.startswith("<!doctype html>"))
             self.assertIn("风险预警</h2>", html)
             self.assertIn("说明文字", html)
-            self.assertIn("<table", html)
-            self.assertIn("data-ignore-width", html)
-            self.assertIn("overflow-x:auto", html)
+            self.assertEqual(html.count("<table"), 1)
+            self.assertIn("计算机、通信和其他电子设备制造业", html)
+            self.assertNotIn("data-ignore-width", html)
+            self.assertNotIn("data-colwidth", html)
             self.assertIn("data:image/png;base64,", html)
             self.assertIn('alt="历史综合分曲线"', html)
 
@@ -302,9 +320,10 @@ class WechatExportTests(unittest.TestCase):
             self.assertNotIn("data:image/png;base64,", wp_html)
             self.assertIn("风险预警</h2>", wp_html)
             self.assertIn("说明文字", wp_html)
-            self.assertIn("<table", wp_html)
-            self.assertIn("data-ignore-width", wp_html)
-            self.assertIn("overflow-x:auto", wp_html)
+            self.assertEqual(wp_html.count("<table"), 1)
+            self.assertIn("计算机、通信和其他电子设备制造业", wp_html)
+            self.assertNotIn("data-ignore-width", wp_html)
+            self.assertNotIn("data-colwidth", wp_html)
             self.assertIn('src="%E5%8E%86%E5%8F%B2%E7%BB%BC%E5%90%88%E5%88%86%E6%9B%B2%E7%BA%BF.png"', wp_html)
 
     def test_export_blocks_wordpress_url_prefix(self):
