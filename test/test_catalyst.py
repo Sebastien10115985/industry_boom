@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from datetime import date
 from pathlib import Path
@@ -882,11 +883,34 @@ class NotificationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             nonce_path = Path(directory) / "force_nonces.json"
-            with patch.object(daily_refresh, "FORCE_NONCE_PATH", nonce_path):
+            claim_dir = Path(directory) / "force_nonce_claims"
+            with patch.object(
+                daily_refresh, "FORCE_NONCE_PATH", nonce_path
+            ), patch.object(daily_refresh, "FORCE_NONCE_CLAIM_DIR", claim_dir):
                 self.assertFalse(daily_refresh.force_request_consumed("run-1"))
-                daily_refresh.mark_force_request("run-1")
+                self.assertTrue(daily_refresh.claim_force_request("run-1"))
+                self.assertFalse(daily_refresh.claim_force_request("run-1"))
                 self.assertTrue(daily_refresh.force_request_consumed("run-1"))
                 self.assertFalse(daily_refresh.force_request_consumed("run-2"))
+                self.assertTrue(daily_refresh.claim_force_request("run-2"))
+
+    def test_force_nonce_claim_is_atomic(self) -> None:
+        import daily_refresh
+
+        with tempfile.TemporaryDirectory() as directory:
+            nonce_path = Path(directory) / "force_nonces.json"
+            claim_dir = Path(directory) / "force_nonce_claims"
+            with patch.object(
+                daily_refresh, "FORCE_NONCE_PATH", nonce_path
+            ), patch.object(daily_refresh, "FORCE_NONCE_CLAIM_DIR", claim_dir):
+                with ThreadPoolExecutor(max_workers=8) as executor:
+                    results = list(
+                        executor.map(
+                            lambda _: daily_refresh.claim_force_request("run-concurrent"),
+                            range(8),
+                        )
+                    )
+                self.assertEqual(sum(bool(item) for item in results), 1)
 
     def test_config_value_prefers_environment_over_streamlit_secrets(self) -> None:
         import daily_refresh

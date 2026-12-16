@@ -81,7 +81,8 @@ jobs:
           force_sources = os.getenv("FORCE_SOURCES", "false").strip().lower() in {"1", "true", "yes"}
           force_nonce = os.getenv("FORCE_NONCE", "").strip()
           deployments = [
-              ("streamlit", os.getenv("STREAMLIT_URL", ""), os.getenv("STREAMLIT_TOKEN", "")),
+              # Streamlit Cloud 定时触发连续超时，暂时停用，只保留 ModelScope。
+              # ("streamlit", os.getenv("STREAMLIT_URL", ""), os.getenv("STREAMLIT_TOKEN", "")),
               ("modelscope", os.getenv("MODELSCOPE_URL", ""), os.getenv("MODELSCOPE_TOKEN", "")),
               ("legacy", os.getenv("LEGACY_URL", ""), os.getenv("LEGACY_TOKEN", "")),
           ]
@@ -90,10 +91,11 @@ jobs:
               parts = urlsplit(base.strip().rstrip("/") + "/")
               query = dict(parse_qsl(parts.query, keep_blank_values=True))
               query["daily_token"] = token
+              # 每次触发都带 nonce，避免同一 Action 被多次 rerun 时重复刷新/通知。
+              if force_nonce:
+                  query["nonce"] = force_nonce
               if force:
                   query["force"] = "1"
-                  if force_nonce:
-                      query["nonce"] = force_nonce
               # force=1 默认只跳过调度限制；只有显式选择 force_sources 才重刷全部数据源。
               if force_sources:
                   query["force_sources"] = "1"

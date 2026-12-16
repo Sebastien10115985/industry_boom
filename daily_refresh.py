@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -54,6 +55,7 @@ from wechat_export import daily_cache_status, monthly_cache_status, refresh_stal
 STATUS_PATH = PROJECT_DIR / "data" / "daily_refresh_status.json"
 WEBHOOK_CONFIG_PATH = PROJECT_DIR / "data" / "notify_webhooks.json"
 FORCE_NONCE_PATH = PROJECT_DIR / "data" / "daily_refresh_force_nonces.json"
+FORCE_NONCE_CLAIM_DIR = PROJECT_DIR / "data" / "daily_refresh_force_nonce_claims"
 FORCE_NONCE_TTL_DAYS = 7
 BEIJING_TZ = timezone(timedelta(hours=8))
 
@@ -178,6 +180,51 @@ def mark_force_request(nonce: str) -> None:
     FORCE_NONCE_PATH.write_text(
         json.dumps(kept, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+
+
+def _nonce_claim_path(nonce: str) -> Path:
+    digest = hashlib.sha256(nonce.encode("utf-8")).hexdigest()
+    return FORCE_NONCE_CLAIM_DIR / f"{digest[:32]}.claim"
+
+
+def _cleanup_force_nonce_claims(now: datetime) -> None:
+    cutoff = now - timedelta(days=FORCE_NONCE_TTL_DAYS)
+    for path in FORCE_NONCE_CLAIM_DIR.glob("*.claim"):
+        try:
+            stamp = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+        except OSError:
+            continue
+        if stamp < cutoff:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+
+def claim_force_request(nonce: str) -> bool:
+    """原子占位：同一 nonce 只允许一个会话执行刷新，并发 rerun 直接跳过。"""
+    key = str(nonce or "").strip()
+    if not key:
+        return False
+    FORCE_NONCE_CLAIM_DIR.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(timezone.utc)
+    _cleanup_force_nonce_claims(now)
+    claim = _nonce_claim_path(key)
+    try:
+        handle = os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except OSError:
+        return False
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as fp:
+            fp.write(now.isoformat(timespec="seconds"))
+    except Exception:
+        try:
+            claim.unlink()
+        except OSError:
+            pass
+        return False
+    mark_force_request(key)
+    return True
 
 
 def _build_bottom_volume_source() -> pd.DataFrame:
