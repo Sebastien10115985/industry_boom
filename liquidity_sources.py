@@ -11,7 +11,7 @@
 - DR007：中国货币网（全国银行间同业拆借中心）回购定盘利率 FDR007，即 DR007 的定盘价
 - 十年期国债收益率：中债国债收益率曲线（中央结算公司），每日估值
 - 两融余额：沪深两融余额（东方财富数据中心汇总）
-- M1/M2：货币供应量同比（东方财富数据中心，口径同央行月度统计）
+- M1/M2：M2 余额及货币供应量同比（东方财富数据中心，口径同央行月度统计）
 - 社融存量与存量同比：央行「调查统计司-统计数据-社会融资规模」年度栏目，
   逐月解析《社会融资规模存量统计表》（htm 附件），与央行公众号月度报告同源。
 - PSL：央行「中央银行各项工具操作情况」月度表的抵押补充贷款行，
@@ -108,6 +108,13 @@ SOURCE_REGISTRY: dict[str, dict[str, str]] = {
         "url": PBC_SOCIAL_FINANCE_PAGE_URL,
         "mode": "自动",
     },
+    "m2_balance": {
+        "label": "M2 余额",
+        "frequency": "月频",
+        "provider": "央行货币供应量统计（东方财富数据中心转载）",
+        "url": PBC_SOCIAL_FINANCE_PAGE_URL,
+        "mode": "自动",
+    },
     "m2_yoy": {
         "label": "M2 同比增速",
         "frequency": "月频",
@@ -199,6 +206,7 @@ METRIC_LABELS = {
     "margin_balance": "两融余额",
     "margin_balance_yoy": "两融余额同比",
     "m1_m2_gap": "M1-M2同比剪刀差",
+    "m2_balance": "M2余额",
     "m2_yoy": "M2同比增速",
     "social_financing_stock": "社会融资规模存量",
     "social_financing_yoy": "社融存量同比",
@@ -745,12 +753,12 @@ def fetch_margin_balance(years: int = DEFAULT_HISTORY_YEARS) -> pd.DataFrame:
 
 
 def fetch_money_supply() -> pd.DataFrame:
-    """央行口径货币供应量同比：M2、M1，单位 %。"""
+    """央行口径 M2 余额（亿元）、M2/M1 同比增速（%）。"""
     data = _request_json(
         EASTMONEY_API_URL,
         params={
             "reportName": "RPT_ECONOMY_CURRENCY_SUPPLY",
-            "columns": "REPORT_DATE,BASIC_CURRENCY_SAME,CURRENCY_SAME",
+            "columns": "REPORT_DATE,BASIC_CURRENCY,BASIC_CURRENCY_SAME,CURRENCY_SAME",
             "pageSize": 200,
             "pageNumber": 1,
             "sortColumns": "REPORT_DATE",
@@ -762,13 +770,21 @@ def fetch_money_supply() -> pd.DataFrame:
     )
     rows: list[dict] = []
     for row in (data.get("result") or {}).get("data") or []:
+        m2_balance = pd.to_numeric(row.get("BASIC_CURRENCY"), errors="coerce")
         m2_yoy = pd.to_numeric(row.get("BASIC_CURRENCY_SAME"), errors="coerce")
         m1_yoy = pd.to_numeric(row.get("CURRENCY_SAME"), errors="coerce")
         day = pd.to_datetime(row.get("REPORT_DATE"), errors="coerce")
         if pd.isna(day) or pd.isna(m2_yoy):
             continue
         month_end = day + pd.offsets.MonthEnd(0)
-        rows.append({"date": month_end, "m2_yoy": m2_yoy, "m1_yoy": m1_yoy})
+        rows.append(
+            {
+                "date": month_end,
+                "m2_balance": m2_balance,
+                "m2_yoy": m2_yoy,
+                "m1_yoy": m1_yoy,
+            }
+        )
     frame = pd.DataFrame(rows).dropna(subset=["m2_yoy"]).drop_duplicates("date")
     return frame.sort_values("date").reset_index(drop=True)
 
@@ -1077,6 +1093,12 @@ def update_liquidity_cache(progress=None) -> dict[str, int]:
     try:
         supply = fetch_money_supply()
         save_metric(
+            "m2_balance",
+            supply.rename(columns={"m2_balance": "value"})[["date", "value"]]
+            .dropna(subset=["value"])
+            .assign(source_url=PBC_SOCIAL_FINANCE_PAGE_URL),
+        )
+        save_metric(
             "m2_yoy",
             supply.rename(columns={"m2_yoy": "value"})[["date", "value"]]
             .assign(source_url=PBC_SOCIAL_FINANCE_PAGE_URL),
@@ -1086,6 +1108,7 @@ def update_liquidity_cache(progress=None) -> dict[str, int]:
         save_metric("m1_m2_gap", gap.assign(source_url=PBC_SOCIAL_FINANCE_PAGE_URL))
     except Exception as exc:  # noqa: BLE001
         report(len(jobs) + 2, total, f"M1/M2 更新失败：{exc}")
+    counts["m2_balance"] = len(load_cached_metric("m2_balance"))
     counts["m2_yoy"] = len(load_cached_metric("m2_yoy"))
     counts["m1_m2_gap"] = len(load_cached_metric("m1_m2_gap"))
 

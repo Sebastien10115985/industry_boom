@@ -115,6 +115,81 @@ BULLISH_CANDLE_TABLE_COLUMNS = (
 )
 
 
+def build_liquidity_balance_yoy_chart(
+    balance: pd.Series,
+    yoy: pd.Series,
+    *,
+    balance_name: str,
+    yoy_name: str,
+    balance_unit: str = "万亿元",
+    monthly: bool = False,
+    width: int | str = "container",
+    height: int = 520,
+) -> alt.Chart:
+    """余额柱状图与同比折线双轴叠加，页面与公众号导出共用。"""
+    balance = pd.to_numeric(balance, errors="coerce").sort_index()
+    yoy = pd.to_numeric(yoy, errors="coerce").sort_index()
+    frame = pd.concat(
+        [balance.rename("balance"), yoy.rename("yoy")], axis=1
+    ).dropna(how="all").reset_index()
+    frame.columns = ["date", "balance", "yoy"]
+    date_title = "月份" if monthly else "日期"
+    x_axis_args = {
+        "title": date_title,
+        "labelAngle": -30,
+        "labelFontSize": 11,
+        "titleFontSize": 12,
+        "tickCount": 8,
+    }
+    if monthly:
+        x_axis_args["format"] = "%Y-%m"
+    x_axis = alt.Axis(**x_axis_args)
+    balance_title = f"{balance_name}（{balance_unit}）"
+    yoy_title = f"{yoy_name}（%）"
+    base = alt.Chart(frame).encode(
+        x=alt.X("date:T", axis=x_axis),
+        tooltip=[
+            alt.Tooltip(
+                "date:T",
+                title=date_title,
+                format="%Y-%m" if monthly else "%Y-%m-%d",
+            ),
+            alt.Tooltip("balance:Q", title=balance_title, format=",.2f"),
+            alt.Tooltip("yoy:Q", title=yoy_title, format="+.2f"),
+        ],
+    )
+    bars = base.mark_bar(color="#93c5fd", opacity=0.8).encode(
+        y=alt.Y(
+            "balance:Q",
+            title=balance_title,
+            axis=alt.Axis(
+                orient="left",
+                titleColor="#2563eb",
+                labelColor="#2563eb",
+                tickCount=6,
+            ),
+        )
+    )
+    line = base.mark_line(color="#dc2626", strokeWidth=2.5).encode(
+        y=alt.Y(
+            "yoy:Q",
+            title=yoy_title,
+            axis=alt.Axis(
+                orient="right",
+                titleColor="#dc2626",
+                labelColor="#dc2626",
+                tickCount=6,
+            ),
+        )
+    )
+    return (
+        alt.layer(bars, line)
+        .resolve_scale(y="independent")
+        .properties(width=width, height=height)
+        .configure_view(stroke=None)
+    )
+
+
 def dated_folder_name(day: date | None = None) -> str:
     """归档目录名，例如 gzh20261203。"""
     return f"gzh{(day or date.today()).strftime('%Y%m%d')}"

@@ -59,6 +59,44 @@ class WechatExportTests(unittest.TestCase):
             'blocks.append({"kind": "heading", "title": "观察库"})', export_block
         )
 
+    def test_liquidity_balance_yoy_chart_uses_bars_lines_and_dual_axes(self):
+        index = pd.date_range("2026-01-31", periods=3, freq="ME")
+        balance = pd.Series([300.0, 310.0, 320.0], index=index)
+        yoy = pd.Series([7.0, 7.2, 7.1], index=index)
+        chart = wechat_export.build_liquidity_balance_yoy_chart(
+            balance,
+            yoy,
+            balance_name="M2余额",
+            yoy_name="M2同比增速",
+            monthly=True,
+        )
+        spec = chart.to_dict()
+        self.assertEqual(spec["resolve"]["scale"]["y"], "independent")
+        self.assertEqual(spec["layer"][0]["mark"]["type"], "bar")
+        self.assertEqual(spec["layer"][1]["mark"]["type"], "line")
+        self.assertEqual(spec["layer"][0]["encoding"]["y"]["field"], "balance")
+        self.assertEqual(spec["layer"][1]["encoding"]["y"]["field"], "yoy")
+        self.assertEqual(spec["layer"][0]["encoding"]["y"]["axis"]["orient"], "left")
+        self.assertEqual(spec["layer"][1]["encoding"]["y"]["axis"]["orient"], "right")
+        self.assertEqual(spec["layer"][0]["encoding"]["x"]["axis"]["format"], "%Y-%m")
+        data = spec.get("data") or {}
+        datasets = spec.get("datasets") or {}
+        values = data.get("values") if "values" in data else datasets.get(data.get("name"), [])
+        self.assertEqual(len(values), 3)
+        prepared = wechat_export.prepare_chart(chart, width=900).to_dict()
+        self.assertEqual(prepared["width"], 900)
+        self.assertEqual(prepared["resolve"]["scale"]["y"], "independent")
+
+        weekly_chart = wechat_export.build_liquidity_balance_yoy_chart(
+            balance,
+            yoy,
+            balance_name="两融余额",
+            yoy_name="两融余额同比",
+        )
+        weekly_axis = weekly_chart.to_dict()["layer"][0]["encoding"]["x"]["axis"]
+        self.assertEqual(weekly_axis["title"], "日期")
+        self.assertNotIn("format", weekly_axis)
+
     def test_prepare_chart_inlines_named_dataset_and_fixes_width(self):
         frame = pd.DataFrame(
             {

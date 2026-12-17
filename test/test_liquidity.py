@@ -424,6 +424,53 @@ class FiscalVatSourceTests(unittest.TestCase):
         self.assertEqual(frames["fiscal_deed_tax_yoy"]["value"].iloc[-1], -14.9)
 
 
+class MoneySupplyTests(unittest.TestCase):
+    @mock.patch.object(ls, "_request_json")
+    def test_fetch_money_supply_includes_m2_balance(self, request_json):
+        request_json.return_value = {
+            "result": {
+                "data": [
+                    {
+                        "REPORT_DATE": "2026-10-01 00:00:00",
+                        "BASIC_CURRENCY": 3590550.61,
+                        "BASIC_CURRENCY_SAME": 7.1,
+                        "CURRENCY_SAME": 4.4,
+                    }
+                ]
+            }
+        }
+        frame = ls.fetch_money_supply()
+        self.assertEqual(list(frame["date"]), [pd.Timestamp("2026-10-31")])
+        self.assertEqual(frame.iloc[0]["m2_balance"], 3590550.61)
+        self.assertEqual(frame.iloc[0]["m2_yoy"], 7.1)
+        self.assertEqual(frame.iloc[0]["m1_yoy"], 4.4)
+        columns = request_json.call_args.kwargs["params"]["columns"]
+        self.assertIn("BASIC_CURRENCY", columns)
+
+    def test_m2_balance_is_raw_observation_only(self):
+        self.assertIn("m2_balance", ls.SOURCE_REGISTRY)
+        self.assertEqual(ls.METRIC_LABELS["m2_balance"], "M2余额")
+        self.assertNotIn("m2_balance", lq.METRICS)
+
+    def test_app_combines_balance_yoy_charts_and_wechat_reuses_them(self):
+        app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(
+            encoding="utf-8"
+        )
+        order_block = app_source.split("METRIC_CHART_ORDER", 1)[1].split(")", 1)[0]
+        raw_block = app_source.split("liquidity_raw_charts:", 1)[1].split(
+            'st.subheader("数据源留存")', 1
+        )[0]
+        export_block = app_source.split("raw_charts = globals().get", 1)[1].split(
+            "# ---- 行业景气/详情 ----", 1
+        )[0]
+        self.assertNotIn('"margin_balance_yoy"', order_block)
+        self.assertEqual(raw_block.count("build_liquidity_balance_yoy_chart("), 2)
+        self.assertIn('chart_label = "两融余额与同比"', raw_block)
+        self.assertIn('chart_label = "M2余额与同比增速"', raw_block)
+        self.assertIn("for label, chart in raw_charts", export_block)
+        self.assertIn("prepare_chart(chart, width=900)", export_block)
+
+
 class FiscalTaxMetadataTests(unittest.TestCase):
     """六税种只在国税数据页展示，保留共享缓存且不进入指数权重。"""
 

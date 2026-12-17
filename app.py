@@ -176,6 +176,7 @@ from wechat_export import (
     COMMODITY_SCORE_NOTE,
     COMMODITY_SCORE_SERIES,
     CUSTOMS_EXPORT_NOTE,
+    build_liquidity_balance_yoy_chart,
     daily_cache_status,
     dated_folder_name,
     dated_markdown_name,
@@ -988,12 +989,11 @@ UNIT_CAPTION = (
     "缺失该指标的公司排在最后；点击表头也可临时改排序。"
 )
 
-# 流动性原始曲线的展示顺序：先短期三项，再长期项；PSL 余额同比参与指数，
-# PSL 余额与净投放仅作长期流动性原始观察，紧随 M2 与 PSL 余额同比展示
+# 流动性原始曲线的展示顺序：两融余额与同比、M2 余额与同比分别合并展示；
+# PSL 余额同比参与指数，PSL 余额与净投放仅作长期流动性原始观察
 METRIC_CHART_ORDER: tuple[str, ...] = (
     "dr007",
     "margin_balance",
-    "margin_balance_yoy",
     "bond_10y",
     "m1_m2_gap",
     "m2_yoy",
@@ -1035,12 +1035,16 @@ METRIC_CHART_NOTES: dict[str, str] = {
         "参与信用货币长期利率与增速指数合成。越高越紧。"
     ),
     "margin_balance": (
-        "单位 万亿元。沪深两融余额水平，衡量场内杠杆资金的体量。越高越宽松。"
+        "蓝色柱为两融余额（万亿元，左轴），红色曲线为两融余额同比（%，右轴）。"
+        "同比由余额相对 52 周前派生；余额与同比均参与短期资金价格与市场风偏指数合成，越高越宽松。"
     ),
     "m1_m2_gap": (
         "单位 百分点。M1 同比 − M2 同比，剪刀差走阔代表资金活化、交易需求上升。越高越宽松。"
     ),
-    "m2_yoy": "单位 %。广义货币供应量同比增速，月频公布，次月 10 日左右生效。",
+    "m2_yoy": (
+        "蓝色柱为 M2 余额（万亿元，左轴），红色曲线为 M2 同比增速（%，右轴）。"
+        "月频公布，次月 10 日左右生效；M2 同比参与指数合成，余额仅作原始观察。"
+    ),
     "psl_balance_yoy": (
         "单位 %。PSL 抵押补充贷款余额相对 12 个月前的同比增速（由月末余额水平派生），"
         "参与信用货币长期利率与增速指数合成。越高越宽松。"
@@ -1093,10 +1097,6 @@ METRIC_CHART_NOTES: dict[str, str] = {
         "蓝色柱为财政部《财政收支情况》中的契税累计金额（亿元，左轴），"
         "红色曲线为累计同比（%，右轴），可观察房市交易活跃度；"
         "仅作原始观察，不参与流动性指数合成。"
-    ),
-    "margin_balance_yoy": (
-        "单位 %。两融余额相对 52 周前的同比增速（由两融余额水平派生），"
-        "参与短期资金价格与市场风偏指数合成。越高越宽松。"
     ),
 }
 
@@ -3521,22 +3521,51 @@ with liquidity_tab:
             st.subheader("原始指标走势")
             st.caption(
                 "各指标的原始值走势（未同向化、未标准化），直接读取本地留存数据，离线可查看；"
-                "两融余额、PSL净新增/净偿还仅以柱状图展示，其余指标为曲线，"
-                "页面与公众号导出统一使用放大尺寸。"
+                "两融和 M2 均为余额柱状图与同比曲线双轴叠加，PSL净新增/净偿还仅以柱状图展示，"
+                "其余指标为曲线；页面与公众号导出统一使用放大尺寸。"
                 "原始来源链接见下方「数据源留存」表。"
                 "两融余额同比、PSL余额同比分别由水平余额派生；"
                 "PSL余额与净投放仍仅作长期流动性原始观察，不参与指数合成。"
             )
             liquidity_raw_charts: list[tuple[str, alt.Chart]] = []
             for metric_id in METRIC_CHART_ORDER:
-                st.markdown(f"**{METRIC_LABELS[metric_id]}**")
                 raw_series = liquidity_metrics.get(metric_id)
-                if metric_id == "margin_balance_yoy" and (
-                    raw_series is None or raw_series.empty
+                if metric_id == "margin_balance" and (
+                    raw_series is not None and not raw_series.empty
                 ):
-                    level = liquidity_metrics.get("margin_balance")
-                    if level is not None and not level.empty:
-                        raw_series = derive_margin_yoy(level)
+                    balance = prepare_metric_display_series(metric_id, raw_series) / 1e4
+                    metric_chart = build_liquidity_balance_yoy_chart(
+                        balance,
+                        derive_margin_yoy(raw_series),
+                        balance_name="两融余额",
+                        yoy_name="两融余额同比",
+                    )
+                    chart_label = "两融余额与同比"
+                    st.markdown(f"**{chart_label}**")
+                    liquidity_raw_charts.append((chart_label, metric_chart))
+                    st.altair_chart(metric_chart, width="stretch")
+                    st.caption(METRIC_CHART_NOTES[metric_id])
+                    continue
+                if metric_id == "m2_yoy" and (
+                    raw_series is not None and not raw_series.empty
+                ):
+                    m2_balance = liquidity_metrics.get("m2_balance")
+                    if m2_balance is not None and not m2_balance.empty:
+                        metric_chart = build_liquidity_balance_yoy_chart(
+                            m2_balance / 1e4,
+                            raw_series,
+                            balance_name="M2余额",
+                            yoy_name="M2同比增速",
+                            monthly=True,
+                        )
+                        chart_label = "M2余额与同比增速"
+                        st.markdown(f"**{chart_label}**")
+                        liquidity_raw_charts.append((chart_label, metric_chart))
+                        st.altair_chart(metric_chart, width="stretch")
+                        st.caption(METRIC_CHART_NOTES[metric_id])
+                        continue
+                    st.info("本地暂无 M2 余额缓存，暂仅显示同比；点上方按钮联网更新即可补齐。")
+                st.markdown(f"**{METRIC_LABELS[metric_id]}**")
                 if metric_id == "psl_balance_yoy" and (
                     raw_series is None or raw_series.empty
                 ):
@@ -3547,8 +3576,6 @@ with liquidity_tab:
                     st.info("本地暂无该指标数据，点上方按钮联网更新即可（社融存量与同比自动从央行统计数据栏目抓取）。")
                     continue
                 display_series = prepare_metric_display_series(metric_id, raw_series)
-                if metric_id == "margin_balance":
-                    display_series = display_series / 1e4  # 亿元 → 万亿元（1 万亿 = 10000 亿）
                 raw_frame = display_series.rename("数值").reset_index()
                 raw_frame.columns = ["date", "数值"]
                 year_month_axis = metric_id in YEAR_MONTH_AXIS_METRICS
@@ -3603,11 +3630,6 @@ with liquidity_tab:
                             )
                         )
                         .properties(height=520, width="container")
-                    )
-                elif metric_id == "margin_balance":
-                    # 两融余额只看柱状图，不再叠加曲线图
-                    metric_chart = chart_base.mark_bar(color="#2563eb").properties(
-                        height=520, width="container"
                     )
                 else:
                     metric_chart = chart_base.mark_line(color="#2563eb").properties(
