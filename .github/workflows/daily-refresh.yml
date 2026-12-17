@@ -151,13 +151,27 @@ jobs:
               return False
 
           def app_loaded(page) -> bool:
-              """应用 iframe 已挂载说明冷启动完成，此后只轮询结果、不再重新导航。"""
+              """Streamlit Cloud 应用 iframe 已挂载说明冷启动完成。"""
               try:
                   if page.locator('iframe[title="streamlitApp"]').count():
                       return True
                   return any("/~/+/" in (frame.url or "") for frame in page.frames)
               except Exception:
                   return False
+
+          def wake_phase(page) -> bool:
+              """是否仍处于休眠/唤醒阶段：此阶段 query 会丢失，才需要重新导航。
+
+              判断依据是唤醒页文案，不能用 app_loaded 取反：ModelScope 等没有
+              Streamlit Cloud iframe 的部署会被每轮反复重载，刷新脚本永远跑不完。
+              """
+              if app_loaded(page):
+                  return False
+              try:
+                  text = page.main_frame.locator("body").inner_text(timeout=5000)
+              except Exception:
+                  return False
+              return WAKE_MARKER in text or any(marker in text for marker in WAKING_MARKERS)
 
           def page_hint(page) -> str:
               """失败时给出不含 URL/token 的页面状态，便于定位冷启动卡在哪一步。"""
@@ -203,10 +217,12 @@ jobs:
                               pass
                       deadline = time.monotonic() + PAGE_TIMEOUT_MS / 1000
                       matched = ""
+                      first_navigation = True
                       while time.monotonic() < deadline and not matched:
-                          # 只在休眠/唤醒页阶段重新导航：唤醒页会丢掉 query，
-                          # 应用起来后必须保持页面不动，让带 token 的刷新脚本跑完。
-                          if not app_loaded(page):
+                          # 首轮必带 token 导航；之后只有休眠/唤醒页才重新导航
+                          # （唤醒页会丢 query），否则保持页面不动让刷新脚本跑完。
+                          if first_navigation or wake_phase(page):
+                              first_navigation = False
                               try:
                                   page.goto(
                                       target_url,
