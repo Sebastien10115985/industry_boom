@@ -92,7 +92,7 @@ VOLUME_SURGE_NOTE = (
     "已排除 ST、*ST 等风险警示标的。"
     "筛选口径：以成交额代理（收盘价 × 成交量，亿元）的日均值衡量，"
     "近 20 个交易日（约一个月）相对之前 250 个交易日（约一年）"
-    "或 1250 个交易日（约五年）放大 ≥ 20%；两个基准分别计算、任一满足即命中，"
+    "或 750 个交易日（约三年）放大 ≥ 20%；两个基准分别计算、任一满足即命中，"
     "基准窗口不足则不参与，命中的股票作为成交额异动观察标的池列出。"
 )
 
@@ -116,7 +116,7 @@ VOLUME_SURGE_TABLE_COLUMNS = (
     "综合得分",
     "近20日日均成交额(亿元)",
     "一年放大倍数",
-    "五年放大倍数",
+    "三年放大倍数",
     "命中基准",
     "数据日期",
 )
@@ -399,7 +399,7 @@ def format_volume_surge_frame(frame: pd.DataFrame | None) -> pd.DataFrame:
     shown = frame.reindex(columns=columns).copy()
     for column in ("综合得分", "近20日日均成交额(亿元)"):
         shown[column] = shown[column].map(lambda value: _format_number(value, ".2f"))
-    for column in ("一年放大倍数", "五年放大倍数"):
+    for column in ("一年放大倍数", "三年放大倍数"):
         shown[column] = shown[column].map(_format_ratio)
     for column in columns:
         shown[column] = shown[column].map(

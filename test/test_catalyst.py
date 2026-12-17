@@ -674,9 +674,9 @@ class VolumeSurgeTests(unittest.TestCase):
                 catalyst.VOLUME_SURGE_LONG_DAYS,
                 catalyst.VOLUME_SURGE_MIN_RATIO,
             ),
-            (20, 250, 1250, 1.20),
+            (20, 250, 750, 1.20),
         )
-        for column in ("一年放大倍数", "五年放大倍数", "命中基准"):
+        for column in ("一年放大倍数", "三年放大倍数", "命中基准"):
             self.assertIn(column, catalyst.VOLUME_SURGE_RESULT_COLUMNS)
 
     def test_signal_hits_year_baseline_when_long_window_incomplete(self):
@@ -686,7 +686,7 @@ class VolumeSurgeTests(unittest.TestCase):
         )
         self.assertIsNotNone(signal)
         self.assertAlmostEqual(signal["一年放大倍数"], 1.5)
-        self.assertTrue(pd.isna(signal["五年放大倍数"]))
+        self.assertTrue(pd.isna(signal["三年放大倍数"]))
         self.assertEqual(signal["命中基准"], "一年")
         self.assertAlmostEqual(signal["近20日日均成交额(亿元)"], 10 * 1500 / 1e8)
 
@@ -697,8 +697,8 @@ class VolumeSurgeTests(unittest.TestCase):
         )
         self.assertIsNotNone(signal)
         self.assertLess(signal["一年放大倍数"], 1.20)
-        self.assertGreater(signal["五年放大倍数"], 1.20)
-        self.assertEqual(signal["命中基准"], "五年")
+        self.assertGreater(signal["三年放大倍数"], 1.20)
+        self.assertEqual(signal["命中基准"], "三年")
         self.assertEqual(signal["数据日期"], "2026-02-15")
 
     def test_signal_rejects_flat_amount_and_short_history(self):
@@ -1132,15 +1132,15 @@ class NotificationTests(unittest.TestCase):
                         "证券代码": "000408.SZ",
                         "公司名称": "藏格矿业",
                         "一年放大倍数": float("nan"),
-                        "五年放大倍数": 1.45,
-                        "命中基准": "五年",
+                        "三年放大倍数": 1.45,
+                        "命中基准": "三年",
                     },
                     {
                         "证券代码": "600001.SH",
                         "公司名称": "ST龙元",
                         "一年放大倍数": 3.0,
-                        "五年放大倍数": 2.0,
-                        "命中基准": "一年+五年",
+                        "三年放大倍数": 2.0,
+                        "命中基准": "一年+三年",
                     },
                 ]
             ),
@@ -1167,10 +1167,10 @@ class NotificationTests(unittest.TestCase):
         self.assertTrue(text.startswith("### 底部放量标的｜2026-12-11"))
         self.assertIn("成交额放大观察（2026-12-11）：命中 1 只", text)
         self.assertIn("000408.SZ 藏格矿业", text)
-        self.assertIn("五年 1.45x", text)
+        self.assertIn("三年 1.45x", text)
         self.assertNotIn("一年 3.00x", text)
         self.assertNotIn("ST龙元", text)
-        self.assertIn("命中基准 五年", text)
+        self.assertIn("命中基准 三年", text)
         self.assertIn("仅展示前 1 只", text)
         self.assertEqual(text.count("###"), 1)
 

@@ -525,7 +525,7 @@ def build_volume_surge_section(
         code = str(row.get("证券代码", "") or "").strip()
         name = str(row.get("公司名称", "") or "").strip()
         parts: list[str] = []
-        for column, label in (("一年放大倍数", "一年"), ("五年放大倍数", "五年")):
+        for column, label in (("一年放大倍数", "一年"), ("三年放大倍数", "三年")):
             value = row.get(column)
             if pd.notna(value):
                 parts.append(f"{label} {float(value):.2f}x")

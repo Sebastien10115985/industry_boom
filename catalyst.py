@@ -76,11 +76,11 @@ BOTTOM_VOLUME_RESULT_COLUMNS = (
     "近5日日均成交额(亿元)",
     "数据日期",
 )
-# 「成交额放大观察」口径：近一个月日均成交额相对之前一年/五年日均放大 ≥20%。
+# 「成交额放大观察」口径：近一个月日均成交额相对之前一年/三年日均放大 ≥20%。
 # 成交额沿用底部放量的代理口径（收盘价 × 成交量，换算为亿元）。
 VOLUME_SURGE_RECENT_DAYS = 20
 VOLUME_SURGE_YEAR_DAYS = 250
-VOLUME_SURGE_LONG_DAYS = 1250
+VOLUME_SURGE_LONG_DAYS = 750
 VOLUME_SURGE_MIN_RATIO = 1.20
 VOLUME_SURGE_UNIVERSE_COLUMNS = BOTTOM_VOLUME_UNIVERSE_COLUMNS
 VOLUME_SURGE_RESULT_COLUMNS = (
@@ -91,7 +91,7 @@ VOLUME_SURGE_RESULT_COLUMNS = (
     "综合得分",
     "近20日日均成交额(亿元)",
     "一年放大倍数",
-    "五年放大倍数",
+    "三年放大倍数",
     "命中基准",
     "数据日期",
 )
@@ -469,7 +469,7 @@ def volume_surge_signal(
     long_days: int = VOLUME_SURGE_LONG_DAYS,
     min_ratio: float = VOLUME_SURGE_MIN_RATIO,
 ) -> dict[str, Any] | None:
-    """近一个月日均成交额相对之前一年/五年日均放大 ≥20% 时返回明细。
+    """近一个月日均成交额相对之前一年/三年日均放大 ≥20% 时返回明细。
 
     成交额沿用底部放量代理口径（收盘价 × 成交量，亿元），基准窗口必须完整；
     任一基准达到阈值即命中，缺失的基准记为 NaN。
@@ -491,7 +491,7 @@ def volume_surge_signal(
         return None
     history = amount.iloc[:-recent_days]
     ratios: dict[str, float] = {}
-    for label, days in (("一年", year_days), ("五年", long_days)):
+    for label, days in (("一年", year_days), ("三年", long_days)):
         base = history.tail(days)
         base_mean = float(base.mean()) if len(base) == days else 0.0
         ratios[label] = recent_mean / base_mean if base_mean > 0 else float("nan")
@@ -503,7 +503,7 @@ def volume_surge_signal(
     return {
         "近20日日均成交额(亿元)": recent_mean,
         "一年放大倍数": ratios["一年"],
-        "五年放大倍数": ratios["五年"],
+        "三年放大倍数": ratios["三年"],
         "命中基准": "+".join(matched),
         "数据日期": date_text,
     }
@@ -641,7 +641,7 @@ def screen_volume_surge(
             min_ratio=min_ratio,
         ),
         result_columns=VOLUME_SURGE_RESULT_COLUMNS,
-        sort_by=["一年放大倍数", "五年放大倍数", "综合得分"],
+        sort_by=["一年放大倍数", "三年放大倍数", "综合得分"],
         ascending=[False, False, False],
         progress=progress,
         max_workers=max_workers,

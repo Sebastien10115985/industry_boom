@@ -2503,7 +2503,7 @@ with watch_tab:
     st.markdown("**成交额放大观察标的池**")
     st.caption(
         "筛选口径：近 20 个交易日（约一个月）日均成交额代理（收盘价 × 成交量）"
-        "相对之前 250 个交易日（约一年）或 1250 个交易日（约五年）日均放大 ≥ 20%；"
+        "相对之前 250 个交易日（约一年）或 750 个交易日（约三年）日均放大 ≥ 20%；"
         "两个基准分别计算，任一满足即命中，基准窗口不足则该基准不参与；"
         "已排除 ST、*ST 等风险警示标的。"
     )
@@ -2585,7 +2585,7 @@ with watch_tab:
             shown_surge[column] = shown_surge[column].map(
                 lambda value: "" if pd.isna(value) else f"{value:.2f}"
             )
-        for column in ("一年放大倍数", "五年放大倍数"):
+        for column in ("一年放大倍数", "三年放大倍数"):
             shown_surge[column] = shown_surge[column].map(
                 lambda value: "" if pd.isna(value) else f"{value:.2f}x"
             )
