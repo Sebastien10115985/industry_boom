@@ -2,8 +2,12 @@ name: Daily Refresh Trigger
 
 on:
   schedule:
-    # UTC 08:17 = 北京时间 16:17；GitHub 官方建议避开整点以降低调度延迟，cron 17 8在清晨7:47触发了，加8试验
-    - cron: '17 16 * * *'
+    # GitHub schedule 无准时保证，高负载时可能延迟数小时甚至丢弃排队作业，
+    # 因此改为按北京时间每小时第 17 分钟给一次机会（避开整点高负载），
+    # 由 gate job 只在目标小时放行；单次延迟最多影响一个小时。
+    # 目标小时可用仓库变量 REFRESH_HOUR_BEIJING 调整，默认北京时间 7 点。
+    - cron: '17 * * * *'
+      timezone: "Asia/Shanghai"
   workflow_dispatch:
     inputs:
       force:
@@ -27,7 +31,28 @@ permissions:
   contents: read
 
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      proceed: ${{ steps.check.outputs.proceed }}
+    steps:
+      - name: Check Beijing-time trigger window
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REFRESH_HOUR: ${{ vars.REFRESH_HOUR_BEIJING || '7' }}
+        run: |
+          hour=$(( ( 10#$(date -u +%H) + 8 ) % 24 ))
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] || [ "$hour" = "$REFRESH_HOUR" ]; then
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "北京时间 ${hour} 点；目标 ${REFRESH_HOUR} 点；事件 ${EVENT_NAME}"
+
   trigger:
+    needs: gate
+    if: needs.gate.outputs.proceed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
