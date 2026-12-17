@@ -38,7 +38,9 @@ from catalyst import build_symbol_report, load_config as load_catalyst_config  #
 from catalyst import load_bottom_volume_cache, load_daily, load_watch_daily  # noqa: E402
 from catalyst import load_volume_surge_cache  # noqa: E402
 from catalyst import (  # noqa: E402
+    DEFAULT_VOLUME_SURGE_BASE_YEARS,
     exclude_st_stocks,
+    load_volume_surge_base_years,
     save_bottom_volume_cache,
     save_volume_surge_cache,
     screen_bottom_volume,
@@ -518,18 +520,21 @@ def build_volume_surge_section(
         return "\n\n成交额放大观察：暂无扫描结果。"
     pool = exclude_st_stocks(cache["pool"], "公司名称")
     as_of = str(cache.get("as_of", ""))
+    years = int(cache.get("base_years", DEFAULT_VOLUME_SURGE_BASE_YEARS))
+    long_label = f"{years}年"
+    header = f"成交额放大观察（长期基准 {years} 年，{as_of}）"
     if pool.empty:
-        return f"\n\n成交额放大观察（{as_of}）：本次无符合条件标的。"
-    lines = ["", f"成交额放大观察（{as_of}）：命中 {len(pool)} 只。"]
+        return f"\n\n{header}：本次无符合条件标的。"
+    lines = ["", f"{header}：命中 {len(pool)} 只。"]
     for _, row in pool.head(max_items).iterrows():
         code = str(row.get("证券代码", "") or "").strip()
         name = str(row.get("公司名称", "") or "").strip()
         parts: list[str] = []
-        for column, label in (("一年放大倍数", "一年"), ("三年放大倍数", "三年")):
+        for column, label in (("一年放大倍数", "一年"), ("长期放大倍数", long_label)):
             value = row.get(column)
             if pd.notna(value):
                 parts.append(f"{label} {float(value):.2f}x")
-        hit = str(row.get("命中基准", "") or "").strip()
+        hit = str(row.get("命中基准", "") or "").strip().replace("长期", long_label)
         lines.append(
             f"- {code} {name}"
             + (f"｜{'｜'.join(parts)}" if parts else "")
@@ -723,11 +728,13 @@ def refresh_volume_surge(today: date) -> None:
     source = _volume_surge_source()
     if source.empty:
         raise ValueError("成交额放大候选池为空，跳过扫描")
+    base_years = load_volume_surge_base_years()
     warnings: list[str] = []
     pool, failed = screen_volume_surge(
         source,
         daily_loader=lambda code: load_watch_daily(code, warnings),
         max_workers=4,
+        base_years=base_years,
     )
     failures = sorted(set(failed + warnings))
     save_volume_surge_cache(
@@ -736,6 +743,7 @@ def refresh_volume_surge(today: date) -> None:
         scanned=len(source),
         as_of=today.isoformat(),
         universe=source,
+        base_years=base_years,
     )
 
 
@@ -803,6 +811,9 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
         cached = load_volume_surge_cache()
         if cached is None:
             return True, "本地无成交额放大扫描缓存"
+        cached_years = int(cached.get("base_years", DEFAULT_VOLUME_SURGE_BASE_YEARS))
+        if cached_years != load_volume_surge_base_years():
+            return True, "长期基准年数已变更，需重扫成交额放大标的"
         return daily_cache_status(cached.get("as_of"), today=today)
 
     def refresh_catalyst() -> None:

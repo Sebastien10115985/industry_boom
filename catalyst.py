@@ -34,6 +34,7 @@ KEYWORDS_DIR = DATA_DIR / "keywords"
 DEFAULT_EVENTS_PATH = DATA_DIR / "events.json"
 DEFAULT_BOTTOM_VOLUME_CACHE_PATH = DATA_DIR / "bottom_volume_pool.json"
 DEFAULT_VOLUME_SURGE_CACHE_PATH = DATA_DIR / "volume_surge_pool.json"
+DEFAULT_VOLUME_SURGE_CONFIG_PATH = DATA_DIR / "volume_surge_config.json"
 
 DEFAULT_SYMBOLS: list[dict[str, str]] = [
     {"code": "SC0", "name": "原油连续", "source_symbol": "SC0"},
@@ -76,11 +77,14 @@ BOTTOM_VOLUME_RESULT_COLUMNS = (
     "近5日日均成交额(亿元)",
     "数据日期",
 )
-# 「成交额放大观察」口径：近一个月日均成交额相对之前一年/三年日均放大 ≥20%。
+# 「成交额放大观察」口径：近一个月日均成交额相对之前一年/长期基准日均放大 ≥20%。
 # 成交额沿用底部放量的代理口径（收盘价 × 成交量，换算为亿元）。
 VOLUME_SURGE_RECENT_DAYS = 20
-VOLUME_SURGE_YEAR_DAYS = 250
-VOLUME_SURGE_LONG_DAYS = 750
+VOLUME_SURGE_TRADING_DAYS_PER_YEAR = 250
+VOLUME_SURGE_YEAR_DAYS = VOLUME_SURGE_TRADING_DAYS_PER_YEAR
+DEFAULT_VOLUME_SURGE_BASE_YEARS = 3
+VOLUME_SURGE_BASE_YEAR_OPTIONS = (1, 2, 3, 4, 5)
+VOLUME_SURGE_LONG_DAYS = DEFAULT_VOLUME_SURGE_BASE_YEARS * VOLUME_SURGE_TRADING_DAYS_PER_YEAR
 VOLUME_SURGE_MIN_RATIO = 1.20
 VOLUME_SURGE_UNIVERSE_COLUMNS = BOTTOM_VOLUME_UNIVERSE_COLUMNS
 VOLUME_SURGE_RESULT_COLUMNS = (
@@ -91,7 +95,7 @@ VOLUME_SURGE_RESULT_COLUMNS = (
     "综合得分",
     "近20日日均成交额(亿元)",
     "一年放大倍数",
-    "三年放大倍数",
+    "长期放大倍数",
     "命中基准",
     "数据日期",
 )
@@ -469,10 +473,11 @@ def volume_surge_signal(
     long_days: int = VOLUME_SURGE_LONG_DAYS,
     min_ratio: float = VOLUME_SURGE_MIN_RATIO,
 ) -> dict[str, Any] | None:
-    """近一个月日均成交额相对之前一年/三年日均放大 ≥20% 时返回明细。
+    """近一个月日均成交额相对之前一年/长期基准日均放大 ≥20% 时返回明细。
 
     成交额沿用底部放量代理口径（收盘价 × 成交量，亿元），基准窗口必须完整；
-    任一基准达到阈值即命中，缺失的基准记为 NaN。
+    任一基准达到阈值即命中，缺失的基准记为 NaN。长期基准与一年基准重合时
+    （用户选 1 年）只保留一年基准，长期倍数记为空。
     """
     frame = daily
     if "date" in frame.columns:
@@ -491,7 +496,11 @@ def volume_surge_signal(
         return None
     history = amount.iloc[:-recent_days]
     ratios: dict[str, float] = {}
-    for label, days in (("一年", year_days), ("三年", long_days)):
+    baselines = (("一年", year_days), ("长期", long_days))
+    for label, days in baselines:
+        if label == "长期" and days <= year_days:
+            ratios[label] = float("nan")
+            continue
         base = history.tail(days)
         base_mean = float(base.mean()) if len(base) == days else 0.0
         ratios[label] = recent_mean / base_mean if base_mean > 0 else float("nan")
@@ -503,7 +512,7 @@ def volume_surge_signal(
     return {
         "近20日日均成交额(亿元)": recent_mean,
         "一年放大倍数": ratios["一年"],
-        "三年放大倍数": ratios["三年"],
+        "长期放大倍数": ratios["长期"],
         "命中基准": "+".join(matched),
         "数据日期": date_text,
     }
@@ -626,10 +635,16 @@ def screen_volume_surge(
     max_workers: int = 4,
     recent_days: int = VOLUME_SURGE_RECENT_DAYS,
     year_days: int = VOLUME_SURGE_YEAR_DAYS,
-    long_days: int = VOLUME_SURGE_LONG_DAYS,
+    long_days: int | None = None,
+    base_years: int = DEFAULT_VOLUME_SURGE_BASE_YEARS,
     min_ratio: float = VOLUME_SURGE_MIN_RATIO,
 ) -> tuple[pd.DataFrame, list[str]]:
-    """遍历观察库，返回成交额放大标的池与逐只失败原因。"""
+    """遍历观察库，返回成交额放大标的池与逐只失败原因。
+
+    长期基准由 ``base_years``（1~5 年，每年按 250 个交易日）推导；
+    ``long_days`` 仅供测试直接指定窗口长度。
+    """
+    window = long_days if long_days is not None else volume_surge_long_days(base_years)
     return _screen_watchlist(
         watchlist,
         daily_loader=daily_loader,
@@ -637,11 +652,11 @@ def screen_volume_surge(
             daily,
             recent_days=recent_days,
             year_days=year_days,
-            long_days=long_days,
+            long_days=window,
             min_ratio=min_ratio,
         ),
         result_columns=VOLUME_SURGE_RESULT_COLUMNS,
-        sort_by=["一年放大倍数", "三年放大倍数", "综合得分"],
+        sort_by=["一年放大倍数", "长期放大倍数", "综合得分"],
         ascending=[False, False, False],
         progress=progress,
         max_workers=max_workers,
@@ -814,6 +829,38 @@ def screen_recent_listings(
     )
 
 
+def volume_surge_long_days(base_years: int) -> int:
+    """用户选择的长期基准年数（1~5）换算为交易日数。"""
+    years = int(base_years)
+    if years not in VOLUME_SURGE_BASE_YEAR_OPTIONS:
+        raise ValueError(f"长期基准年数须为 1~5 年：{base_years}")
+    return years * VOLUME_SURGE_TRADING_DAYS_PER_YEAR
+
+
+def load_volume_surge_base_years(path: str | Path | None = None) -> int:
+    """读取用户选择的长期基准年数；文件缺失或内容非法时回退默认 3 年。"""
+    target = Path(path) if path is not None else DEFAULT_VOLUME_SURGE_CONFIG_PATH
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8"))
+        years = int(payload.get("base_years", DEFAULT_VOLUME_SURGE_BASE_YEARS))
+    except Exception:
+        return DEFAULT_VOLUME_SURGE_BASE_YEARS
+    return years if years in VOLUME_SURGE_BASE_YEAR_OPTIONS else DEFAULT_VOLUME_SURGE_BASE_YEARS
+
+
+def save_volume_surge_base_years(base_years: int, path: str | Path | None = None) -> Path:
+    """保存用户选择的长期基准年数（运行时偏好，日任务与导出共用）。"""
+    years = int(base_years)
+    if years not in VOLUME_SURGE_BASE_YEAR_OPTIONS:
+        raise ValueError(f"长期基准年数须为 1~5 年：{base_years}")
+    target = Path(path) if path is not None else DEFAULT_VOLUME_SURGE_CONFIG_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps({"base_years": years}, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return target
+
+
 def _save_pool_cache(
     target: Path,
     pool: pd.DataFrame,
@@ -824,6 +871,7 @@ def _save_pool_cache(
     columns: tuple[str, ...],
     universe: pd.DataFrame | None,
     universe_columns: tuple[str, ...],
+    extra: dict[str, Any] | None = None,
 ) -> Path:
     """把日任务扫描结果与候选池清单写入缓存；页面与公众号导出直接读回。"""
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -843,6 +891,8 @@ def _save_pool_cache(
         "universe": universe_frame.reindex(columns=universe_column_list).to_dict("records"),
         "pool": pool.reindex(columns=column_list).to_dict("records"),
     }
+    if extra:
+        payload.update(extra)
     target.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
     )
@@ -850,7 +900,10 @@ def _save_pool_cache(
 
 
 def _load_pool_cache(
-    target: Path, columns: tuple[str, ...], universe_columns: tuple[str, ...]
+    target: Path,
+    columns: tuple[str, ...],
+    universe_columns: tuple[str, ...],
+    extra_defaults: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """读取扫描缓存；文件缺失或格式无效时返回 None，读出时统一剔除 ST。"""
     if not target.exists():
@@ -876,7 +929,7 @@ def _load_pool_cache(
     universe = exclude_st_stocks(
         pd.DataFrame(universe_records).reindex(columns=result_universe_columns), "company_name"
     )
-    return {
+    result: dict[str, Any] = {
         "generated_at": str(payload.get("generated_at", "")),
         "as_of": str(payload.get("as_of", "")),
         "scanned": int(payload.get("scanned", 0) or 0),
@@ -885,6 +938,9 @@ def _load_pool_cache(
         "pool": pool,
         "universe": universe,
     }
+    for key, default in (extra_defaults or {}).items():
+        result[key] = payload.get(key, default)
+    return result
 
 
 def save_bottom_volume_cache(
@@ -925,9 +981,13 @@ def save_volume_surge_cache(
     scanned: int,
     as_of: str,
     universe: pd.DataFrame | None = None,
+    base_years: int = DEFAULT_VOLUME_SURGE_BASE_YEARS,
     path: str | Path | None = None,
 ) -> Path:
-    """写入成交额放大扫描缓存。"""
+    """写入成交额放大扫描缓存，同时记录本次使用的长期基准年数。"""
+    years = int(base_years)
+    if years not in VOLUME_SURGE_BASE_YEAR_OPTIONS:
+        raise ValueError(f"长期基准年数须为 1~5 年：{base_years}")
     return _save_pool_cache(
         Path(path) if path is not None else DEFAULT_VOLUME_SURGE_CACHE_PATH,
         pool,
@@ -937,16 +997,27 @@ def save_volume_surge_cache(
         columns=VOLUME_SURGE_RESULT_COLUMNS,
         universe=universe,
         universe_columns=VOLUME_SURGE_UNIVERSE_COLUMNS,
+        extra={"base_years": years},
     )
 
 
 def load_volume_surge_cache(path: str | Path | None = None) -> dict[str, Any] | None:
-    """读取成交额放大扫描缓存。"""
-    return _load_pool_cache(
+    """读取成交额放大扫描缓存，含生成时使用的长期基准年数。"""
+    cached = _load_pool_cache(
         Path(path) if path is not None else DEFAULT_VOLUME_SURGE_CACHE_PATH,
         VOLUME_SURGE_RESULT_COLUMNS,
         VOLUME_SURGE_UNIVERSE_COLUMNS,
+        extra_defaults={"base_years": DEFAULT_VOLUME_SURGE_BASE_YEARS},
     )
+    if cached is not None:
+        try:
+            years = int(cached["base_years"])
+        except (TypeError, ValueError):
+            years = DEFAULT_VOLUME_SURGE_BASE_YEARS
+        cached["base_years"] = (
+            years if years in VOLUME_SURGE_BASE_YEAR_OPTIONS else DEFAULT_VOLUME_SURGE_BASE_YEARS
+        )
+    return cached
 
 
 def pool_cache_stamp(cache: dict[str, Any]) -> str:

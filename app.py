@@ -124,17 +124,22 @@ from catalyst import (
     keywords_for,
     keywords_path,
     load_alerts,
+    DEFAULT_VOLUME_SURGE_BASE_YEARS,
     pool_cache_stamp,
     load_bottom_volume_cache,
+    load_volume_surge_base_years,
     load_volume_surge_cache,
     load_config as load_catalyst_config,
     load_daily,
     load_or_fetch_daily,
     load_watch_daily,
     save_bottom_volume_cache,
+    save_volume_surge_base_years,
     save_volume_surge_cache,
     screen_bottom_volume,
     screen_volume_surge,
+    VOLUME_SURGE_BASE_YEAR_OPTIONS,
+    VOLUME_SURGE_TRADING_DAYS_PER_YEAR,
     screen_recent_listings,
     load_recent_listing_candidates,
     RECENT_LISTING_SOURCE_COLUMNS,
@@ -172,6 +177,7 @@ from daily_refresh import (
 )
 from wechat_export import (
     BOTTOM_VOLUME_NOTE,
+    volume_surge_note,
     COMMODITY_SCORE_NOTE,
     COMMODITY_SCORE_SERIES,
     CUSTOMS_EXPORT_NOTE,
@@ -188,7 +194,6 @@ from wechat_export import (
     prepare_chart,
     prosperity_export_frame,
     refresh_stale_sources,
-    VOLUME_SURGE_NOTE,
 )
 from prosperity_mapping import mapped_industry_ids
 from ranking import (
@@ -2278,14 +2283,18 @@ def _scan_bottom_volume_pool(
 
 
 def _scan_volume_surge_pool(
-    warnings: list[str] | None = None, progress: Any | None = None
+    warnings: list[str] | None = None,
+    progress: Any | None = None,
+    *,
+    base_years: int | None = None,
 ) -> tuple[pd.DataFrame, list[str]]:
-    """扫描全部观察库标的，返回成交额放大标的池与失败明细。"""
+    """扫描全部观察库标的，按选定长期基准年数返回成交额放大标的池与失败明细。"""
     return screen_volume_surge(
         bottom_volume_source,
         daily_loader=lambda code: _load_watch_daily(code, warnings),
         progress=progress,
         max_workers=4,
+        base_years=load_volume_surge_base_years() if base_years is None else base_years,
     )
 
 
@@ -2501,13 +2510,31 @@ with watch_tab:
 
     st.divider()
     st.markdown("**成交额放大观察标的池**")
+    surge_options = list(VOLUME_SURGE_BASE_YEAR_OPTIONS)
+    surge_base_years = st.selectbox(
+        "长期基准年数",
+        options=surge_options,
+        index=surge_options.index(load_volume_surge_base_years()),
+        format_func=lambda years: f"{years} 年（{years * VOLUME_SURGE_TRADING_DAYS_PER_YEAR} 个交易日）",
+        key="volume_surge_base_years",
+        help="默认 3 年；选择后写入本地偏好，点击重扫按钮或等日任务按新基准更新。",
+    )
+    if surge_base_years != load_volume_surge_base_years():
+        save_volume_surge_base_years(surge_base_years)
     st.caption(
         "筛选口径：近 20 个交易日（约一个月）日均成交额代理（收盘价 × 成交量）"
-        "相对之前 250 个交易日（约一年）或 750 个交易日（约三年）日均放大 ≥ 20%；"
+        f"相对之前 250 个交易日（约一年）或 "
+        f"{surge_base_years * VOLUME_SURGE_TRADING_DAYS_PER_YEAR} 个交易日"
+        f"（约{surge_base_years}年）日均放大 ≥ 20%；"
         "两个基准分别计算，任一满足即命中，基准窗口不足则该基准不参与；"
         "已排除 ST、*ST 等风险警示标的。"
     )
     surge_cache = load_volume_surge_cache()
+    if surge_cache is not None and surge_cache.get("base_years") != surge_base_years:
+        st.caption(
+            f"当前结果基于 {surge_cache.get('base_years', DEFAULT_VOLUME_SURGE_BASE_YEARS)} 年基准，"
+            f"点击「成交额放大观察」按 {surge_base_years} 年基准重扫后生效。"
+        )
     if surge_cache is not None:
         surge_stamp = pool_cache_stamp(surge_cache)
         # 日任务在另一个会话里更新缓存文件；会话内已有旧结果时也要按版本替换。
@@ -2533,7 +2560,9 @@ with watch_tab:
             def _advance_surge(done: int, total: int) -> None:
                 surge_progress.progress(done / total if total else 1.0)
 
-            surge_pool, surge_failed = _scan_volume_surge_pool(surge_warnings, _advance_surge)
+            surge_pool, surge_failed = _scan_volume_surge_pool(
+                surge_warnings, _advance_surge, base_years=surge_base_years
+            )
         surge_failures = sorted(set(surge_failed + surge_warnings))
         surge_scan_date = date.today().isoformat()
         try:
@@ -2543,6 +2572,7 @@ with watch_tab:
                 scanned=len(bottom_volume_source),
                 as_of=surge_scan_date,
                 universe=bottom_volume_source,
+                base_years=surge_base_years,
             )
             surge_saved = True
         except Exception as exc:
@@ -2585,7 +2615,7 @@ with watch_tab:
             shown_surge[column] = shown_surge[column].map(
                 lambda value: "" if pd.isna(value) else f"{value:.2f}"
             )
-        for column in ("一年放大倍数", "三年放大倍数"):
+        for column in ("一年放大倍数", "长期放大倍数"):
             shown_surge[column] = shown_surge[column].map(
                 lambda value: "" if pd.isna(value) else f"{value:.2f}x"
             )
@@ -5295,12 +5325,15 @@ def _export_wechat_content() -> dict[str, Any]:
 
     # ---- 成交额放大观察 ----
     blocks.append({"kind": "heading", "title": "成交额放大观察", "level": 3})
-    blocks.append({"kind": "text", "content": VOLUME_SURGE_NOTE})
     surge_cached = load_volume_surge_cache()
+    export_base_years = (
+        surge_cached["base_years"] if surge_cached is not None else load_volume_surge_base_years()
+    )
+    blocks.append({"kind": "text", "content": volume_surge_note(export_base_years)})
     if surge_cached is not None:
         surge_pool, surge_failed = surge_cached["pool"], surge_cached["failed"]
     else:
-        surge_pool, surge_failed = _scan_volume_surge_pool()
+        surge_pool, surge_failed = _scan_volume_surge_pool(base_years=export_base_years)
     st.session_state["volume_surge_pool"] = surge_pool
     st.session_state["volume_surge_failures"] = surge_failed
     surge_frame = format_volume_surge_frame(surge_pool)

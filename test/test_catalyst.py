@@ -676,8 +676,64 @@ class VolumeSurgeTests(unittest.TestCase):
             ),
             (20, 250, 750, 1.20),
         )
-        for column in ("一年放大倍数", "三年放大倍数", "命中基准"):
+        for column in ("一年放大倍数", "长期放大倍数", "命中基准"):
             self.assertIn(column, catalyst.VOLUME_SURGE_RESULT_COLUMNS)
+
+    def test_base_year_options_and_long_days_mapping(self):
+        self.assertEqual(catalyst.VOLUME_SURGE_BASE_YEAR_OPTIONS, (1, 2, 3, 4, 5))
+        self.assertEqual(catalyst.DEFAULT_VOLUME_SURGE_BASE_YEARS, 3)
+        for years in catalyst.VOLUME_SURGE_BASE_YEAR_OPTIONS:
+            self.assertEqual(catalyst.volume_surge_long_days(years), 250 * years)
+        for bad in (0, 6, -1):
+            with self.assertRaises(ValueError):
+                catalyst.volume_surge_long_days(bad)
+
+    def test_base_years_config_roundtrip_and_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "volume_surge_config.json"
+            self.assertEqual(catalyst.load_volume_surge_base_years(path), 3)
+            for years in (1, 5):
+                catalyst.save_volume_surge_base_years(years, path)
+                self.assertEqual(catalyst.load_volume_surge_base_years(path), years)
+            with self.assertRaises(ValueError):
+                catalyst.save_volume_surge_base_years(6, path)
+            path.write_text('{"base_years": 9}', encoding="utf-8")
+            self.assertEqual(catalyst.load_volume_surge_base_years(path), 3)
+            path.write_text("not json", encoding="utf-8")
+            self.assertEqual(catalyst.load_volume_surge_base_years(path), 3)
+
+    def test_screen_volume_surge_with_one_year_base_uses_single_baseline(self):
+        watchlist = pd.DataFrame(
+            {
+                "company_id": ["600001.SH"],
+                "company_name": ["甲"],
+                "weighted_score": [88.0],
+                "industry_l3_name": ["行业A"],
+                "rank_model_label": ["成长"],
+            }
+        )
+        daily = self.amount_daily([1000.0] * 250 + [1500.0] * 20)
+        result, failures = catalyst.screen_volume_surge(
+            watchlist, daily_loader=lambda code: daily, base_years=1, max_workers=1
+        )
+        self.assertEqual(failures, [])
+        self.assertEqual(result["命中基准"].tolist(), ["一年"])
+        self.assertAlmostEqual(result.iloc[0]["一年放大倍数"], 1.5)
+        self.assertTrue(pd.isna(result.iloc[0]["长期放大倍数"]))
+
+    def test_volume_surge_cache_records_base_years(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "volume_surge_pool.json"
+            catalyst.save_volume_surge_cache(
+                pd.DataFrame(), [], scanned=0, as_of="2026-12-13", base_years=5, path=path
+            )
+            chosen = catalyst.load_volume_surge_cache(path)
+            path.write_text(
+                json.dumps({"pool": [], "as_of": "2026-12-13", "columns": []}), encoding="utf-8"
+            )
+            legacy = catalyst.load_volume_surge_cache(path)
+        self.assertEqual(chosen["base_years"], 5)
+        self.assertEqual(legacy["base_years"], 3)
 
     def test_signal_hits_year_baseline_when_long_window_incomplete(self):
         daily = self.amount_daily([1000.0] * 30 + [1500.0] * 5)
@@ -686,7 +742,7 @@ class VolumeSurgeTests(unittest.TestCase):
         )
         self.assertIsNotNone(signal)
         self.assertAlmostEqual(signal["一年放大倍数"], 1.5)
-        self.assertTrue(pd.isna(signal["三年放大倍数"]))
+        self.assertTrue(pd.isna(signal["长期放大倍数"]))
         self.assertEqual(signal["命中基准"], "一年")
         self.assertAlmostEqual(signal["近20日日均成交额(亿元)"], 10 * 1500 / 1e8)
 
@@ -697,8 +753,8 @@ class VolumeSurgeTests(unittest.TestCase):
         )
         self.assertIsNotNone(signal)
         self.assertLess(signal["一年放大倍数"], 1.20)
-        self.assertGreater(signal["三年放大倍数"], 1.20)
-        self.assertEqual(signal["命中基准"], "三年")
+        self.assertGreater(signal["长期放大倍数"], 1.20)
+        self.assertEqual(signal["命中基准"], "长期")
         self.assertEqual(signal["数据日期"], "2026-02-15")
 
     def test_signal_rejects_flat_amount_and_short_history(self):
@@ -1126,21 +1182,22 @@ class NotificationTests(unittest.TestCase):
     def surge_cache() -> dict:
         return {
             "as_of": "2026-12-11",
+            "base_years": 3,
             "pool": pd.DataFrame(
                 [
                     {
                         "证券代码": "000408.SZ",
                         "公司名称": "藏格矿业",
                         "一年放大倍数": float("nan"),
-                        "三年放大倍数": 1.45,
-                        "命中基准": "三年",
+                        "长期放大倍数": 1.45,
+                        "命中基准": "长期",
                     },
                     {
                         "证券代码": "600001.SH",
                         "公司名称": "ST龙元",
                         "一年放大倍数": 3.0,
-                        "三年放大倍数": 2.0,
-                        "命中基准": "一年+三年",
+                        "长期放大倍数": 2.0,
+                        "命中基准": "一年+长期",
                     },
                 ]
             ),
@@ -1165,12 +1222,12 @@ class NotificationTests(unittest.TestCase):
                 self.pool, date(2026, 12, 11), scanned=3, max_items=1
             )
         self.assertTrue(text.startswith("### 底部放量标的｜2026-12-11"))
-        self.assertIn("成交额放大观察（2026-12-11）：命中 1 只", text)
+        self.assertIn("成交额放大观察（长期基准 3 年，2026-12-11）：命中 1 只", text)
         self.assertIn("000408.SZ 藏格矿业", text)
-        self.assertIn("三年 1.45x", text)
+        self.assertIn("3年 1.45x", text)
         self.assertNotIn("一年 3.00x", text)
         self.assertNotIn("ST龙元", text)
-        self.assertIn("命中基准 三年", text)
+        self.assertIn("命中基准 3年", text)
         self.assertIn("仅展示前 1 只", text)
         self.assertEqual(text.count("###"), 1)
 
@@ -1245,6 +1302,57 @@ class NotificationTests(unittest.TestCase):
         self.assertLess(names.index("成交额放大观察扫描"), names.index("底部放量观察扫描"))
         surge = sources[names.index("成交额放大观察扫描")]
         self.assertEqual(surge["check"](), (True, "本地无成交额放大扫描缓存"))
+
+    def test_volume_surge_section_labels_selected_base_years(self) -> None:
+        import daily_refresh
+
+        cache = self.surge_cache()
+        cache["base_years"] = 5
+        text = daily_refresh.build_volume_surge_section(cache, max_items=2)
+        self.assertIn("长期基准 5 年", text)
+        self.assertIn("5年 1.45x", text)
+        self.assertIn("命中基准 5年", text)
+        self.assertNotIn("3年", text)
+
+    def test_refresh_volume_surge_uses_configured_base_years(self) -> None:
+        import daily_refresh
+
+        universe = pd.DataFrame([{"company_id": "600001.SH"}])
+        with patch.object(
+            daily_refresh, "_volume_surge_source", return_value=universe
+        ), patch.object(
+            daily_refresh, "load_volume_surge_base_years", return_value=4
+        ), patch.object(
+            daily_refresh, "screen_volume_surge", return_value=(self.pool, [])
+        ) as screen, patch.object(
+            daily_refresh, "save_volume_surge_cache"
+        ) as save:
+            daily_refresh.refresh_volume_surge(date(2026, 12, 11))
+        self.assertEqual(screen.call_args[1]["base_years"], 4)
+        self.assertEqual(save.call_args[1]["base_years"], 4)
+
+    def test_volume_surge_check_requires_rescan_after_base_year_change(self) -> None:
+        import daily_refresh
+
+        names = [
+            item["name"] for item in daily_refresh._build_sources(date(2026, 12, 11), None)
+        ]
+        check = daily_refresh._build_sources(date(2026, 12, 11), None)[
+            names.index("成交额放大观察扫描")
+        ]["check"]
+        cache = self.surge_cache()
+        with patch.object(
+            daily_refresh, "load_volume_surge_cache", return_value=cache
+        ), patch.object(
+            daily_refresh, "load_volume_surge_base_years", return_value=5
+        ):
+            self.assertIn("长期基准年数已变更", check()[1])
+        with patch.object(
+            daily_refresh, "load_volume_surge_cache", return_value=cache
+        ), patch.object(
+            daily_refresh, "load_volume_surge_base_years", return_value=3
+        ):
+            self.assertNotIn("长期基准年数已变更", check()[1])
 
     def test_webhook_configs_are_owner_scoped(self) -> None:
         import daily_refresh
