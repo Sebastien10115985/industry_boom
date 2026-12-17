@@ -36,7 +36,7 @@ from cffex_provider import load_if_daily  # noqa: E402
 from cffex_provider import update_if_daily  # noqa: E402
 from catalyst import build_symbol_report, load_config as load_catalyst_config  # noqa: E402
 from catalyst import load_bottom_volume_cache, load_daily, load_watch_daily  # noqa: E402
-from catalyst import save_bottom_volume_cache, screen_bottom_volume  # noqa: E402
+from catalyst import exclude_st_stocks, save_bottom_volume_cache, screen_bottom_volume  # noqa: E402
 from customs_provider import load_customs, update_customs  # noqa: E402
 from data_io import normalize_input  # noqa: E402
 from disclosure_pipeline import DEFAULT_DATA_PATH, load_online_financials  # noqa: E402
@@ -512,6 +512,7 @@ def build_bottom_volume_message(
     max_items: int = DEFAULT_NOTIFY_MAX_ITEMS,
 ) -> str:
     """把命中标的拼成一条 markdown 消息，标题保留机器人配置的关键词。"""
+    pool = exclude_st_stocks(pool, "公司名称")
     title = keyword or DEFAULT_DINGTALK_KEYWORD
     lines = [
         f"### {title}｜{as_of.isoformat()}",
@@ -585,6 +586,8 @@ def _post_notification(
 
 def notify_bottom_volume(pool: pd.DataFrame, as_of: date, scanned: int) -> bool:
     """命中标的时向所有已配置群各发一条消息；失败不影响其它群和日任务。"""
+    # 全部是 ST 时不推送任何消息；正常标的仍按原口径推送。
+    pool = exclude_st_stocks(pool, "公司名称")
     if pool.empty:
         return False
     targets = _notification_targets()
@@ -643,6 +646,7 @@ def refresh_bottom_volume(today: date) -> None:
     source = cached["universe"] if cached is not None else pd.DataFrame()
     if source.empty:
         source = _build_bottom_volume_source()
+    source = exclude_st_stocks(source, "company_name")
     if source.empty:
         raise ValueError("底部放量候选池为空，跳过扫描")
     warnings: list[str] = []

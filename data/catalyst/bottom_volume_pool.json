@@ -1,7 +1,7 @@
 {
   "generated_at": "2026-12-13T06:14:43+00:00",
   "as_of": "2026-12-13",
-  "scanned": 443,
+  "scanned": 435,
   "matched": 5,
   "columns": [
     "证券代码",
@@ -680,13 +680,6 @@
       "company_id": "601668.SH",
       "company_name": "中国建筑",
       "weighted_score": 31.525000000000002,
-      "industry_l3_name": "房屋建设Ⅲ",
-      "rank_model_label": "规模型行业"
-    },
-    {
-      "company_id": "600491.SH",
-      "company_name": "ST龙元",
-      "weighted_score": 15.714285714285712,
       "industry_l3_name": "房屋建设Ⅲ",
       "rank_model_label": "规模型行业"
     },
@@ -2035,13 +2028,6 @@
       "rank_model_label": "创新药行业（对称利润增长）"
     },
     {
-      "company_id": "600079.SH",
-      "company_name": "ST人福",
-      "weighted_score": 67.11889211417513,
-      "industry_l3_name": "化学制剂",
-      "rank_model_label": "创新药行业（对称利润增长）"
-    },
-    {
       "company_id": "688331.SH",
       "company_name": "荣昌生物",
       "weighted_score": 97.75604838709677,
@@ -2504,13 +2490,6 @@
       "rank_model_label": "规模型行业"
     },
     {
-      "company_id": "600678.SH",
-      "company_name": "ST金顶",
-      "weighted_score": 47.307692307692314,
-      "industry_l3_name": "水泥制造",
-      "rank_model_label": "规模型行业"
-    },
-    {
       "company_id": "600668.SH",
       "company_name": "尖峰集团",
       "weighted_score": 39.99999999999999,
@@ -2665,13 +2644,6 @@
       "rank_model_label": "规模型行业"
     },
     {
-      "company_id": "002822.SZ",
-      "company_name": "ST中装",
-      "weighted_score": 54.0,
-      "industry_l3_name": "装修装饰Ⅲ",
-      "rank_model_label": "规模型行业"
-    },
-    {
       "company_id": "002713.SZ",
       "company_name": "东易日盛",
       "weighted_score": 52.5,
@@ -2714,20 +2686,6 @@
       "rank_model_label": "规模型行业"
     },
     {
-      "company_id": "002789.SZ",
-      "company_name": "*ST建艺",
-      "weighted_score": 36.5,
-      "industry_l3_name": "装修装饰Ⅲ",
-      "rank_model_label": "规模型行业"
-    },
-    {
-      "company_id": "603828.SH",
-      "company_name": "*ST利达",
-      "weighted_score": 34.25,
-      "industry_l3_name": "装修装饰Ⅲ",
-      "rank_model_label": "规模型行业"
-    },
-    {
       "company_id": "002047.SZ",
       "company_name": "宝鹰股份",
       "weighted_score": 32.25,
@@ -2738,13 +2696,6 @@
       "company_id": "300621.SZ",
       "company_name": "维业股份",
       "weighted_score": 26.5,
-      "industry_l3_name": "装修装饰Ⅲ",
-      "rank_model_label": "规模型行业"
-    },
-    {
-      "company_id": "002620.SZ",
-      "company_name": "*ST瑞和",
-      "weighted_score": 25.0,
       "industry_l3_name": "装修装饰Ⅲ",
       "rank_model_label": "规模型行业"
     },
@@ -3102,13 +3053,6 @@
       "company_id": "600938.SH",
       "company_name": "中国海油",
       "weighted_score": 83.33333333333333,
-      "industry_l3_name": "油气开采Ⅲ",
-      "rank_model_label": "周期型行业"
-    },
-    {
-      "company_id": "600759.SH",
-      "company_name": "ST洲际",
-      "weighted_score": 66.66666666666666,
       "industry_l3_name": "油气开采Ⅲ",
       "rank_model_label": "周期型行业"
     },

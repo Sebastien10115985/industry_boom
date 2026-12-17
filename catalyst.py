@@ -75,6 +75,8 @@ BOTTOM_VOLUME_RESULT_COLUMNS = (
     "近5日日均成交额(亿元)",
     "数据日期",
 )
+# 底部放量观察不纳入风险警示标的：不扫描、不展示、不写入/推送消息。
+ST_NAME_PREFIXES = ("ST", "*ST", "S*ST", "SST")
 
 # 观察库「次新观察池」口径：申万三级成份股、上市两年内、近 20 个交易日日均成交额 > 5000 万元。
 RECENT_LISTING_YEARS = 2
@@ -425,6 +427,19 @@ def bottom_volume_signal(
     }
 
 
+def is_st_name(name: object) -> bool:
+    """识别 ST / *ST / S*ST / SST 等风险警示标的名称（忽略大小写与空格）。"""
+    label = str(name or "").strip().upper().replace(" ", "")
+    return label.startswith(ST_NAME_PREFIXES)
+
+
+def exclude_st_stocks(frame: pd.DataFrame, name_column: str) -> pd.DataFrame:
+    """从候选池或结果池剔除 ST 标的；缺列或空表时原样返回。"""
+    if frame is None or getattr(frame, "empty", False) or name_column not in frame.columns:
+        return frame
+    return frame.loc[~frame[name_column].map(is_st_name)].reset_index(drop=True)
+
+
 def screen_bottom_volume(
     watchlist: pd.DataFrame,
     *,
@@ -442,6 +457,7 @@ def screen_bottom_volume(
     missing = required.difference(watchlist.columns)
     if missing:
         raise ValueError(f"缺少观察库字段：{', '.join(sorted(missing))}")
+    watchlist = exclude_st_stocks(watchlist, "company_name")
     if watchlist.empty:
         return pd.DataFrame(columns=BOTTOM_VOLUME_RESULT_COLUMNS), []
 
@@ -731,19 +747,22 @@ def load_bottom_volume_cache(path: str | Path | None = None) -> dict[str, Any] |
     records = payload.get("pool") or []
     if not isinstance(records, list):
         records = []
-    pool = pd.DataFrame(records).reindex(columns=columns)
+    # 历史缓存可能含 ST：页面、导出与日任务都从这里读，统一在读出时剔除。
+    pool = exclude_st_stocks(pd.DataFrame(records).reindex(columns=columns), "公司名称")
     universe_columns = [str(item) for item in payload.get("universe_columns", [])] or list(
         BOTTOM_VOLUME_UNIVERSE_COLUMNS
     )
     universe_records = payload.get("universe") or []
     if not isinstance(universe_records, list):
         universe_records = []
-    universe = pd.DataFrame(universe_records).reindex(columns=universe_columns)
+    universe = exclude_st_stocks(
+        pd.DataFrame(universe_records).reindex(columns=universe_columns), "company_name"
+    )
     return {
         "generated_at": str(payload.get("generated_at", "")),
         "as_of": str(payload.get("as_of", "")),
         "scanned": int(payload.get("scanned", 0) or 0),
-        "matched": int(payload.get("matched", len(pool)) or len(pool)),
+        "matched": len(pool),
         "failed": [str(item) for item in (payload.get("failed") or [])],
         "pool": pool,
         "universe": universe,

@@ -119,6 +119,7 @@ from catalyst import (
     bottom_volume_cache_stamp,
     build_symbol_report,
     compute_score,
+    exclude_st_stocks,
     fetch_finance_news,
     keywords_for,
     keywords_path,
@@ -893,8 +894,11 @@ except Exception as exc:
     st.stop()
 
 watchlist = select_watchlist(ranking, min_score=60.0)
-# 底部放量扫描用全部观察库标的（命中行业排名），不受页面 60 分展示阈值影响
-bottom_volume_source = ranking[ranking["in_watchlist"]].copy()
+# 底部放量扫描用全部观察库标的（命中行业排名），不受页面 60 分展示阈值影响；
+# 风险警示标的（ST/*ST/S*ST/SST）不进入扫描、展示与公众号导出。
+bottom_volume_source = exclude_st_stocks(
+    ranking[ranking["in_watchlist"]].copy(), "company_name"
+)
 # 次新观察池只从当前申万三级成份股中选，上市日期取融资分红缓存
 try:
     recent_listing_source = load_recent_listing_candidates()

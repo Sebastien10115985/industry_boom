@@ -523,6 +523,79 @@ class BottomVolumeTests(unittest.TestCase):
         self.assertTrue(any("网络失败" in item for item in failures))
         self.assertEqual(progress, [(1, 3), (2, 3), (3, 3)])
 
+    def test_is_st_name_and_exclude_st_stocks(self):
+        for name in ("ST龙元", "*ST建艺", "S*ST华", "SST华新", " ST 人福 ", "st金顶"):
+            self.assertTrue(catalyst.is_st_name(name), name)
+        for name in ("藏格矿业", "西部矿业", "上峰材料", "", None):
+            self.assertFalse(catalyst.is_st_name(name), name)
+        frame = pd.DataFrame(
+            {
+                "company_id": ["1", "2", "3", "4"],
+                "company_name": ["ST龙元", "藏格矿业", "*ST建艺", "西部矿业"],
+            }
+        )
+        filtered = catalyst.exclude_st_stocks(frame, "company_name")
+        self.assertEqual(filtered["company_id"].tolist(), ["2", "4"])
+        self.assertEqual(catalyst.exclude_st_stocks(frame, "missing").shape, frame.shape)
+        self.assertTrue(catalyst.exclude_st_stocks(pd.DataFrame(), "company_name").empty)
+
+    def test_screen_bottom_volume_excludes_st_before_loading_daily(self):
+        watchlist = pd.DataFrame(
+            {
+                "company_id": ["600001.SH", "000002.SZ", "600003.SH", "600004.SH"],
+                "company_name": ["ST龙元", "*ST建艺", "甲", "乙"],
+                "weighted_score": [88.0, 77.0, 91.0, 70.0],
+                "industry_l3_name": ["行业A"] * 4,
+                "rank_model_label": ["成长"] * 4,
+            }
+        )
+        rising = make_volume_daily(
+            [float(value) for value in range(1, 301)],
+            [float(value) - 1 for value in range(1, 301)],
+            [1000.0] * 300,
+        )
+        loaded: list[str] = []
+
+        def loader(code: str) -> pd.DataFrame:
+            loaded.append(code)
+            return self.candidate_daily() if code == "600003.SH" else rising
+
+        progress: list[tuple[int, int]] = []
+        result, failures = catalyst.screen_bottom_volume(
+            watchlist,
+            daily_loader=loader,
+            progress=lambda done, total: progress.append((done, total)),
+            max_workers=1,
+        )
+        self.assertEqual(result["证券代码"].tolist(), ["600003.SH"])
+        self.assertEqual(loaded, ["600003.SH", "600004.SH"])
+        self.assertEqual(progress, [(1, 2), (2, 2)])
+        self.assertEqual(failures, [])
+
+    def test_bottom_volume_cache_load_filters_st_from_pool_and_universe(self):
+        pool = pd.DataFrame(
+            [
+                {"证券代码": "600001.SH", "公司名称": "ST龙元", "综合得分": 88.0},
+                {"证券代码": "600002.SH", "公司名称": "甲", "综合得分": 77.0},
+            ]
+        )
+        universe = pd.DataFrame(
+            [
+                {"company_id": "600001.SH", "company_name": "ST龙元"},
+                {"company_id": "600002.SH", "company_name": "甲"},
+            ]
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bottom_volume_pool.json"
+            catalyst.save_bottom_volume_cache(
+                pool, [], scanned=2, as_of="2026-12-11", universe=universe, path=path
+            )
+            cached = catalyst.load_bottom_volume_cache(path)
+        self.assertIsNotNone(cached)
+        self.assertEqual(cached["pool"]["证券代码"].tolist(), ["600002.SH"])
+        self.assertEqual(cached["universe"]["company_id"].tolist(), ["600002.SH"])
+        self.assertEqual(cached["matched"], 1)
+
     def test_bottom_volume_cache_roundtrip(self):
         pool = pd.DataFrame(
             [
@@ -829,6 +902,86 @@ class NotificationTests(unittest.TestCase):
                 daily_refresh.notify_bottom_volume(pd.DataFrame(), date(2026, 12, 11), 3)
             )
         post.assert_not_called()
+
+    def test_notify_bottom_volume_excludes_st_and_skips_all_st_pool(self) -> None:
+        import daily_refresh
+
+        pool = pd.DataFrame(
+            [
+                {
+                    "证券代码": "600001.SH",
+                    "公司名称": "ST龙元",
+                    "综合得分": 88.0,
+                    "250日价格分位": 0.08,
+                    "连续放量天数": 4,
+                },
+                {
+                    "证券代码": "600002.SH",
+                    "公司名称": "甲",
+                    "综合得分": 76.5,
+                    "250日价格分位": 0.12,
+                    "连续放量天数": 3,
+                },
+            ]
+        )
+        env = {
+            "NOTIFY_ENABLED": "true",
+            "DINGTALK_ENABLED": "true",
+            "DINGTALK_WEBHOOKS": "https://oapi.dingtalk.com/robot/send?access_token=test",
+            "DINGTALK_KEYWORD": "底部放量标的",
+            "WECOM_WEBHOOKS": "",
+        }
+        with patch.dict(os.environ, env), patch.object(
+            daily_refresh.requests, "post", return_value=self.ok_response()
+        ) as post:
+            self.assertTrue(daily_refresh.notify_bottom_volume(pool, date(2026, 12, 11), 3))
+            text = post.call_args[1]["json"]["markdown"]["text"]
+            self.assertIn("600002.SH", text)
+            self.assertNotIn("ST龙元", text)
+            self.assertNotIn("600001.SH", text)
+            self.assertIn("命中 1 只", text)
+            post.reset_mock()
+            self.assertFalse(
+                daily_refresh.notify_bottom_volume(pool.head(1), date(2026, 12, 11), 3)
+            )
+        post.assert_not_called()
+
+    def test_build_bottom_volume_message_excludes_st(self) -> None:
+        from daily_refresh import build_bottom_volume_message
+
+        pool = pd.DataFrame(
+            [
+                {"证券代码": "600001.SH", "公司名称": "*ST建艺"},
+                {"证券代码": "600002.SH", "公司名称": "甲"},
+            ]
+        )
+        text = build_bottom_volume_message(pool, date(2026, 12, 11), scanned=3)
+        self.assertIn("命中 1 只", text)
+        self.assertIn("600002.SH", text)
+        self.assertNotIn("*ST建艺", text)
+
+    def test_refresh_bottom_volume_excludes_st_universe(self) -> None:
+        import daily_refresh
+
+        universe = pd.DataFrame(
+            [
+                {"company_id": "600001.SH", "company_name": "ST龙元"},
+                {"company_id": "600002.SH", "company_name": "甲"},
+            ]
+        )
+        with patch.object(
+            daily_refresh, "load_bottom_volume_cache", return_value={"universe": universe}
+        ), patch.object(
+            daily_refresh, "screen_bottom_volume", return_value=(self.pool, [])
+        ) as screen, patch.object(
+            daily_refresh, "save_bottom_volume_cache"
+        ), patch.object(
+            daily_refresh, "notify_bottom_volume"
+        ) as notify:
+            daily_refresh.refresh_bottom_volume(date(2026, 12, 11))
+        source = screen.call_args[0][0]
+        self.assertEqual(source["company_id"].tolist(), ["600002.SH"])
+        notify.assert_called_once_with(self.pool, date(2026, 12, 11), 1)
 
     def test_webhook_configs_are_owner_scoped(self) -> None:
         import daily_refresh
