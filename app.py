@@ -5268,40 +5268,6 @@ def _export_wechat_content() -> dict[str, Any]:
         )
         add_image("单行业景气趋势", trend_combined)
 
-    # ---- 底部放量观察 ----
-    blocks.append({"kind": "heading", "title": "底部放量观察", "level": 3})
-    blocks.append({"kind": "text", "content": BOTTOM_VOLUME_NOTE})
-    cached = load_bottom_volume_cache()
-    if cached is not None:
-        pool, failed = cached["pool"], cached["failed"]
-    else:
-        pool, failed = _scan_bottom_volume_pool()
-    st.session_state["bottom_volume_pool"] = pool
-    st.session_state["bottom_volume_failures"] = failed
-    pool_frame = format_bottom_volume_frame(pool)
-    if pool_frame.empty:
-        blocks.append({"kind": "text", "content": "暂无底部起量标的可观察。"})
-    else:
-        add_table(
-            "底部放量观察标的池", pool_frame, max_rows=len(pool_frame), level=3
-        )
-
-    # ---- 收阳观察 ----
-    blocks.append({"kind": "heading", "title": "收阳观察", "level": 3})
-    blocks.append({"kind": "text", "content": BULLISH_CANDLE_NOTE})
-    bullish_cached = load_bullish_candle_cache()
-    if bullish_cached is not None:
-        bullish_pool, bullish_failed = bullish_cached["pool"], bullish_cached["failed"]
-    else:
-        bullish_pool, bullish_failed = _scan_bullish_candle_pool()
-    st.session_state["bullish_pool"] = bullish_pool
-    st.session_state["bullish_failures"] = bullish_failed
-    bullish_frame = format_bullish_candle_frame(bullish_pool)
-    if bullish_frame.empty:
-        blocks.append({"kind": "text", "content": "暂无收阳标的可观察。"})
-    else:
-        add_table("收阳观察标的池", bullish_frame, max_rows=len(bullish_frame), level=3)
-
     # ---- 海关数据 ----
     blocks.append({"kind": "heading", "title": "海关数据"})
     blocks.append({"kind": "text", "content": CUSTOMS_EXPORT_NOTE})
@@ -5398,6 +5364,43 @@ def _export_wechat_content() -> dict[str, Any]:
             )
         )
         add_image(image_name, prepare_chart(titled_chart, width=900))
+
+    # ---- 观察库 ----
+    blocks.append({"kind": "heading", "title": "观察库"})
+
+    # ---- 底部放量观察 ----
+    blocks.append({"kind": "heading", "title": "底部放量观察", "level": 3})
+    blocks.append({"kind": "text", "content": BOTTOM_VOLUME_NOTE})
+    cached = load_bottom_volume_cache()
+    if cached is not None:
+        pool, failed = cached["pool"], cached["failed"]
+    else:
+        pool, failed = _scan_bottom_volume_pool()
+    st.session_state["bottom_volume_pool"] = pool
+    st.session_state["bottom_volume_failures"] = failed
+    pool_frame = format_bottom_volume_frame(pool)
+    if pool_frame.empty:
+        blocks.append({"kind": "text", "content": "暂无底部起量标的可观察。"})
+    else:
+        add_table(
+            "底部放量观察标的池", pool_frame, max_rows=len(pool_frame), level=3
+        )
+
+    # ---- 收阳观察 ----
+    blocks.append({"kind": "heading", "title": "收阳观察", "level": 3})
+    blocks.append({"kind": "text", "content": BULLISH_CANDLE_NOTE})
+    bullish_cached = load_bullish_candle_cache()
+    if bullish_cached is not None:
+        bullish_pool, bullish_failed = bullish_cached["pool"], bullish_cached["failed"]
+    else:
+        bullish_pool, bullish_failed = _scan_bullish_candle_pool()
+    st.session_state["bullish_pool"] = bullish_pool
+    st.session_state["bullish_failures"] = bullish_failed
+    bullish_frame = format_bullish_candle_frame(bullish_pool)
+    if bullish_frame.empty:
+        blocks.append({"kind": "text", "content": "暂无收阳标的可观察。"})
+    else:
+        add_table("收阳观察标的池", bullish_frame, max_rows=len(bullish_frame), level=3)
 
     # ---- 公网地址 ----
     blocks.append({"kind": "heading", "title": "公网地址"})

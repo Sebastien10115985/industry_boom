@@ -37,6 +37,28 @@ class WechatExportTests(unittest.TestCase):
             "A股牛熊-行业景气度-重点出口商品-流动性分析数据-20261203.md",
         )
 
+    def test_wechat_observation_sections_are_grouped_before_public_url(self):
+        app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(
+            encoding="utf-8"
+        )
+        export_block = app_source.split("def _export_wechat_content", 1)[1].split(
+            "\nwith st.sidebar:", 1
+        )[0]
+        ordered_fragments = (
+            '"title": "大宗商品价格"',
+            '"title": "观察库"',
+            '"title": "底部放量观察"',
+            '"底部放量观察标的池"',
+            '"title": "收阳观察"',
+            '"收阳观察标的池"',
+            '"title": "公网地址"',
+        )
+        positions = [export_block.index(fragment) for fragment in ordered_fragments]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn(
+            'blocks.append({"kind": "heading", "title": "观察库"})', export_block
+        )
+
     def test_prepare_chart_inlines_named_dataset_and_fixes_width(self):
         frame = pd.DataFrame(
             {
