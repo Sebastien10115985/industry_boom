@@ -989,7 +989,7 @@ UNIT_CAPTION = (
     "缺失该指标的公司排在最后；点击表头也可临时改排序。"
 )
 
-# 流动性原始曲线的展示顺序：两融余额与同比、M2 余额与同比分别合并展示；
+# 流动性原始曲线的展示顺序：两融、M2、PSL 的余额与同比分别合并展示；
 # PSL 余额同比参与指数，PSL 余额与净投放仅作长期流动性原始观察
 METRIC_CHART_ORDER: tuple[str, ...] = (
     "dr007",
@@ -998,14 +998,13 @@ METRIC_CHART_ORDER: tuple[str, ...] = (
     "m1_m2_gap",
     "m2_yoy",
     "psl_balance_yoy",
-    "psl_balance",
     "psl_net",
     "social_financing_stock",
     "social_financing_yoy",
 )
 
-# PSL 三张月频图固定显示“年-月”，避免自动刻度只显示月日导致无法辨认年份
-YEAR_MONTH_AXIS_METRICS = frozenset({"psl_balance_yoy", "psl_balance", "psl_net"})
+# PSL 合并图与净投放月频图固定显示“年-月”，避免自动刻度只显示月日导致无法辨认年份
+YEAR_MONTH_AXIS_METRICS = frozenset({"psl_balance_yoy", "psl_net"})
 
 # 海关累计金额同比图固定展示的 9 个重点商品，页面与公众号导出共用
 CUSTOMS_YOY_FOCUS_ITEMS: tuple[str, ...] = (
@@ -1046,12 +1045,9 @@ METRIC_CHART_NOTES: dict[str, str] = {
         "月频公布，次月 10 日左右生效；M2 同比参与指数合成，余额仅作原始观察。"
     ),
     "psl_balance_yoy": (
-        "单位 %。PSL 抵押补充贷款余额相对 12 个月前的同比增速（由月末余额水平派生），"
-        "参与信用货币长期利率与增速指数合成。越高越宽松。"
-    ),
-    "psl_balance": (
-        "单位 亿元。PSL 抵押补充贷款期末余额：2025 年 5 月及以前为央行公告官方值，"
-        "之后按月度净投放滚动推算并标注为推算值；长期流动性原始观察，暂不参与指数合成。"
+        "蓝色柱为 PSL 抵押补充贷款余额（亿元，左轴），红色曲线为 PSL 余额同比（%，右轴）。"
+        "2025 年 5 月及以前余额为央行公告官方值，之后按月度净投放滚动推算；"
+        "同比由月末余额相对 12 个月前派生并参与指数合成，余额仅作原始观察。"
         + PSL_TOOL_NOTE
     ),
     "psl_net": (
@@ -3521,7 +3517,7 @@ with liquidity_tab:
             st.subheader("原始指标走势")
             st.caption(
                 "各指标的原始值走势（未同向化、未标准化），直接读取本地留存数据，离线可查看；"
-                "两融和 M2 均为余额柱状图与同比曲线双轴叠加，PSL净新增/净偿还仅以柱状图展示，"
+                "两融、M2 和 PSL 均为余额柱状图与同比曲线双轴叠加，PSL净新增/净偿还仅以柱状图展示，"
                 "其余指标为曲线；页面与公众号导出统一使用放大尺寸。"
                 "原始来源链接见下方「数据源留存」表。"
                 "两融余额同比、PSL余额同比分别由水平余额派生；"
@@ -3565,6 +3561,23 @@ with liquidity_tab:
                         st.caption(METRIC_CHART_NOTES[metric_id])
                         continue
                     st.info("本地暂无 M2 余额缓存，暂仅显示同比；点上方按钮联网更新即可补齐。")
+                if metric_id == "psl_balance_yoy":
+                    psl_balance = liquidity_metrics.get("psl_balance")
+                    if psl_balance is not None and not psl_balance.empty:
+                        metric_chart = build_liquidity_balance_yoy_chart(
+                            psl_balance,
+                            derive_psl_balance_yoy(psl_balance),
+                            balance_name="PSL余额",
+                            yoy_name="PSL余额同比",
+                            balance_unit="亿元",
+                            monthly=True,
+                        )
+                        chart_label = "PSL余额与同比"
+                        st.markdown(f"**{chart_label}**")
+                        liquidity_raw_charts.append((chart_label, metric_chart))
+                        st.altair_chart(metric_chart, width="stretch")
+                        st.caption(METRIC_CHART_NOTES[metric_id])
+                        continue
                 st.markdown(f"**{METRIC_LABELS[metric_id]}**")
                 if metric_id == "psl_balance_yoy" and (
                     raw_series is None or raw_series.empty
@@ -5218,7 +5231,6 @@ def _export_wechat_content() -> dict[str, Any]:
     raw_export_items = [
         (label, prepared)
         for label, chart in raw_charts
-        if label != METRIC_LABELS["psl_balance_yoy"]
         if (prepared := prepare_chart(chart, width=900)) is not None
     ]
     if raw_export_items:

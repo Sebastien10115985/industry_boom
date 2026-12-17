@@ -464,11 +464,15 @@ class MoneySupplyTests(unittest.TestCase):
             "# ---- 行业景气/详情 ----", 1
         )[0]
         self.assertNotIn('"margin_balance_yoy"', order_block)
-        self.assertEqual(raw_block.count("build_liquidity_balance_yoy_chart("), 2)
+        self.assertNotIn('"psl_balance"', order_block)
+        self.assertEqual(raw_block.count("build_liquidity_balance_yoy_chart("), 3)
         self.assertIn('chart_label = "两融余额与同比"', raw_block)
         self.assertIn('chart_label = "M2余额与同比增速"', raw_block)
+        self.assertIn('chart_label = "PSL余额与同比"', raw_block)
+        self.assertIn('balance_unit="亿元"', raw_block)
         self.assertIn("for label, chart in raw_charts", export_block)
         self.assertIn("prepare_chart(chart, width=900)", export_block)
+        self.assertNotIn('if label != METRIC_LABELS["psl_balance_yoy"]', export_block)
 
 
 class FiscalTaxMetadataTests(unittest.TestCase):
