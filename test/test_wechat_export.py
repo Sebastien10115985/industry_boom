@@ -178,64 +178,36 @@ class WechatExportTests(unittest.TestCase):
         self.assertEqual(result.iloc[0]["近5日日均成交额(亿元)"], "1.23")
         self.assertTrue(wechat_export.format_bottom_volume_frame(None).empty)
 
-    def test_volume_surge_note_and_columns(self):
-        note = wechat_export.VOLUME_SURGE_NOTE
-        for fragment in (
-            "每日盘后",
-            "已排除 ST",
-            "20 个交易日",
-            "250 个交易日",
-            "750 个交易日",
-            "20%",
-            "任一满足即命中",
-        ):
+    def test_bullish_candle_note_and_columns(self):
+        note = wechat_export.BULLISH_CANDLE_NOTE
+        for fragment in ("15 个交易日", "收阳线占比大于 70%", "研究 K 线", "风险自担"):
             self.assertIn(fragment, note)
-        self.assertEqual(
-            list(wechat_export.VOLUME_SURGE_TABLE_COLUMNS)[:3],
-            ["证券代码", "公司名称", "三级行业"],
-        )
-        self.assertIn("一年放大倍数", wechat_export.VOLUME_SURGE_TABLE_COLUMNS)
-        self.assertIn("长期放大倍数", wechat_export.VOLUME_SURGE_TABLE_COLUMNS)
+        self.assertNotIn("ST", note)
+        self.assertNotIn("基准", note)
+        columns = list(wechat_export.BULLISH_CANDLE_TABLE_COLUMNS)
+        self.assertEqual(columns[:3], ["证券代码", "公司名称", "三级行业"])
+        self.assertEqual(columns.index("收阳线天数"), columns.index("综合得分") + 1)
 
-    def test_volume_surge_note_reflects_selected_base_years(self):
-        self.assertEqual(wechat_export.VOLUME_SURGE_NOTE, wechat_export.volume_surge_note(3))
-        for years in (1, 2, 3, 4, 5):
-            note = wechat_export.volume_surge_note(years)
-            if years == 1:
-                self.assertIn("当前长期基准设为 1 年", note)
-                self.assertIn("只按一年基准判断", note)
-                self.assertNotIn("或 250 个交易日（约1年）", note)
-            else:
-                self.assertIn(f"当前长期基准为 {years} 年（{years * 250} 个交易日）", note)
-                self.assertIn(f"或 {years * 250} 个交易日（约{years}年）", note)
-        self.assertIn("1250 个交易日（约5年）", wechat_export.volume_surge_note(5))
-
-    def test_format_volume_surge_frame_formats_ratios_and_missing_baseline(self):
+    def test_format_bullish_candle_frame_formats_values(self):
         frame = pd.DataFrame(
             {
                 "证券代码": ["600001.SH", "000002.SZ"],
                 "公司名称": ["甲", "乙"],
                 "三级行业": ["行业A", "行业B"],
                 "综合得分": [88.0, 76.5],
-                "近20日日均成交额(亿元)": [7.258, 1.0],
-                "一年放大倍数": [1.234, float("nan")],
-                "长期放大倍数": [float("nan"), 1.5],
-                "命中基准": ["一年", "长期"],
+                "收阳线天数": [13, 11],
                 "数据日期": ["2026-12-11"] * 2,
                 "模型": ["成长", "价值"],
             }
         )
-        result = wechat_export.format_volume_surge_frame(frame)
-        self.assertEqual(list(result.columns), list(wechat_export.VOLUME_SURGE_TABLE_COLUMNS))
+        result = wechat_export.format_bullish_candle_frame(frame)
+        self.assertEqual(list(result.columns), list(wechat_export.BULLISH_CANDLE_TABLE_COLUMNS))
         self.assertEqual(result.iloc[0]["综合得分"], "88.00")
-        self.assertEqual(result.iloc[0]["近20日日均成交额(亿元)"], "7.26")
-        self.assertEqual(result.iloc[0]["一年放大倍数"], "1.23x")
-        self.assertEqual(result.iloc[0]["长期放大倍数"], "")
-        self.assertEqual(result.iloc[1]["一年放大倍数"], "")
-        self.assertEqual(result.iloc[1]["长期放大倍数"], "1.50x")
-        self.assertTrue(wechat_export.format_volume_surge_frame(None).empty)
+        self.assertEqual(result.iloc[0]["收阳线天数"], "13")
+        self.assertEqual(result.iloc[1]["收阳线天数"], "11")
+        self.assertTrue(wechat_export.format_bullish_candle_frame(None).empty)
 
-    def test_volume_surge_frame_renders_as_cards(self):
+    def test_bullish_candle_frame_renders_as_cards(self):
         frame = pd.DataFrame(
             [
                 {
@@ -243,20 +215,16 @@ class WechatExportTests(unittest.TestCase):
                     "公司名称": "甲",
                     "三级行业": "行业A",
                     "综合得分": 88.0,
-                    "近20日日均成交额(亿元)": 7.258,
-                    "一年放大倍数": 1.234,
-                    "长期放大倍数": None,
-                    "命中基准": "一年",
+                    "收阳线天数": 13,
                     "数据日期": "2026-12-11",
                 }
             ]
         )
-        html = wechat_export.frame_to_html(wechat_export.format_volume_surge_frame(frame))
+        html = wechat_export.frame_to_html(wechat_export.format_bullish_candle_frame(frame))
         self.assertNotIn("<table", html)
         self.assertEqual(html.count('<section style="'), 1)
         self.assertIn("公司名称 甲", html)
-        self.assertIn("一年放大倍数 1.23x", html)
-        self.assertIn("长期放大倍数 ", html)
+        self.assertIn("收阳线天数 13", html)
 
     def test_prepare_chart_inlines_nested_layer_datasets(self):
         frame = pd.DataFrame(

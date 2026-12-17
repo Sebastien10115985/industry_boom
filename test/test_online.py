@@ -539,7 +539,7 @@ class OnlinePipelineTests(unittest.TestCase):
         names = [str(item["name"]) for item in sources]
         self.assertNotIn("个股市值行情", names)
         self.assertFalse(any("财报" in name for name in names))
-        self.assertIn("成交额放大观察扫描", names)
+        self.assertIn("收阳观察扫描", names)
         self.assertEqual(len(names), 8)
 
     def test_force_does_not_refresh_all_sources_by_default(self) -> None:

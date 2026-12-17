@@ -33,8 +33,7 @@ DEFAULT_KEYWORDS_PATH = DATA_DIR / "keywords.json"
 KEYWORDS_DIR = DATA_DIR / "keywords"
 DEFAULT_EVENTS_PATH = DATA_DIR / "events.json"
 DEFAULT_BOTTOM_VOLUME_CACHE_PATH = DATA_DIR / "bottom_volume_pool.json"
-DEFAULT_VOLUME_SURGE_CACHE_PATH = DATA_DIR / "volume_surge_pool.json"
-DEFAULT_VOLUME_SURGE_CONFIG_PATH = DATA_DIR / "volume_surge_config.json"
+DEFAULT_BULLISH_CANDLE_CACHE_PATH = DATA_DIR / "bullish_candle_pool.json"
 
 DEFAULT_SYMBOLS: list[dict[str, str]] = [
     {"code": "SC0", "name": "原油连续", "source_symbol": "SC0"},
@@ -77,26 +76,17 @@ BOTTOM_VOLUME_RESULT_COLUMNS = (
     "近5日日均成交额(亿元)",
     "数据日期",
 )
-# 「成交额放大观察」口径：近一个月日均成交额相对之前一年/长期基准日均放大 ≥20%。
-# 成交额沿用底部放量的代理口径（收盘价 × 成交量，换算为亿元）。
-VOLUME_SURGE_RECENT_DAYS = 20
-VOLUME_SURGE_TRADING_DAYS_PER_YEAR = 250
-VOLUME_SURGE_YEAR_DAYS = VOLUME_SURGE_TRADING_DAYS_PER_YEAR
-DEFAULT_VOLUME_SURGE_BASE_YEARS = 3
-VOLUME_SURGE_BASE_YEAR_OPTIONS = (1, 2, 3, 4, 5)
-VOLUME_SURGE_LONG_DAYS = DEFAULT_VOLUME_SURGE_BASE_YEARS * VOLUME_SURGE_TRADING_DAYS_PER_YEAR
-VOLUME_SURGE_MIN_RATIO = 1.20
-VOLUME_SURGE_UNIVERSE_COLUMNS = BOTTOM_VOLUME_UNIVERSE_COLUMNS
-VOLUME_SURGE_RESULT_COLUMNS = (
+# 「收阳观察」口径：近 15 个交易日中收阳线（收盘价 > 开盘价）占比大于 70%。
+BULLISH_CANDLE_RECENT_DAYS = 15
+BULLISH_CANDLE_MIN_UP_RATIO = 0.70
+BULLISH_CANDLE_UNIVERSE_COLUMNS = BOTTOM_VOLUME_UNIVERSE_COLUMNS
+BULLISH_CANDLE_RESULT_COLUMNS = (
     "证券代码",
     "公司名称",
     "三级行业",
     "模型",
     "综合得分",
-    "近20日日均成交额(亿元)",
-    "一年放大倍数",
-    "长期放大倍数",
-    "命中基准",
+    "收阳线天数",
     "数据日期",
 )
 
@@ -465,57 +455,35 @@ def exclude_st_stocks(frame: pd.DataFrame, name_column: str) -> pd.DataFrame:
     return frame.loc[~frame[name_column].map(is_st_name)].reset_index(drop=True)
 
 
-def volume_surge_signal(
+def bullish_candle_signal(
     daily: pd.DataFrame,
     *,
-    recent_days: int = VOLUME_SURGE_RECENT_DAYS,
-    year_days: int = VOLUME_SURGE_YEAR_DAYS,
-    long_days: int = VOLUME_SURGE_LONG_DAYS,
-    min_ratio: float = VOLUME_SURGE_MIN_RATIO,
+    recent_days: int = BULLISH_CANDLE_RECENT_DAYS,
+    min_up_ratio: float = BULLISH_CANDLE_MIN_UP_RATIO,
 ) -> dict[str, Any] | None:
-    """近一个月日均成交额相对之前一年/长期基准日均放大 ≥20% 时返回明细。
+    """近 ``recent_days`` 根 K 线中收阳线占比大于阈值时返回明细。
 
-    成交额沿用底部放量代理口径（收盘价 × 成交量，亿元），基准窗口必须完整；
-    任一基准达到阈值即命中，缺失的基准记为 NaN。长期基准与一年基准重合时
-    （用户选 1 年）只保留一年基准，长期倍数记为空。
+    阳线按收盘价 > 开盘价判定；窗口必须完整，占比严格大于阈值
+    （默认 15 日、70%，即至少 11 根阳线）。
     """
     frame = daily
     if "date" in frame.columns:
         frame = _normalise_daily(frame, "screen")
-    frame = frame.dropna(subset=["close", "volume"])
+    frame = frame.dropna(subset=["open", "close"])
     if len(frame) < recent_days:
         return None
-    close = pd.to_numeric(frame["close"], errors="coerce")
-    volume = pd.to_numeric(frame["volume"], errors="coerce")
-    amount = (close * volume / 1e8).dropna()
-    recent = amount.tail(recent_days)
-    if len(recent) < recent_days:
-        return None
-    recent_mean = float(recent.mean())
-    if recent_mean <= 0:
-        return None
-    history = amount.iloc[:-recent_days]
-    ratios: dict[str, float] = {}
-    baselines = (("一年", year_days), ("长期", long_days))
-    for label, days in baselines:
-        if label == "长期" and days <= year_days:
-            ratios[label] = float("nan")
-            continue
-        base = history.tail(days)
-        base_mean = float(base.mean()) if len(base) == days else 0.0
-        ratios[label] = recent_mean / base_mean if base_mean > 0 else float("nan")
-    matched = [label for label, ratio in ratios.items() if pd.notna(ratio) and ratio >= min_ratio]
-    if not matched:
+    recent = frame.tail(recent_days)
+    up_days = int(
+        (
+            pd.to_numeric(recent["close"], errors="coerce")
+            > pd.to_numeric(recent["open"], errors="coerce")
+        ).sum()
+    )
+    if up_days / recent_days <= min_up_ratio:
         return None
     last_date = frame.index[-1]
     date_text = last_date.date().isoformat() if hasattr(last_date, "date") else str(last_date)[:10]
-    return {
-        "近20日日均成交额(亿元)": recent_mean,
-        "一年放大倍数": ratios["一年"],
-        "长期放大倍数": ratios["长期"],
-        "命中基准": "+".join(matched),
-        "数据日期": date_text,
-    }
+    return {"收阳线天数": up_days, "数据日期": date_text}
 
 
 def _screen_watchlist(
@@ -627,37 +595,25 @@ def screen_bottom_volume(
     )
 
 
-def screen_volume_surge(
+def screen_bullish_candles(
     watchlist: pd.DataFrame,
     *,
     daily_loader: Callable[[str], pd.DataFrame],
     progress: Callable[[int, int], None] | None = None,
     max_workers: int = 4,
-    recent_days: int = VOLUME_SURGE_RECENT_DAYS,
-    year_days: int = VOLUME_SURGE_YEAR_DAYS,
-    long_days: int | None = None,
-    base_years: int = DEFAULT_VOLUME_SURGE_BASE_YEARS,
-    min_ratio: float = VOLUME_SURGE_MIN_RATIO,
+    recent_days: int = BULLISH_CANDLE_RECENT_DAYS,
+    min_up_ratio: float = BULLISH_CANDLE_MIN_UP_RATIO,
 ) -> tuple[pd.DataFrame, list[str]]:
-    """遍历观察库，返回成交额放大标的池与逐只失败原因。
-
-    长期基准由 ``base_years``（1~5 年，每年按 250 个交易日）推导；
-    ``long_days`` 仅供测试直接指定窗口长度。
-    """
-    window = long_days if long_days is not None else volume_surge_long_days(base_years)
+    """遍历观察库，返回收阳线占比达标的标的池与逐只失败原因。"""
     return _screen_watchlist(
         watchlist,
         daily_loader=daily_loader,
-        evaluate=lambda daily: volume_surge_signal(
-            daily,
-            recent_days=recent_days,
-            year_days=year_days,
-            long_days=window,
-            min_ratio=min_ratio,
+        evaluate=lambda daily: bullish_candle_signal(
+            daily, recent_days=recent_days, min_up_ratio=min_up_ratio
         ),
-        result_columns=VOLUME_SURGE_RESULT_COLUMNS,
-        sort_by=["一年放大倍数", "长期放大倍数", "综合得分"],
-        ascending=[False, False, False],
+        result_columns=BULLISH_CANDLE_RESULT_COLUMNS,
+        sort_by=["收阳线天数", "综合得分"],
+        ascending=[False, False],
         progress=progress,
         max_workers=max_workers,
     )
@@ -829,38 +785,6 @@ def screen_recent_listings(
     )
 
 
-def volume_surge_long_days(base_years: int) -> int:
-    """用户选择的长期基准年数（1~5）换算为交易日数。"""
-    years = int(base_years)
-    if years not in VOLUME_SURGE_BASE_YEAR_OPTIONS:
-        raise ValueError(f"长期基准年数须为 1~5 年：{base_years}")
-    return years * VOLUME_SURGE_TRADING_DAYS_PER_YEAR
-
-
-def load_volume_surge_base_years(path: str | Path | None = None) -> int:
-    """读取用户选择的长期基准年数；文件缺失或内容非法时回退默认 3 年。"""
-    target = Path(path) if path is not None else DEFAULT_VOLUME_SURGE_CONFIG_PATH
-    try:
-        payload = json.loads(target.read_text(encoding="utf-8"))
-        years = int(payload.get("base_years", DEFAULT_VOLUME_SURGE_BASE_YEARS))
-    except Exception:
-        return DEFAULT_VOLUME_SURGE_BASE_YEARS
-    return years if years in VOLUME_SURGE_BASE_YEAR_OPTIONS else DEFAULT_VOLUME_SURGE_BASE_YEARS
-
-
-def save_volume_surge_base_years(base_years: int, path: str | Path | None = None) -> Path:
-    """保存用户选择的长期基准年数（运行时偏好，日任务与导出共用）。"""
-    years = int(base_years)
-    if years not in VOLUME_SURGE_BASE_YEAR_OPTIONS:
-        raise ValueError(f"长期基准年数须为 1~5 年：{base_years}")
-    target = Path(path) if path is not None else DEFAULT_VOLUME_SURGE_CONFIG_PATH
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(
-        json.dumps({"base_years": years}, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    return target
-
-
 def _save_pool_cache(
     target: Path,
     pool: pd.DataFrame,
@@ -871,7 +795,6 @@ def _save_pool_cache(
     columns: tuple[str, ...],
     universe: pd.DataFrame | None,
     universe_columns: tuple[str, ...],
-    extra: dict[str, Any] | None = None,
 ) -> Path:
     """把日任务扫描结果与候选池清单写入缓存；页面与公众号导出直接读回。"""
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -891,8 +814,6 @@ def _save_pool_cache(
         "universe": universe_frame.reindex(columns=universe_column_list).to_dict("records"),
         "pool": pool.reindex(columns=column_list).to_dict("records"),
     }
-    if extra:
-        payload.update(extra)
     target.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
     )
@@ -900,10 +821,7 @@ def _save_pool_cache(
 
 
 def _load_pool_cache(
-    target: Path,
-    columns: tuple[str, ...],
-    universe_columns: tuple[str, ...],
-    extra_defaults: dict[str, Any] | None = None,
+    target: Path, columns: tuple[str, ...], universe_columns: tuple[str, ...]
 ) -> dict[str, Any] | None:
     """读取扫描缓存；文件缺失或格式无效时返回 None，读出时统一剔除 ST。"""
     if not target.exists():
@@ -929,7 +847,7 @@ def _load_pool_cache(
     universe = exclude_st_stocks(
         pd.DataFrame(universe_records).reindex(columns=result_universe_columns), "company_name"
     )
-    result: dict[str, Any] = {
+    return {
         "generated_at": str(payload.get("generated_at", "")),
         "as_of": str(payload.get("as_of", "")),
         "scanned": int(payload.get("scanned", 0) or 0),
@@ -938,9 +856,6 @@ def _load_pool_cache(
         "pool": pool,
         "universe": universe,
     }
-    for key, default in (extra_defaults or {}).items():
-        result[key] = payload.get(key, default)
-    return result
 
 
 def save_bottom_volume_cache(
@@ -974,50 +889,35 @@ def load_bottom_volume_cache(path: str | Path | None = None) -> dict[str, Any] |
     )
 
 
-def save_volume_surge_cache(
+def save_bullish_candle_cache(
     pool: pd.DataFrame,
     failures: list[str],
     *,
     scanned: int,
     as_of: str,
     universe: pd.DataFrame | None = None,
-    base_years: int = DEFAULT_VOLUME_SURGE_BASE_YEARS,
     path: str | Path | None = None,
 ) -> Path:
-    """写入成交额放大扫描缓存，同时记录本次使用的长期基准年数。"""
-    years = int(base_years)
-    if years not in VOLUME_SURGE_BASE_YEAR_OPTIONS:
-        raise ValueError(f"长期基准年数须为 1~5 年：{base_years}")
+    """写入收阳观察扫描缓存。"""
     return _save_pool_cache(
-        Path(path) if path is not None else DEFAULT_VOLUME_SURGE_CACHE_PATH,
+        Path(path) if path is not None else DEFAULT_BULLISH_CANDLE_CACHE_PATH,
         pool,
         failures,
         scanned=scanned,
         as_of=as_of,
-        columns=VOLUME_SURGE_RESULT_COLUMNS,
+        columns=BULLISH_CANDLE_RESULT_COLUMNS,
         universe=universe,
-        universe_columns=VOLUME_SURGE_UNIVERSE_COLUMNS,
-        extra={"base_years": years},
+        universe_columns=BULLISH_CANDLE_UNIVERSE_COLUMNS,
     )
 
 
-def load_volume_surge_cache(path: str | Path | None = None) -> dict[str, Any] | None:
-    """读取成交额放大扫描缓存，含生成时使用的长期基准年数。"""
-    cached = _load_pool_cache(
-        Path(path) if path is not None else DEFAULT_VOLUME_SURGE_CACHE_PATH,
-        VOLUME_SURGE_RESULT_COLUMNS,
-        VOLUME_SURGE_UNIVERSE_COLUMNS,
-        extra_defaults={"base_years": DEFAULT_VOLUME_SURGE_BASE_YEARS},
+def load_bullish_candle_cache(path: str | Path | None = None) -> dict[str, Any] | None:
+    """读取收阳观察扫描缓存。"""
+    return _load_pool_cache(
+        Path(path) if path is not None else DEFAULT_BULLISH_CANDLE_CACHE_PATH,
+        BULLISH_CANDLE_RESULT_COLUMNS,
+        BULLISH_CANDLE_UNIVERSE_COLUMNS,
     )
-    if cached is not None:
-        try:
-            years = int(cached["base_years"])
-        except (TypeError, ValueError):
-            years = DEFAULT_VOLUME_SURGE_BASE_YEARS
-        cached["base_years"] = (
-            years if years in VOLUME_SURGE_BASE_YEAR_OPTIONS else DEFAULT_VOLUME_SURGE_BASE_YEARS
-        )
-    return cached
 
 
 def pool_cache_stamp(cache: dict[str, Any]) -> str:

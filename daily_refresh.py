@@ -36,15 +36,13 @@ from cffex_provider import load_if_daily  # noqa: E402
 from cffex_provider import update_if_daily  # noqa: E402
 from catalyst import build_symbol_report, load_config as load_catalyst_config  # noqa: E402
 from catalyst import load_bottom_volume_cache, load_daily, load_watch_daily  # noqa: E402
-from catalyst import load_volume_surge_cache  # noqa: E402
+from catalyst import load_bullish_candle_cache  # noqa: E402
 from catalyst import (  # noqa: E402
-    DEFAULT_VOLUME_SURGE_BASE_YEARS,
     exclude_st_stocks,
-    load_volume_surge_base_years,
     save_bottom_volume_cache,
-    save_volume_surge_cache,
+    save_bullish_candle_cache,
     screen_bottom_volume,
-    screen_volume_surge,
+    screen_bullish_candles,
 )
 from customs_provider import load_customs, update_customs  # noqa: E402
 from data_io import normalize_input  # noqa: E402
@@ -512,34 +510,24 @@ def runtime_webhook_configs() -> list[dict[str, Any]]:
     return configs
 
 
-def build_volume_surge_section(
+def build_bullish_candle_section(
     cache: dict[str, Any] | None, *, max_items: int = DEFAULT_NOTIFY_MAX_ITEMS
 ) -> str:
-    """成交额放大观察小节，追加到同一条通知消息中。"""
+    """收阳观察小节，追加到同一条通知消息中。"""
     if cache is None:
-        return "\n\n成交额放大观察：暂无扫描结果。"
+        return "\n\n收阳观察：暂无扫描结果。"
     pool = exclude_st_stocks(cache["pool"], "公司名称")
     as_of = str(cache.get("as_of", ""))
-    years = int(cache.get("base_years", DEFAULT_VOLUME_SURGE_BASE_YEARS))
-    long_label = f"{years}年"
-    header = f"成交额放大观察（长期基准 {years} 年，{as_of}）"
+    header = f"收阳观察（{as_of}）"
     if pool.empty:
         return f"\n\n{header}：本次无符合条件标的。"
     lines = ["", f"{header}：命中 {len(pool)} 只。"]
     for _, row in pool.head(max_items).iterrows():
         code = str(row.get("证券代码", "") or "").strip()
         name = str(row.get("公司名称", "") or "").strip()
-        parts: list[str] = []
-        for column, label in (("一年放大倍数", "一年"), ("长期放大倍数", long_label)):
-            value = row.get(column)
-            if pd.notna(value):
-                parts.append(f"{label} {float(value):.2f}x")
-        hit = str(row.get("命中基准", "") or "").strip().replace("长期", long_label)
-        lines.append(
-            f"- {code} {name}"
-            + (f"｜{'｜'.join(parts)}" if parts else "")
-            + (f"｜命中基准 {hit}" if hit else "")
-        )
+        days = row.get("收阳线天数")
+        detail = f"｜收阳线 {int(days)}/15" if pd.notna(days) else ""
+        lines.append(f"- {code} {name}{detail}")
     if len(pool) > max_items:
         lines.append(f"（仅展示前 {max_items} 只）")
     return "\n".join(lines)
@@ -585,8 +573,8 @@ def build_bottom_volume_message(
             ]
         )
     # 两条观察结果合并为一条消息发送给订阅者。
-    return "\n".join(lines) + build_volume_surge_section(
-        load_volume_surge_cache(), max_items=max_items
+    return "\n".join(lines) + build_bullish_candle_section(
+        load_bullish_candle_cache(), max_items=max_items
     )
 
 
@@ -631,13 +619,13 @@ def _post_notification(
 
 def notify_bottom_volume(pool: pd.DataFrame, as_of: date, scanned: int) -> bool:
     """命中标的时向所有已配置群各发一条消息；失败不影响其它群和日任务。"""
-    # 两块观察都无命中时不推送；仅成交额放大命中时仍发这一条合并消息。
+    # 两块观察都无命中时不推送；仅收阳观察命中时仍发这一条合并消息。
     pool = exclude_st_stocks(pool, "公司名称")
-    surge_cache = load_volume_surge_cache()
-    surge_pool = (
-        exclude_st_stocks(surge_cache["pool"], "公司名称") if surge_cache else pd.DataFrame()
+    bullish_cache = load_bullish_candle_cache()
+    bullish_pool = (
+        exclude_st_stocks(bullish_cache["pool"], "公司名称") if bullish_cache else pd.DataFrame()
     )
-    if pool.empty and surge_pool.empty:
+    if pool.empty and bullish_pool.empty:
         return False
     targets = _notification_targets()
     if not targets:
@@ -715,35 +703,32 @@ def refresh_bottom_volume(today: date) -> None:
     notify_bottom_volume(pool, today, len(source))
 
 
-def _volume_surge_source() -> pd.DataFrame:
-    """成交额放大与底部放量共用观察库候选池；优先复用已有缓存避免重建排名。"""
-    for cached in (load_volume_surge_cache(), load_bottom_volume_cache()):
+def _bullish_candle_source() -> pd.DataFrame:
+    """收阳观察与底部放量共用观察库候选池；优先复用已有缓存避免重建排名。"""
+    for cached in (load_bullish_candle_cache(), load_bottom_volume_cache()):
         if cached is not None and not cached["universe"].empty:
             return exclude_st_stocks(cached["universe"], "company_name")
     return exclude_st_stocks(_build_bottom_volume_source(), "company_name")
 
 
-def refresh_volume_surge(today: date) -> None:
-    """盘后扫描成交额放大标的；结果写入缓存，由底部放量那条消息合并推送。"""
-    source = _volume_surge_source()
+def refresh_bullish_candles(today: date) -> None:
+    """盘后扫描收阳观察标的；结果写入缓存，由底部放量那条消息合并推送。"""
+    source = _bullish_candle_source()
     if source.empty:
-        raise ValueError("成交额放大候选池为空，跳过扫描")
-    base_years = load_volume_surge_base_years()
+        raise ValueError("收阳观察候选池为空，跳过扫描")
     warnings: list[str] = []
-    pool, failed = screen_volume_surge(
+    pool, failed = screen_bullish_candles(
         source,
         daily_loader=lambda code: load_watch_daily(code, warnings),
         max_workers=4,
-        base_years=base_years,
     )
     failures = sorted(set(failed + warnings))
-    save_volume_surge_cache(
+    save_bullish_candle_cache(
         pool,
         failures,
         scanned=len(source),
         as_of=today.isoformat(),
         universe=source,
-        base_years=base_years,
     )
 
 
@@ -807,13 +792,10 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
             return True, "本地无底部放量扫描缓存"
         return daily_cache_status(cached.get("as_of"), today=today)
 
-    def volume_surge_check() -> tuple[bool, str]:
-        cached = load_volume_surge_cache()
+    def bullish_candle_check() -> tuple[bool, str]:
+        cached = load_bullish_candle_cache()
         if cached is None:
-            return True, "本地无成交额放大扫描缓存"
-        cached_years = int(cached.get("base_years", DEFAULT_VOLUME_SURGE_BASE_YEARS))
-        if cached_years != load_volume_surge_base_years():
-            return True, "长期基准年数已变更，需重扫成交额放大标的"
+            return True, "本地无收阳观察扫描缓存"
         return daily_cache_status(cached.get("as_of"), today=today)
 
     def refresh_catalyst() -> None:
@@ -851,11 +833,11 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
             "check": catalyst_check,
             "update": refresh_catalyst,
         },
-        # 先扫描成交额放大，保证后面的合并消息能读到当天的这块结果。
+        # 先扫描收阳观察，保证后面的合并消息能读到当天的这块结果。
         {
-            "name": "成交额放大观察扫描",
-            "check": volume_surge_check,
-            "update": lambda: refresh_volume_surge(today),
+            "name": "收阳观察扫描",
+            "check": bullish_candle_check,
+            "update": lambda: refresh_bullish_candles(today),
         },
         {
             "name": "底部放量观察扫描",

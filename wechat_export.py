@@ -24,8 +24,6 @@ from urllib.parse import quote
 import altair as alt
 import pandas as pd
 
-from catalyst import DEFAULT_VOLUME_SURGE_BASE_YEARS, VOLUME_SURGE_TRADING_DAYS_PER_YEAR
-
 PROJECT_DIR = Path(__file__).resolve().parent
 DEFAULT_OUTPUT_DIR = PROJECT_DIR / "data" / "export" / "wechat"
 MARKDOWN_PREFIX = "A股牛熊-行业景气度-重点出口商品-流动性分析数据"
@@ -89,30 +87,10 @@ LIQUIDITY_COMPONENT_NOTES = (
     "长期利率增速，下同。",
 )
 
-def volume_surge_note(base_years: int = DEFAULT_VOLUME_SURGE_BASE_YEARS) -> str:
-    """按当前长期基准年数生成公众号说明文字。"""
-    years = int(base_years)
-    long_days = years * VOLUME_SURGE_TRADING_DAYS_PER_YEAR
-    if years <= 1:
-        baselines = "相对之前 250 个交易日（约一年）"
-        choice = "当前长期基准设为 1 年，与一年基准重合，只按一年基准判断。"
-    else:
-        baselines = (
-            "相对之前 250 个交易日（约一年）"
-            f"或 {long_days} 个交易日（约{years}年）"
-        )
-        choice = f"当前长期基准为 {years} 年（{long_days} 个交易日），由页面参数选择。"
-    return (
-        "成交额放大观察与底部放量一样，每日盘后扫描全部观察库标的，"
-        "已排除 ST、*ST 等风险警示标的。"
-        "筛选口径：以成交额代理（收盘价 × 成交量，亿元）的日均值衡量，"
-        f"近 20 个交易日（约一个月）{baselines}放大 ≥ 20%；"
-        "各基准分别计算、任一满足即命中，基准窗口不足则不参与，"
-        "命中的股票作为成交额异动观察标的池列出。" + choice
-    )
-
-
-VOLUME_SURGE_NOTE = volume_surge_note()
+BULLISH_CANDLE_NOTE = (
+    "近 15 个交易日收阳线占比大于 70%；"
+    "是否有短期投机机会，请自行研究 K 线，风险自担。"
+)
 
 BOTTOM_VOLUME_TABLE_COLUMNS = (
     "证券代码",
@@ -127,15 +105,12 @@ BOTTOM_VOLUME_TABLE_COLUMNS = (
     "数据日期",
 )
 
-VOLUME_SURGE_TABLE_COLUMNS = (
+BULLISH_CANDLE_TABLE_COLUMNS = (
     "证券代码",
     "公司名称",
     "三级行业",
     "综合得分",
-    "近20日日均成交额(亿元)",
-    "一年放大倍数",
-    "长期放大倍数",
-    "命中基准",
+    "收阳线天数",
     "数据日期",
 )
 
@@ -379,11 +354,6 @@ def _format_number(value: Any, spec: str) -> str:
     return "" if pd.isna(number) else format(float(number), spec)
 
 
-def _format_ratio(value: Any) -> str:
-    text = _format_number(value, ".2f")
-    return f"{text}x" if text else ""
-
-
 def format_bottom_volume_frame(frame: pd.DataFrame | None) -> pd.DataFrame:
     """底部放量标的池统一列顺序与显示格式。"""
     columns = list(BOTTOM_VOLUME_TABLE_COLUMNS)
@@ -409,16 +379,16 @@ def format_bottom_volume_frame(frame: pd.DataFrame | None) -> pd.DataFrame:
     return shown
 
 
-def format_volume_surge_frame(frame: pd.DataFrame | None) -> pd.DataFrame:
-    """成交额放大标的池统一列顺序与显示格式；缺失基准留空。"""
-    columns = list(VOLUME_SURGE_TABLE_COLUMNS)
+def format_bullish_candle_frame(frame: pd.DataFrame | None) -> pd.DataFrame:
+    """收阳观察标的池统一列顺序与显示格式，收阳线天数紧随个股之后。"""
+    columns = list(BULLISH_CANDLE_TABLE_COLUMNS)
     if frame is None or getattr(frame, "empty", False):
         return pd.DataFrame(columns=columns)
     shown = frame.reindex(columns=columns).copy()
-    for column in ("综合得分", "近20日日均成交额(亿元)"):
-        shown[column] = shown[column].map(lambda value: _format_number(value, ".2f"))
-    for column in ("一年放大倍数", "长期放大倍数"):
-        shown[column] = shown[column].map(_format_ratio)
+    shown["综合得分"] = shown["综合得分"].map(lambda value: _format_number(value, ".2f"))
+    shown["收阳线天数"] = shown["收阳线天数"].map(
+        lambda value: "" if pd.isna(value) else str(int(value))
+    )
     for column in columns:
         shown[column] = shown[column].map(
             lambda value: "" if pd.isna(value) else str(value)

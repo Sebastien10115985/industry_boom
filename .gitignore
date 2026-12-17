@@ -62,8 +62,6 @@ data/export/wechat/
 *.secret
 # 用户配置的机器人 Webhook（含推送密钥，不入库）
 data/notify_webhooks.json
-# 用户选择的成交额放大长期基准年数（运行时偏好，不入库）
-data/catalyst/volume_surge_config.json
 
 # ===== IDE编辑器文件（可选） =====
 # AI 助手工作区数据（运行台账，不入库）
