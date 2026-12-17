@@ -5,7 +5,7 @@ on:
     # GitHub schedule 无准时保证，高负载时可能延迟数小时甚至丢弃排队作业，
     # 因此改为按北京时间每小时第 17 分钟给一次机会（避开整点高负载），
     # 由 gate job 只在目标小时放行；单次延迟最多影响一个小时。
-    # 目标小时可用仓库变量 REFRESH_HOUR_BEIJING 调整，默认北京时间 7 点。
+    # 目标小时可用仓库变量 REFRESH_HOUR_BEIJING 调整，默认北京时间 16 点。
     - cron: '17 * * * *'
       timezone: "Asia/Shanghai"
   workflow_dispatch:
@@ -40,7 +40,7 @@ jobs:
         id: check
         env:
           EVENT_NAME: ${{ github.event_name }}
-          REFRESH_HOUR: ${{ vars.REFRESH_HOUR_BEIJING || '7' }}
+          REFRESH_HOUR: ${{ vars.REFRESH_HOUR_BEIJING || '16' }}
         run: |
           hour=$(( ( 10#$(date -u +%H) + 8 ) % 24 ))
           if [ "$EVENT_NAME" = "workflow_dispatch" ] || [ "$hour" = "$REFRESH_HOUR" ]; then
