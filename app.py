@@ -124,13 +124,17 @@ from catalyst import (
     keywords_for,
     keywords_path,
     load_alerts,
+    pool_cache_stamp,
     load_bottom_volume_cache,
+    load_volume_surge_cache,
     load_config as load_catalyst_config,
     load_daily,
     load_or_fetch_daily,
     load_watch_daily,
     save_bottom_volume_cache,
+    save_volume_surge_cache,
     screen_bottom_volume,
+    screen_volume_surge,
     screen_recent_listings,
     load_recent_listing_candidates,
     RECENT_LISTING_SOURCE_COLUMNS,
@@ -176,6 +180,7 @@ from wechat_export import (
     dated_markdown_name,
     export_blocks as export_wechat_blocks,
     format_bottom_volume_frame,
+    format_volume_surge_frame,
     format_weight_note,
     IF_EXPORT_NOTE,
     LIQUIDITY_COMPONENT_NOTES,
@@ -183,6 +188,7 @@ from wechat_export import (
     prepare_chart,
     prosperity_export_frame,
     refresh_stale_sources,
+    VOLUME_SURGE_NOTE,
 )
 from prosperity_mapping import mapped_industry_ids
 from ranking import (
@@ -2271,6 +2277,18 @@ def _scan_bottom_volume_pool(
     )
 
 
+def _scan_volume_surge_pool(
+    warnings: list[str] | None = None, progress: Any | None = None
+) -> tuple[pd.DataFrame, list[str]]:
+    """扫描全部观察库标的，返回成交额放大标的池与失败明细。"""
+    return screen_volume_surge(
+        bottom_volume_source,
+        daily_loader=lambda code: _load_watch_daily(code, warnings),
+        progress=progress,
+        max_workers=4,
+    )
+
+
 @st.dialog("机器人推送配置")
 def _notify_config_dialog(owner_id: str, is_admin: bool) -> None:
     st.write("配置 Server酱 / 企业微信 / 钉钉机器人 Webhook，获取每日通知。")
@@ -2479,6 +2497,102 @@ with watch_tab:
     if failed:
         with st.expander(f"扫描失败明细（{len(failed)} 只）", expanded=False):
             for item in failed:
+                st.caption(item)
+
+    st.divider()
+    st.markdown("**成交额放大观察标的池**")
+    st.caption(
+        "筛选口径：近 20 个交易日（约一个月）日均成交额代理（收盘价 × 成交量）"
+        "相对之前 250 个交易日（约一年）或 1250 个交易日（约五年）日均放大 ≥ 20%；"
+        "两个基准分别计算，任一满足即命中，基准窗口不足则该基准不参与；"
+        "已排除 ST、*ST 等风险警示标的。"
+    )
+    surge_cache = load_volume_surge_cache()
+    if surge_cache is not None:
+        surge_stamp = pool_cache_stamp(surge_cache)
+        # 日任务在另一个会话里更新缓存文件；会话内已有旧结果时也要按版本替换。
+        if st.session_state.get("volume_surge_cache_stamp") != surge_stamp:
+            surge_date = str(surge_cache["as_of"] or str(surge_cache["generated_at"])[:10])
+            surge_date_label = surge_date.replace("-", ".")
+            st.session_state["volume_surge_pool"] = surge_cache["pool"]
+            st.session_state["volume_surge_failures"] = surge_cache["failed"]
+            st.session_state["volume_surge_date"] = surge_date_label
+            st.session_state["volume_surge_cache_info"] = (
+                f"上次查询：{surge_date_label} 生成，扫描 {surge_cache['scanned']} 只；"
+                "点击下方按钮可即时重扫。"
+            )
+            st.session_state["volume_surge_cache_stamp"] = surge_stamp
+    surge_scan_col, _ = st.columns([3, 2], gap="small")
+    if surge_scan_col.button(
+        "成交额放大观察", key="volume_surge_scan", width="stretch", type="primary"
+    ):
+        surge_warnings: list[str] = []
+        with st.spinner("正在扫描全量观察库并补齐个股日线…"):
+            surge_progress = st.progress(0.0)
+
+            def _advance_surge(done: int, total: int) -> None:
+                surge_progress.progress(done / total if total else 1.0)
+
+            surge_pool, surge_failed = _scan_volume_surge_pool(surge_warnings, _advance_surge)
+        surge_failures = sorted(set(surge_failed + surge_warnings))
+        surge_scan_date = date.today().isoformat()
+        try:
+            save_volume_surge_cache(
+                surge_pool,
+                surge_failures,
+                scanned=len(bottom_volume_source),
+                as_of=surge_scan_date,
+                universe=bottom_volume_source,
+            )
+            surge_saved = True
+        except Exception as exc:
+            surge_saved = False
+            st.warning(f"结果已显示，但写入缓存失败：{exc}")
+        st.session_state["volume_surge_pool"] = surge_pool
+        st.session_state["volume_surge_failures"] = surge_failures
+        st.session_state["volume_surge_date"] = surge_scan_date.replace("-", ".")
+        st.session_state["volume_surge_cache_info"] = (
+            f"本次查询：{surge_scan_date.replace('-', '.')} 生成，扫描 {len(bottom_volume_source)} 只，"
+            + ("已全量替换缓存。" if surge_saved else "缓存未更新。")
+        )
+        saved_surge_cache = load_volume_surge_cache() if surge_saved else None
+        st.session_state["volume_surge_cache_stamp"] = (
+            pool_cache_stamp(saved_surge_cache) if saved_surge_cache else ""
+        )
+        st.success(
+            f"扫描完成：共 {len(bottom_volume_source)} 只，命中 {len(surge_pool)} 只，"
+            f"失败 {len(surge_failures)} 只。"
+        )
+    surge_pool = st.session_state.get("volume_surge_pool")
+    surge_failures = st.session_state.get("volume_surge_failures", [])
+    surge_cache_info = st.session_state.get("volume_surge_cache_info", "")
+    surge_cache_date = st.session_state.get("volume_surge_date", "")
+    if surge_cache_info and surge_pool is not None:
+        st.caption(surge_cache_info)
+    if surge_pool is None:
+        st.caption("点击「成交额放大观察」后，符合条件的股票会列在下方，作为成交额异动观察池。")
+    elif surge_pool.empty:
+        st.info(
+            f"{surge_cache_date}日的成交额放大标的：本次扫描未发现符合条件的股票。"
+            if surge_cache_date
+            else "本次扫描未发现符合条件的股票。"
+        )
+    else:
+        if surge_cache_date:
+            st.markdown(f"**{surge_cache_date}日的成交额放大标的**")
+        shown_surge = surge_pool.copy()
+        for column in ("综合得分", "近20日日均成交额(亿元)"):
+            shown_surge[column] = shown_surge[column].map(
+                lambda value: "" if pd.isna(value) else f"{value:.2f}"
+            )
+        for column in ("一年放大倍数", "五年放大倍数"):
+            shown_surge[column] = shown_surge[column].map(
+                lambda value: "" if pd.isna(value) else f"{value:.2f}x"
+            )
+        st.dataframe(shown_surge, width="stretch", hide_index=True)
+    if surge_failures:
+        with st.expander(f"扫描失败明细（{len(surge_failures)} 只）", expanded=False):
+            for item in surge_failures:
                 st.caption(item)
 
     st.divider()
@@ -5178,6 +5292,23 @@ def _export_wechat_content() -> dict[str, Any]:
         add_table(
             "底部放量观察标的池", pool_frame, max_rows=len(pool_frame), level=3
         )
+
+    # ---- 成交额放大观察 ----
+    blocks.append({"kind": "heading", "title": "成交额放大观察", "level": 3})
+    blocks.append({"kind": "text", "content": VOLUME_SURGE_NOTE})
+    surge_cached = load_volume_surge_cache()
+    if surge_cached is not None:
+        surge_pool, surge_failed = surge_cached["pool"], surge_cached["failed"]
+    else:
+        surge_pool, surge_failed = _scan_volume_surge_pool()
+    st.session_state["volume_surge_pool"] = surge_pool
+    st.session_state["volume_surge_failures"] = surge_failed
+    surge_frame = format_volume_surge_frame(surge_pool)
+    if surge_frame.empty:
+        blocks.append({"kind": "text", "content": "暂无成交额放大标的可观察。"})
+    else:
+        # 命中可能上百只，公众号只列前 20 只（与每日通知一致），超出部分自动加截断说明。
+        add_table("成交额放大观察标的池", surge_frame, max_rows=20, level=3)
 
     # ---- 海关数据 ----
     blocks.append({"kind": "heading", "title": "海关数据"})

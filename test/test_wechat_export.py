@@ -178,6 +178,73 @@ class WechatExportTests(unittest.TestCase):
         self.assertEqual(result.iloc[0]["近5日日均成交额(亿元)"], "1.23")
         self.assertTrue(wechat_export.format_bottom_volume_frame(None).empty)
 
+    def test_volume_surge_note_and_columns(self):
+        note = wechat_export.VOLUME_SURGE_NOTE
+        for fragment in (
+            "每日盘后",
+            "已排除 ST",
+            "20 个交易日",
+            "250 个交易日",
+            "1250 个交易日",
+            "20%",
+            "任一满足即命中",
+        ):
+            self.assertIn(fragment, note)
+        self.assertEqual(
+            list(wechat_export.VOLUME_SURGE_TABLE_COLUMNS)[:3],
+            ["证券代码", "公司名称", "三级行业"],
+        )
+        self.assertIn("一年放大倍数", wechat_export.VOLUME_SURGE_TABLE_COLUMNS)
+        self.assertIn("五年放大倍数", wechat_export.VOLUME_SURGE_TABLE_COLUMNS)
+
+    def test_format_volume_surge_frame_formats_ratios_and_missing_baseline(self):
+        frame = pd.DataFrame(
+            {
+                "证券代码": ["600001.SH", "000002.SZ"],
+                "公司名称": ["甲", "乙"],
+                "三级行业": ["行业A", "行业B"],
+                "综合得分": [88.0, 76.5],
+                "近20日日均成交额(亿元)": [7.258, 1.0],
+                "一年放大倍数": [1.234, float("nan")],
+                "五年放大倍数": [float("nan"), 1.5],
+                "命中基准": ["一年", "五年"],
+                "数据日期": ["2026-12-11"] * 2,
+                "模型": ["成长", "价值"],
+            }
+        )
+        result = wechat_export.format_volume_surge_frame(frame)
+        self.assertEqual(list(result.columns), list(wechat_export.VOLUME_SURGE_TABLE_COLUMNS))
+        self.assertEqual(result.iloc[0]["综合得分"], "88.00")
+        self.assertEqual(result.iloc[0]["近20日日均成交额(亿元)"], "7.26")
+        self.assertEqual(result.iloc[0]["一年放大倍数"], "1.23x")
+        self.assertEqual(result.iloc[0]["五年放大倍数"], "")
+        self.assertEqual(result.iloc[1]["一年放大倍数"], "")
+        self.assertEqual(result.iloc[1]["五年放大倍数"], "1.50x")
+        self.assertTrue(wechat_export.format_volume_surge_frame(None).empty)
+
+    def test_volume_surge_frame_renders_as_cards(self):
+        frame = pd.DataFrame(
+            [
+                {
+                    "证券代码": "600001.SH",
+                    "公司名称": "甲",
+                    "三级行业": "行业A",
+                    "综合得分": 88.0,
+                    "近20日日均成交额(亿元)": 7.258,
+                    "一年放大倍数": 1.234,
+                    "五年放大倍数": None,
+                    "命中基准": "一年",
+                    "数据日期": "2026-12-11",
+                }
+            ]
+        )
+        html = wechat_export.frame_to_html(wechat_export.format_volume_surge_frame(frame))
+        self.assertNotIn("<table", html)
+        self.assertEqual(html.count('<section style="'), 1)
+        self.assertIn("公司名称 甲", html)
+        self.assertIn("一年放大倍数 1.23x", html)
+        self.assertIn("五年放大倍数 ", html)
+
     def test_prepare_chart_inlines_nested_layer_datasets(self):
         frame = pd.DataFrame(
             {

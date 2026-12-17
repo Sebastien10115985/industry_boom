@@ -33,6 +33,7 @@ DEFAULT_KEYWORDS_PATH = DATA_DIR / "keywords.json"
 KEYWORDS_DIR = DATA_DIR / "keywords"
 DEFAULT_EVENTS_PATH = DATA_DIR / "events.json"
 DEFAULT_BOTTOM_VOLUME_CACHE_PATH = DATA_DIR / "bottom_volume_pool.json"
+DEFAULT_VOLUME_SURGE_CACHE_PATH = DATA_DIR / "volume_surge_pool.json"
 
 DEFAULT_SYMBOLS: list[dict[str, str]] = [
     {"code": "SC0", "name": "原油连续", "source_symbol": "SC0"},
@@ -75,6 +76,26 @@ BOTTOM_VOLUME_RESULT_COLUMNS = (
     "近5日日均成交额(亿元)",
     "数据日期",
 )
+# 「成交额放大观察」口径：近一个月日均成交额相对之前一年/五年日均放大 ≥20%。
+# 成交额沿用底部放量的代理口径（收盘价 × 成交量，换算为亿元）。
+VOLUME_SURGE_RECENT_DAYS = 20
+VOLUME_SURGE_YEAR_DAYS = 250
+VOLUME_SURGE_LONG_DAYS = 1250
+VOLUME_SURGE_MIN_RATIO = 1.20
+VOLUME_SURGE_UNIVERSE_COLUMNS = BOTTOM_VOLUME_UNIVERSE_COLUMNS
+VOLUME_SURGE_RESULT_COLUMNS = (
+    "证券代码",
+    "公司名称",
+    "三级行业",
+    "模型",
+    "综合得分",
+    "近20日日均成交额(亿元)",
+    "一年放大倍数",
+    "五年放大倍数",
+    "命中基准",
+    "数据日期",
+)
+
 # 底部放量观察不纳入风险警示标的：不扫描、不展示、不写入/推送消息。
 ST_NAME_PREFIXES = ("ST", "*ST", "S*ST", "SST")
 
@@ -440,34 +461,74 @@ def exclude_st_stocks(frame: pd.DataFrame, name_column: str) -> pd.DataFrame:
     return frame.loc[~frame[name_column].map(is_st_name)].reset_index(drop=True)
 
 
-def screen_bottom_volume(
+def volume_surge_signal(
+    daily: pd.DataFrame,
+    *,
+    recent_days: int = VOLUME_SURGE_RECENT_DAYS,
+    year_days: int = VOLUME_SURGE_YEAR_DAYS,
+    long_days: int = VOLUME_SURGE_LONG_DAYS,
+    min_ratio: float = VOLUME_SURGE_MIN_RATIO,
+) -> dict[str, Any] | None:
+    """近一个月日均成交额相对之前一年/五年日均放大 ≥20% 时返回明细。
+
+    成交额沿用底部放量代理口径（收盘价 × 成交量，亿元），基准窗口必须完整；
+    任一基准达到阈值即命中，缺失的基准记为 NaN。
+    """
+    frame = daily
+    if "date" in frame.columns:
+        frame = _normalise_daily(frame, "screen")
+    frame = frame.dropna(subset=["close", "volume"])
+    if len(frame) < recent_days:
+        return None
+    close = pd.to_numeric(frame["close"], errors="coerce")
+    volume = pd.to_numeric(frame["volume"], errors="coerce")
+    amount = (close * volume / 1e8).dropna()
+    recent = amount.tail(recent_days)
+    if len(recent) < recent_days:
+        return None
+    recent_mean = float(recent.mean())
+    if recent_mean <= 0:
+        return None
+    history = amount.iloc[:-recent_days]
+    ratios: dict[str, float] = {}
+    for label, days in (("一年", year_days), ("五年", long_days)):
+        base = history.tail(days)
+        base_mean = float(base.mean()) if len(base) == days else 0.0
+        ratios[label] = recent_mean / base_mean if base_mean > 0 else float("nan")
+    matched = [label for label, ratio in ratios.items() if pd.notna(ratio) and ratio >= min_ratio]
+    if not matched:
+        return None
+    last_date = frame.index[-1]
+    date_text = last_date.date().isoformat() if hasattr(last_date, "date") else str(last_date)[:10]
+    return {
+        "近20日日均成交额(亿元)": recent_mean,
+        "一年放大倍数": ratios["一年"],
+        "五年放大倍数": ratios["五年"],
+        "命中基准": "+".join(matched),
+        "数据日期": date_text,
+    }
+
+
+def _screen_watchlist(
     watchlist: pd.DataFrame,
     *,
     daily_loader: Callable[[str], pd.DataFrame],
-    progress: Callable[[int, int], None] | None = None,
-    max_workers: int = 4,
-    price_window: int = BOTTOM_PRICE_WINDOW,
-    max_quantile: float = BOTTOM_PRICE_QUANTILE,
-    bottoming_days: int = BOTTOMING_DAYS,
-    volume_lookback: int = VOLUME_LOOKBACK_DAYS,
-    volume_streak_days: int = VOLUME_STREAK_DAYS,
+    evaluate: Callable[[pd.DataFrame], dict[str, Any] | None],
+    result_columns: tuple[str, ...],
+    sort_by: list[str],
+    ascending: list[bool],
+    progress: Callable[[int, int], None] | None,
+    max_workers: int,
 ) -> tuple[pd.DataFrame, list[str]]:
-    """遍历观察库，返回底部放量标的池与逐只失败原因。"""
+    """观察库扫描通用骨架：剔除 ST、并发加载日线、统一列顺序与排序。"""
     required = {"company_id", "company_name", "weighted_score"}
     missing = required.difference(watchlist.columns)
     if missing:
         raise ValueError(f"缺少观察库字段：{', '.join(sorted(missing))}")
     watchlist = exclude_st_stocks(watchlist, "company_name")
     if watchlist.empty:
-        return pd.DataFrame(columns=BOTTOM_VOLUME_RESULT_COLUMNS), []
+        return pd.DataFrame(columns=result_columns), []
 
-    criteria = {
-        "price_window": price_window,
-        "max_quantile": max_quantile,
-        "bottoming_days": bottoming_days,
-        "volume_lookback": volume_lookback,
-        "volume_streak_days": volume_streak_days,
-    }
     rows = watchlist.to_dict("records")
     total = len(rows)
     records: list[dict[str, Any]] = []
@@ -479,8 +540,7 @@ def screen_bottom_volume(
         if not code:
             return None, "空证券代码"
         try:
-            daily = daily_loader(code)
-            signal = bottom_volume_signal(daily, **criteria)
+            signal = evaluate(daily_loader(code))
         except Exception as exc:
             return None, f"{code} {label}".strip() + f"：{exc}"
         if signal is None:
@@ -518,15 +578,73 @@ def screen_bottom_volume(
                     progress(index, total)
 
     if not records:
-        return pd.DataFrame(columns=BOTTOM_VOLUME_RESULT_COLUMNS), sorted(failures)
-    result = pd.DataFrame(records).reindex(columns=BOTTOM_VOLUME_RESULT_COLUMNS)
+        return pd.DataFrame(columns=result_columns), sorted(failures)
+    result = pd.DataFrame(records).reindex(columns=result_columns)
     return (
-        result.sort_values(
-            ["连续放量天数", "250日价格分位", "综合得分"],
-            ascending=[False, True, False],
-            na_position="last",
-        ).reset_index(drop=True),
+        result.sort_values(sort_by, ascending=ascending, na_position="last").reset_index(drop=True),
         sorted(failures),
+    )
+
+
+def screen_bottom_volume(
+    watchlist: pd.DataFrame,
+    *,
+    daily_loader: Callable[[str], pd.DataFrame],
+    progress: Callable[[int, int], None] | None = None,
+    max_workers: int = 4,
+    price_window: int = BOTTOM_PRICE_WINDOW,
+    max_quantile: float = BOTTOM_PRICE_QUANTILE,
+    bottoming_days: int = BOTTOMING_DAYS,
+    volume_lookback: int = VOLUME_LOOKBACK_DAYS,
+    volume_streak_days: int = VOLUME_STREAK_DAYS,
+) -> tuple[pd.DataFrame, list[str]]:
+    """遍历观察库，返回底部放量标的池与逐只失败原因。"""
+    criteria = {
+        "price_window": price_window,
+        "max_quantile": max_quantile,
+        "bottoming_days": bottoming_days,
+        "volume_lookback": volume_lookback,
+        "volume_streak_days": volume_streak_days,
+    }
+    return _screen_watchlist(
+        watchlist,
+        daily_loader=daily_loader,
+        evaluate=lambda daily: bottom_volume_signal(daily, **criteria),
+        result_columns=BOTTOM_VOLUME_RESULT_COLUMNS,
+        sort_by=["连续放量天数", "250日价格分位", "综合得分"],
+        ascending=[False, True, False],
+        progress=progress,
+        max_workers=max_workers,
+    )
+
+
+def screen_volume_surge(
+    watchlist: pd.DataFrame,
+    *,
+    daily_loader: Callable[[str], pd.DataFrame],
+    progress: Callable[[int, int], None] | None = None,
+    max_workers: int = 4,
+    recent_days: int = VOLUME_SURGE_RECENT_DAYS,
+    year_days: int = VOLUME_SURGE_YEAR_DAYS,
+    long_days: int = VOLUME_SURGE_LONG_DAYS,
+    min_ratio: float = VOLUME_SURGE_MIN_RATIO,
+) -> tuple[pd.DataFrame, list[str]]:
+    """遍历观察库，返回成交额放大标的池与逐只失败原因。"""
+    return _screen_watchlist(
+        watchlist,
+        daily_loader=daily_loader,
+        evaluate=lambda daily: volume_surge_signal(
+            daily,
+            recent_days=recent_days,
+            year_days=year_days,
+            long_days=long_days,
+            min_ratio=min_ratio,
+        ),
+        result_columns=VOLUME_SURGE_RESULT_COLUMNS,
+        sort_by=["一年放大倍数", "五年放大倍数", "综合得分"],
+        ascending=[False, False, False],
+        progress=progress,
+        max_workers=max_workers,
     )
 
 
@@ -696,33 +814,34 @@ def screen_recent_listings(
     )
 
 
-def save_bottom_volume_cache(
+def _save_pool_cache(
+    target: Path,
     pool: pd.DataFrame,
     failures: list[str],
     *,
     scanned: int,
     as_of: str,
-    universe: pd.DataFrame | None = None,
-    path: str | Path | None = None,
+    columns: tuple[str, ...],
+    universe: pd.DataFrame | None,
+    universe_columns: tuple[str, ...],
 ) -> Path:
     """把日任务扫描结果与候选池清单写入缓存；页面与公众号导出直接读回。"""
-    target = Path(path) if path is not None else DEFAULT_BOTTOM_VOLUME_CACHE_PATH
     target.parent.mkdir(parents=True, exist_ok=True)
-    columns = list(BOTTOM_VOLUME_RESULT_COLUMNS)
-    universe_columns = list(BOTTOM_VOLUME_UNIVERSE_COLUMNS)
+    column_list = list(columns)
+    universe_column_list = list(universe_columns)
     universe_frame = (
-        universe if universe is not None else pd.DataFrame(columns=universe_columns)
+        universe if universe is not None else pd.DataFrame(columns=universe_column_list)
     )
     payload = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "as_of": str(as_of),
         "scanned": int(scanned),
         "matched": int(len(pool)),
-        "columns": columns,
-        "universe_columns": universe_columns,
+        "columns": column_list,
+        "universe_columns": universe_column_list,
         "failed": [str(item) for item in failures],
-        "universe": universe_frame.reindex(columns=universe_columns).to_dict("records"),
-        "pool": pool.reindex(columns=columns).to_dict("records"),
+        "universe": universe_frame.reindex(columns=universe_column_list).to_dict("records"),
+        "pool": pool.reindex(columns=column_list).to_dict("records"),
     }
     target.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
@@ -730,9 +849,10 @@ def save_bottom_volume_cache(
     return target
 
 
-def load_bottom_volume_cache(path: str | Path | None = None) -> dict[str, Any] | None:
-    """读取底部放量扫描缓存；文件缺失或格式无效时返回 None。"""
-    target = Path(path) if path is not None else DEFAULT_BOTTOM_VOLUME_CACHE_PATH
+def _load_pool_cache(
+    target: Path, columns: tuple[str, ...], universe_columns: tuple[str, ...]
+) -> dict[str, Any] | None:
+    """读取扫描缓存；文件缺失或格式无效时返回 None，读出时统一剔除 ST。"""
     if not target.exists():
         return None
     try:
@@ -741,22 +861,20 @@ def load_bottom_volume_cache(path: str | Path | None = None) -> dict[str, Any] |
         return None
     if not isinstance(payload, dict) or "pool" not in payload:
         return None
-    columns = [str(item) for item in payload.get("columns", [])] or list(
-        BOTTOM_VOLUME_RESULT_COLUMNS
-    )
+    result_columns = [str(item) for item in payload.get("columns", [])] or list(columns)
     records = payload.get("pool") or []
     if not isinstance(records, list):
         records = []
     # 历史缓存可能含 ST：页面、导出与日任务都从这里读，统一在读出时剔除。
-    pool = exclude_st_stocks(pd.DataFrame(records).reindex(columns=columns), "公司名称")
-    universe_columns = [str(item) for item in payload.get("universe_columns", [])] or list(
-        BOTTOM_VOLUME_UNIVERSE_COLUMNS
+    pool = exclude_st_stocks(pd.DataFrame(records).reindex(columns=result_columns), "公司名称")
+    result_universe_columns = [str(item) for item in payload.get("universe_columns", [])] or list(
+        universe_columns
     )
     universe_records = payload.get("universe") or []
     if not isinstance(universe_records, list):
         universe_records = []
     universe = exclude_st_stocks(
-        pd.DataFrame(universe_records).reindex(columns=universe_columns), "company_name"
+        pd.DataFrame(universe_records).reindex(columns=result_universe_columns), "company_name"
     )
     return {
         "generated_at": str(payload.get("generated_at", "")),
@@ -769,9 +887,76 @@ def load_bottom_volume_cache(path: str | Path | None = None) -> dict[str, Any] |
     }
 
 
-def bottom_volume_cache_stamp(cache: dict[str, Any]) -> str:
+def save_bottom_volume_cache(
+    pool: pd.DataFrame,
+    failures: list[str],
+    *,
+    scanned: int,
+    as_of: str,
+    universe: pd.DataFrame | None = None,
+    path: str | Path | None = None,
+) -> Path:
+    """写入底部放量扫描缓存。"""
+    return _save_pool_cache(
+        Path(path) if path is not None else DEFAULT_BOTTOM_VOLUME_CACHE_PATH,
+        pool,
+        failures,
+        scanned=scanned,
+        as_of=as_of,
+        columns=BOTTOM_VOLUME_RESULT_COLUMNS,
+        universe=universe,
+        universe_columns=BOTTOM_VOLUME_UNIVERSE_COLUMNS,
+    )
+
+
+def load_bottom_volume_cache(path: str | Path | None = None) -> dict[str, Any] | None:
+    """读取底部放量扫描缓存。"""
+    return _load_pool_cache(
+        Path(path) if path is not None else DEFAULT_BOTTOM_VOLUME_CACHE_PATH,
+        BOTTOM_VOLUME_RESULT_COLUMNS,
+        BOTTOM_VOLUME_UNIVERSE_COLUMNS,
+    )
+
+
+def save_volume_surge_cache(
+    pool: pd.DataFrame,
+    failures: list[str],
+    *,
+    scanned: int,
+    as_of: str,
+    universe: pd.DataFrame | None = None,
+    path: str | Path | None = None,
+) -> Path:
+    """写入成交额放大扫描缓存。"""
+    return _save_pool_cache(
+        Path(path) if path is not None else DEFAULT_VOLUME_SURGE_CACHE_PATH,
+        pool,
+        failures,
+        scanned=scanned,
+        as_of=as_of,
+        columns=VOLUME_SURGE_RESULT_COLUMNS,
+        universe=universe,
+        universe_columns=VOLUME_SURGE_UNIVERSE_COLUMNS,
+    )
+
+
+def load_volume_surge_cache(path: str | Path | None = None) -> dict[str, Any] | None:
+    """读取成交额放大扫描缓存。"""
+    return _load_pool_cache(
+        Path(path) if path is not None else DEFAULT_VOLUME_SURGE_CACHE_PATH,
+        VOLUME_SURGE_RESULT_COLUMNS,
+        VOLUME_SURGE_UNIVERSE_COLUMNS,
+    )
+
+
+def pool_cache_stamp(cache: dict[str, Any]) -> str:
     """返回缓存版本标识；页面据此判断是否需要替换会话里已有的旧结果。"""
     return f"{cache.get('as_of', '')}|{cache.get('generated_at', '')}"
+
+
+def bottom_volume_cache_stamp(cache: dict[str, Any]) -> str:
+    """底部放量缓存版本标识（兼容旧调用）。"""
+    return pool_cache_stamp(cache)
 
 
 def state_of(value: float, config: CatalystConfig) -> str:

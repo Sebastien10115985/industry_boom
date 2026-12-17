@@ -660,6 +660,139 @@ class BottomVolumeTests(unittest.TestCase):
         )
 
 
+class VolumeSurgeTests(unittest.TestCase):
+    @staticmethod
+    def amount_daily(volumes: list[float]) -> pd.DataFrame:
+        closes = [10.0] * len(volumes)
+        return make_volume_daily(closes, [value - 1.0 for value in closes], volumes)
+
+    def test_default_windows_and_result_columns(self):
+        self.assertEqual(
+            (
+                catalyst.VOLUME_SURGE_RECENT_DAYS,
+                catalyst.VOLUME_SURGE_YEAR_DAYS,
+                catalyst.VOLUME_SURGE_LONG_DAYS,
+                catalyst.VOLUME_SURGE_MIN_RATIO,
+            ),
+            (20, 250, 1250, 1.20),
+        )
+        for column in ("一年放大倍数", "五年放大倍数", "命中基准"):
+            self.assertIn(column, catalyst.VOLUME_SURGE_RESULT_COLUMNS)
+
+    def test_signal_hits_year_baseline_when_long_window_incomplete(self):
+        daily = self.amount_daily([1000.0] * 30 + [1500.0] * 5)
+        signal = catalyst.volume_surge_signal(
+            daily, recent_days=5, year_days=10, long_days=31
+        )
+        self.assertIsNotNone(signal)
+        self.assertAlmostEqual(signal["一年放大倍数"], 1.5)
+        self.assertTrue(pd.isna(signal["五年放大倍数"]))
+        self.assertEqual(signal["命中基准"], "一年")
+        self.assertAlmostEqual(signal["近20日日均成交额(亿元)"], 10 * 1500 / 1e8)
+
+    def test_signal_hits_long_baseline_when_year_baseline_below_threshold(self):
+        daily = self.amount_daily([1000.0] * 31 + [1200.0] * 10 + [1300.0] * 5)
+        signal = catalyst.volume_surge_signal(
+            daily, recent_days=5, year_days=10, long_days=31
+        )
+        self.assertIsNotNone(signal)
+        self.assertLess(signal["一年放大倍数"], 1.20)
+        self.assertGreater(signal["五年放大倍数"], 1.20)
+        self.assertEqual(signal["命中基准"], "五年")
+        self.assertEqual(signal["数据日期"], "2026-02-15")
+
+    def test_signal_rejects_flat_amount_and_short_history(self):
+        self.assertIsNone(
+            catalyst.volume_surge_signal(
+                self.amount_daily([1000.0] * 46),
+                recent_days=5,
+                year_days=10,
+                long_days=31,
+            )
+        )
+        self.assertIsNone(
+            catalyst.volume_surge_signal(
+                self.amount_daily([1000.0] * 3), recent_days=5, year_days=10, long_days=31
+            )
+        )
+
+    def test_screen_volume_surge_excludes_st_and_sorts_by_ratio(self):
+        watchlist = pd.DataFrame(
+            {
+                "company_id": ["600001.SH", "000002.SZ", "300003.SZ", "600004.SH"],
+                "company_name": ["甲", "乙", "*ST建艺", "丙"],
+                "weighted_score": [88.0, 77.0, 99.0, 60.0],
+                "industry_l3_name": ["行业A"] * 4,
+                "rank_model_label": ["成长"] * 4,
+            }
+        )
+        surge = self.amount_daily([1000.0] * 30 + [1500.0] * 5)
+        flat = self.amount_daily([1000.0] * 35)
+        loaded: list[str] = []
+
+        def loader(code: str) -> pd.DataFrame:
+            loaded.append(code)
+            if code == "600004.SH":
+                raise RuntimeError("网络失败")
+            return surge if code == "600001.SH" else flat
+
+        result, failures = catalyst.screen_volume_surge(
+            watchlist,
+            daily_loader=loader,
+            recent_days=5,
+            year_days=10,
+            long_days=31,
+            max_workers=1,
+        )
+        self.assertEqual(result["证券代码"].tolist(), ["600001.SH"])
+        self.assertEqual(result.iloc[0]["命中基准"], "一年")
+        self.assertEqual(
+            list(result.columns), list(catalyst.VOLUME_SURGE_RESULT_COLUMNS)
+        )
+        self.assertEqual(loaded, ["600001.SH", "000002.SZ", "600004.SH"])
+        self.assertTrue(any("网络失败" in item for item in failures))
+
+    def test_volume_surge_cache_roundtrip_and_st_filter(self):
+        pool = pd.DataFrame(
+            [
+                {"证券代码": "600001.SH", "公司名称": "甲", "一年放大倍数": 1.5},
+                {"证券代码": "600002.SH", "公司名称": "ST龙元", "一年放大倍数": 2.0},
+            ]
+        )
+        universe = pd.DataFrame(
+            [
+                {"company_id": "600001.SH", "company_name": "甲"},
+                {"company_id": "600002.SH", "company_name": "ST龙元"},
+            ]
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "volume_surge_pool.json"
+            saved = catalyst.save_volume_surge_cache(
+                pool,
+                ["300003.SZ 数据不足"],
+                scanned=3,
+                as_of="2026-12-11",
+                universe=universe,
+                path=path,
+            )
+            self.assertEqual(saved, path)
+            cached = catalyst.load_volume_surge_cache(path)
+            self.assertIsNone(catalyst.load_volume_surge_cache(Path(directory) / "missing.json"))
+        self.assertIsNotNone(cached)
+        self.assertEqual(cached["scanned"], 3)
+        self.assertEqual(cached["matched"], 1)
+        self.assertEqual(cached["as_of"], "2026-12-11")
+        self.assertEqual(cached["failed"], ["300003.SZ 数据不足"])
+        self.assertEqual(cached["pool"]["证券代码"].tolist(), ["600001.SH"])
+        self.assertEqual(
+            list(cached["pool"].columns), list(catalyst.VOLUME_SURGE_RESULT_COLUMNS)
+        )
+        self.assertEqual(cached["universe"]["company_id"].tolist(), ["600001.SH"])
+        self.assertEqual(
+            catalyst.pool_cache_stamp(cached), catalyst.bottom_volume_cache_stamp(cached)
+        )
+
+
 class RecentListingTests(unittest.TestCase):
     def test_load_candidates_filters_by_listing_date_and_deduplicates(self):
         catalog = pd.DataFrame(
@@ -759,6 +892,12 @@ class NotificationTests(unittest.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+        # 消息测试与真实成交额放大缓存解耦；合并场景单独覆盖。
+        surge_patcher = patch.object(
+            daily_refresh, "load_volume_surge_cache", return_value=None
+        )
+        surge_patcher.start()
+        self.addCleanup(surge_patcher.stop)
         self.pool = pd.DataFrame(
             [
                 {
@@ -982,6 +1121,130 @@ class NotificationTests(unittest.TestCase):
         source = screen.call_args[0][0]
         self.assertEqual(source["company_id"].tolist(), ["600002.SH"])
         notify.assert_called_once_with(self.pool, date(2026, 12, 11), 1)
+
+    @staticmethod
+    def surge_cache() -> dict:
+        return {
+            "as_of": "2026-12-11",
+            "pool": pd.DataFrame(
+                [
+                    {
+                        "证券代码": "000408.SZ",
+                        "公司名称": "藏格矿业",
+                        "一年放大倍数": float("nan"),
+                        "五年放大倍数": 1.45,
+                        "命中基准": "五年",
+                    },
+                    {
+                        "证券代码": "600001.SH",
+                        "公司名称": "ST龙元",
+                        "一年放大倍数": 3.0,
+                        "五年放大倍数": 2.0,
+                        "命中基准": "一年+五年",
+                    },
+                ]
+            ),
+        }
+
+    def test_build_volume_surge_section_handles_missing_and_empty_cache(self) -> None:
+        from daily_refresh import build_volume_surge_section
+
+        self.assertIn("暂无扫描结果", build_volume_surge_section(None))
+        self.assertIn(
+            "本次无符合条件标的",
+            build_volume_surge_section({"as_of": "2026-12-11", "pool": pd.DataFrame()}),
+        )
+
+    def test_build_bottom_volume_message_merges_surge_section(self) -> None:
+        import daily_refresh
+
+        with patch.object(
+            daily_refresh, "load_volume_surge_cache", return_value=self.surge_cache()
+        ):
+            text = daily_refresh.build_bottom_volume_message(
+                self.pool, date(2026, 12, 11), scanned=3, max_items=1
+            )
+        self.assertTrue(text.startswith("### 底部放量标的｜2026-12-11"))
+        self.assertIn("成交额放大观察（2026-12-11）：命中 1 只", text)
+        self.assertIn("000408.SZ 藏格矿业", text)
+        self.assertIn("五年 1.45x", text)
+        self.assertNotIn("一年 3.00x", text)
+        self.assertNotIn("ST龙元", text)
+        self.assertIn("命中基准 五年", text)
+        self.assertIn("仅展示前 1 只", text)
+        self.assertEqual(text.count("###"), 1)
+
+    def test_notify_bottom_volume_posts_one_merged_message_when_only_surge_hits(self) -> None:
+        import daily_refresh
+
+        env = {
+            "NOTIFY_ENABLED": "true",
+            "DINGTALK_ENABLED": "true",
+            "DINGTALK_WEBHOOKS": "https://oapi.dingtalk.com/robot/send?access_token=test",
+            "DINGTALK_KEYWORD": "底部放量标的",
+            "WECOM_WEBHOOKS": "",
+        }
+        with patch.dict(os.environ, env), patch.object(
+            daily_refresh, "load_volume_surge_cache", return_value=self.surge_cache()
+        ), patch.object(
+            daily_refresh.requests, "post", return_value=self.ok_response()
+        ) as post:
+            self.assertTrue(
+                daily_refresh.notify_bottom_volume(pd.DataFrame(), date(2026, 12, 11), 3)
+            )
+        post.assert_called_once()
+        payload = post.call_args[1]["json"]["markdown"]
+        self.assertIn("底部放量标的", payload["title"])
+        self.assertIn("底部放量标的：命中 0 只", payload["text"])
+        self.assertIn("成交额放大观察", payload["text"])
+        self.assertIn("000408.SZ 藏格矿业", payload["text"])
+
+    def test_notify_bottom_volume_skips_when_both_pools_empty(self) -> None:
+        import daily_refresh
+
+        empty = {"as_of": "2026-12-11", "pool": pd.DataFrame()}
+        env = {
+            "NOTIFY_ENABLED": "true",
+            "DINGTALK_ENABLED": "true",
+            "DINGTALK_WEBHOOKS": "https://oapi.dingtalk.com/robot/send?access_token=test",
+            "WECOM_WEBHOOKS": "",
+        }
+        with patch.dict(os.environ, env), patch.object(
+            daily_refresh, "load_volume_surge_cache", return_value=empty
+        ), patch.object(daily_refresh.requests, "post") as post:
+            self.assertFalse(
+                daily_refresh.notify_bottom_volume(pd.DataFrame(), date(2026, 12, 11), 3)
+            )
+        post.assert_not_called()
+
+    def test_refresh_volume_surge_saves_cache_without_notifying(self) -> None:
+        import daily_refresh
+
+        universe = pd.DataFrame([{"company_id": "600001.SH"}])
+        with patch.object(
+            daily_refresh, "_volume_surge_source", return_value=universe
+        ), patch.object(
+            daily_refresh, "screen_volume_surge", return_value=(self.pool, [])
+        ) as screen, patch.object(
+            daily_refresh, "save_volume_surge_cache"
+        ) as save, patch.object(
+            daily_refresh, "notify_bottom_volume"
+        ) as notify:
+            daily_refresh.refresh_volume_surge(date(2026, 12, 11))
+        screen.assert_called_once()
+        save.assert_called_once()
+        self.assertEqual(save.call_args[1]["as_of"], "2026-12-11")
+        self.assertEqual(save.call_args[1]["scanned"], 1)
+        notify.assert_not_called()
+
+    def test_build_sources_scans_surge_before_bottom_volume(self) -> None:
+        import daily_refresh
+
+        sources = daily_refresh._build_sources(date(2026, 12, 11), None)
+        names = [item["name"] for item in sources]
+        self.assertLess(names.index("成交额放大观察扫描"), names.index("底部放量观察扫描"))
+        surge = sources[names.index("成交额放大观察扫描")]
+        self.assertEqual(surge["check"](), (True, "本地无成交额放大扫描缓存"))
 
     def test_webhook_configs_are_owner_scoped(self) -> None:
         import daily_refresh

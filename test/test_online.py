@@ -539,7 +539,8 @@ class OnlinePipelineTests(unittest.TestCase):
         names = [str(item["name"]) for item in sources]
         self.assertNotIn("个股市值行情", names)
         self.assertFalse(any("财报" in name for name in names))
-        self.assertEqual(len(names), 7)
+        self.assertIn("成交额放大观察扫描", names)
+        self.assertEqual(len(names), 8)
 
     def test_force_does_not_refresh_all_sources_by_default(self) -> None:
         """工作流 force 只跳过调度限制，不强制重刷每个数据源。"""

@@ -36,7 +36,14 @@ from cffex_provider import load_if_daily  # noqa: E402
 from cffex_provider import update_if_daily  # noqa: E402
 from catalyst import build_symbol_report, load_config as load_catalyst_config  # noqa: E402
 from catalyst import load_bottom_volume_cache, load_daily, load_watch_daily  # noqa: E402
-from catalyst import exclude_st_stocks, save_bottom_volume_cache, screen_bottom_volume  # noqa: E402
+from catalyst import load_volume_surge_cache  # noqa: E402
+from catalyst import (  # noqa: E402
+    exclude_st_stocks,
+    save_bottom_volume_cache,
+    save_volume_surge_cache,
+    screen_bottom_volume,
+    screen_volume_surge,
+)
 from customs_provider import load_customs, update_customs  # noqa: E402
 from data_io import normalize_input  # noqa: E402
 from disclosure_pipeline import DEFAULT_DATA_PATH, load_online_financials  # noqa: E402
@@ -503,6 +510,36 @@ def runtime_webhook_configs() -> list[dict[str, Any]]:
     return configs
 
 
+def build_volume_surge_section(
+    cache: dict[str, Any] | None, *, max_items: int = DEFAULT_NOTIFY_MAX_ITEMS
+) -> str:
+    """成交额放大观察小节，追加到同一条通知消息中。"""
+    if cache is None:
+        return "\n\n成交额放大观察：暂无扫描结果。"
+    pool = exclude_st_stocks(cache["pool"], "公司名称")
+    as_of = str(cache.get("as_of", ""))
+    if pool.empty:
+        return f"\n\n成交额放大观察（{as_of}）：本次无符合条件标的。"
+    lines = ["", f"成交额放大观察（{as_of}）：命中 {len(pool)} 只。"]
+    for _, row in pool.head(max_items).iterrows():
+        code = str(row.get("证券代码", "") or "").strip()
+        name = str(row.get("公司名称", "") or "").strip()
+        parts: list[str] = []
+        for column, label in (("一年放大倍数", "一年"), ("五年放大倍数", "五年")):
+            value = row.get(column)
+            if pd.notna(value):
+                parts.append(f"{label} {float(value):.2f}x")
+        hit = str(row.get("命中基准", "") or "").strip()
+        lines.append(
+            f"- {code} {name}"
+            + (f"｜{'｜'.join(parts)}" if parts else "")
+            + (f"｜命中基准 {hit}" if hit else "")
+        )
+    if len(pool) > max_items:
+        lines.append(f"（仅展示前 {max_items} 只）")
+    return "\n".join(lines)
+
+
 def build_bottom_volume_message(
     pool: pd.DataFrame,
     as_of: date,
@@ -542,7 +579,10 @@ def build_bottom_volume_message(
                 f"仅展示前 {max_items} 只，完整结果见 data/catalyst/bottom_volume_pool.json。",
             ]
         )
-    return "\n".join(lines)
+    # 两条观察结果合并为一条消息发送给订阅者。
+    return "\n".join(lines) + build_volume_surge_section(
+        load_volume_surge_cache(), max_items=max_items
+    )
 
 
 def build_bottom_volume_text(
@@ -586,9 +626,13 @@ def _post_notification(
 
 def notify_bottom_volume(pool: pd.DataFrame, as_of: date, scanned: int) -> bool:
     """命中标的时向所有已配置群各发一条消息；失败不影响其它群和日任务。"""
-    # 全部是 ST 时不推送任何消息；正常标的仍按原口径推送。
+    # 两块观察都无命中时不推送；仅成交额放大命中时仍发这一条合并消息。
     pool = exclude_st_stocks(pool, "公司名称")
-    if pool.empty:
+    surge_cache = load_volume_surge_cache()
+    surge_pool = (
+        exclude_st_stocks(surge_cache["pool"], "公司名称") if surge_cache else pd.DataFrame()
+    )
+    if pool.empty and surge_pool.empty:
         return False
     targets = _notification_targets()
     if not targets:
@@ -666,6 +710,35 @@ def refresh_bottom_volume(today: date) -> None:
     notify_bottom_volume(pool, today, len(source))
 
 
+def _volume_surge_source() -> pd.DataFrame:
+    """成交额放大与底部放量共用观察库候选池；优先复用已有缓存避免重建排名。"""
+    for cached in (load_volume_surge_cache(), load_bottom_volume_cache()):
+        if cached is not None and not cached["universe"].empty:
+            return exclude_st_stocks(cached["universe"], "company_name")
+    return exclude_st_stocks(_build_bottom_volume_source(), "company_name")
+
+
+def refresh_volume_surge(today: date) -> None:
+    """盘后扫描成交额放大标的；结果写入缓存，由底部放量那条消息合并推送。"""
+    source = _volume_surge_source()
+    if source.empty:
+        raise ValueError("成交额放大候选池为空，跳过扫描")
+    warnings: list[str] = []
+    pool, failed = screen_volume_surge(
+        source,
+        daily_loader=lambda code: load_watch_daily(code, warnings),
+        max_workers=4,
+    )
+    failures = sorted(set(failed + warnings))
+    save_volume_surge_cache(
+        pool,
+        failures,
+        scanned=len(source),
+        as_of=today.isoformat(),
+        universe=source,
+    )
+
+
 def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
     def regime_check() -> tuple[bool, str]:
         report = load_cached_report() or {}
@@ -726,6 +799,12 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
             return True, "本地无底部放量扫描缓存"
         return daily_cache_status(cached.get("as_of"), today=today)
 
+    def volume_surge_check() -> tuple[bool, str]:
+        cached = load_volume_surge_cache()
+        if cached is None:
+            return True, "本地无成交额放大扫描缓存"
+        return daily_cache_status(cached.get("as_of"), today=today)
+
     def refresh_catalyst() -> None:
         for item in CATALYST_SYMBOLS:
             build_symbol_report(item, config, force_refresh=True)
@@ -760,6 +839,12 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
             "name": "消息催化标的日线",
             "check": catalyst_check,
             "update": refresh_catalyst,
+        },
+        # 先扫描成交额放大，保证后面的合并消息能读到当天的这块结果。
+        {
+            "name": "成交额放大观察扫描",
+            "check": volume_surge_check,
+            "update": lambda: refresh_volume_surge(today),
         },
         {
             "name": "底部放量观察扫描",
