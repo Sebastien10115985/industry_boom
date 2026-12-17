@@ -67,6 +67,11 @@ jobs:
           PAGE_TIMEOUT_MS = 12 * 60 * 1000
           WARMUP_TIMEOUT_MS = 90 * 1000
           MAX_ATTEMPTS = 2
+          POLL_INTERVAL_MS = 5 * 1000
+          WAKE_RESPONSE_TIMEOUT_MS = 60 * 1000
+          WAKE_FALLBACK_WAIT_MS = 10 * 1000
+          MAX_WAKE_CLICKS = 2
+          RESUME_PATH = "/api/v2/app/resume"
           RESULT_MARKERS = [
               "每日刷新已完成",
               "跳过重复触发",
@@ -78,6 +83,7 @@ jobs:
           CONSENT_MARKER = "免责声明与使用条款"
           # Streamlit Community Cloud 休眠页：必须点击按钮才会启动，单纯打开 URL 不会唤醒。
           WAKE_MARKER = "Yes, get this app back up!"
+          WAKING_MARKERS = ("Your app is waking up!", "longer than normal")
 
           force = os.getenv("FORCE_REFRESH", "false").strip().lower() in {"1", "true", "yes"}
           force_sources = os.getenv("FORCE_SOURCES", "false").strip().lower() in {"1", "true", "yes"}
@@ -111,28 +117,63 @@ jobs:
               return any(frame.get_by_text(text, exact=False).count() for frame in page.frames)
 
           def wake_if_sleeping(page) -> bool:
-              """Community Cloud 休眠页必须点击按钮，单纯 goto 不会启动应用。"""
+              """点击休眠页按钮，并等 resume 请求返回后才允许导航。
+
+              唤醒是异步 XHR（POST /api/v2/app/resume，实测约 2s）。旧逻辑点击后
+              仅等 1.5s 就 goto 带 token 的地址，会取消在途的 resume 请求，
+              应用因此一直停在休眠页。
+              """
               for frame in list(page.frames):
                   try:
                       button = frame.get_by_role("button", name=WAKE_MARKER, exact=False)
-                      if button.count():
-                          button.first.click(timeout=15000)
-                      else:
+                      if not button.count():
                           label = frame.get_by_text(WAKE_MARKER, exact=False)
                           if not label.count():
                               continue
-                          label.first.click(timeout=15000)
+                          button = label
                   except Exception:
                       continue
                   try:
-                      page.wait_for_load_state("domcontentloaded", timeout=WARMUP_TIMEOUT_MS)
+                      with page.expect_response(
+                          lambda response: response.request.method == "POST"
+                          and RESUME_PATH in response.url,
+                          timeout=WAKE_RESPONSE_TIMEOUT_MS,
+                      ) as pending:
+                          button.first.click(timeout=15000)
+                      _ = pending.value
                   except Exception:
-                      pass
-                  page.wait_for_timeout(1500)
+                      # 端点变化或响应未被捕获时保守等待，不要立刻导航打断唤醒。
+                      try:
+                          page.wait_for_timeout(WAKE_FALLBACK_WAIT_MS)
+                      except Exception:
+                          pass
                   return True
               return False
 
-          def attempt(base: str, token: str, warm: bool) -> tuple[bool, str]:
+          def app_loaded(page) -> bool:
+              """应用 iframe 已挂载说明冷启动完成，此后只轮询结果、不再重新导航。"""
+              try:
+                  if page.locator('iframe[title="streamlitApp"]').count():
+                      return True
+                  return any("/~/+/" in (frame.url or "") for frame in page.frames)
+              except Exception:
+                  return False
+
+          def page_hint(page) -> str:
+              """失败时给出不含 URL/token 的页面状态，便于定位冷启动卡在哪一步。"""
+              try:
+                  text = page.main_frame.locator("body").inner_text(timeout=5000)
+              except Exception:
+                  return "page unavailable"
+              if WAKE_MARKER in text:
+                  return "sleep page"
+              if any(marker in text for marker in WAKING_MARKERS):
+                  return "waking page"
+              if app_loaded(page):
+                  return "app loaded, no result markers"
+              return "no result markers"
+
+          def attempt(label: str, base: str, token: str, warm: bool) -> tuple[bool, str]:
               with sync_playwright() as playwright:
                   browser = playwright.chromium.launch(
                       headless=True,
@@ -142,46 +183,57 @@ jobs:
                   page = context.new_page()
                   try:
                       target_url = build_url(base, token)
+                      # 单次导航最多 90s；冷启动卡住时靠循环重试，而不是一次等 12 分钟。
+                      page.set_default_navigation_timeout(WARMUP_TIMEOUT_MS)
+                      page.set_default_timeout(WARMUP_TIMEOUT_MS)
+                      wake_clicks = 0
                       if warm:
-                          # 先不带 token 访问一次：若落在休眠页就点击唤醒按钮，
-                          # 再完成认证/冷启动；失败仅忽略，结果仍以带 token 访问为准。
+                          # 先不带 token 访问一次，落在休眠页就点击唤醒按钮；
+                          # wake_if_sleeping 会等 resume 请求返回后再继续。
                           try:
                               page.goto(
                                   base.strip().rstrip("/") + "/",
                                   wait_until="domcontentloaded",
                                   timeout=WARMUP_TIMEOUT_MS,
                               )
-                              wake_if_sleeping(page)
-                          except Exception:
-                              pass
-                      page.set_default_navigation_timeout(PAGE_TIMEOUT_MS)
-                      page.set_default_timeout(PAGE_TIMEOUT_MS)
-                      page.goto(
-                          target_url,
-                          wait_until="domcontentloaded",
-                          timeout=PAGE_TIMEOUT_MS,
-                      )
-                      if wake_if_sleeping(page):
-                          # 唤醒按钮可能把 query 丢掉，重新带 token 访问一次。
-                          try:
-                              page.goto(
-                                  target_url,
-                                  wait_until="domcontentloaded",
-                                  timeout=PAGE_TIMEOUT_MS,
-                              )
+                              if wake_if_sleeping(page):
+                                  wake_clicks += 1
+                                  print(f"WAKE {label}: resume completed", flush=True)
                           except Exception:
                               pass
                       deadline = time.monotonic() + PAGE_TIMEOUT_MS / 1000
                       matched = ""
                       while time.monotonic() < deadline and not matched:
+                          # 只在休眠/唤醒页阶段重新导航：唤醒页会丢掉 query，
+                          # 应用起来后必须保持页面不动，让带 token 的刷新脚本跑完。
+                          if not app_loaded(page):
+                              try:
+                                  page.goto(
+                                      target_url,
+                                      wait_until="domcontentloaded",
+                                      timeout=WARMUP_TIMEOUT_MS,
+                                  )
+                              except Exception:
+                                  pass
+                              if wake_clicks < MAX_WAKE_CLICKS and wake_if_sleeping(page):
+                                  wake_clicks += 1
+                                  print(f"WAKE {label}: resume completed", flush=True)
+                                  try:
+                                      page.goto(
+                                          target_url,
+                                          wait_until="domcontentloaded",
+                                          timeout=WARMUP_TIMEOUT_MS,
+                                      )
+                                  except Exception:
+                                      pass
                           for marker in RESULT_MARKERS + [CONSENT_MARKER]:
                               if contains_text(page, marker):
                                   matched = marker
                                   break
                           if not matched:
-                              page.wait_for_timeout(1000)
+                              page.wait_for_timeout(POLL_INTERVAL_MS)
                       if not matched:
-                          return (False, "TimeoutError")
+                          return (False, f"TimeoutError ({page_hint(page)})")
                       if matched == CONSENT_MARKER:
                           return (False, "token query not consumed")
                       if matched in FAILURE_MARKERS:
@@ -197,7 +249,7 @@ jobs:
           def trigger(label: str, base: str, token: str) -> tuple[str, bool, str]:
               detail = ""
               for attempt_no in range(1, MAX_ATTEMPTS + 1):
-                  ok, detail = attempt(base, token, warm=attempt_no == 1)
+                  ok, detail = attempt(label, base, token, warm=attempt_no == 1)
                   if ok:
                       return (label, True, detail)
                   if attempt_no < MAX_ATTEMPTS:
