@@ -433,7 +433,36 @@ class WechatExportTests(unittest.TestCase):
             self.assertIn("计算机、通信和其他电子设备制造业", wp_html)
             self.assertNotIn("data-ignore-width", wp_html)
             self.assertNotIn("data-colwidth", wp_html)
-            self.assertIn('src="%E5%8E%86%E5%8F%B2%E7%BB%BC%E5%90%88%E5%88%86%E6%9B%B2%E7%BA%BF.png"', wp_html)
+            expected_src = (
+                f'{wechat_export.wordpress_url_prefix_for()}/'
+                '%E5%8E%86%E5%8F%B2%E7%BB%BC%E5%90%88%E5%88%86%E6%9B%B2%E7%BA%BF.png'
+            )
+            self.assertIn(f'src="{expected_src}"', wp_html)
+
+    def test_wordpress_url_prefix_for_uses_date_paths(self):
+        self.assertEqual(
+            wechat_export.wordpress_url_prefix_for(date(2026, 12, 18)),
+            "https://yunchengsoft.cn/wp-content/uploads/2026/12",
+        )
+        self.assertEqual(
+            wechat_export.wordpress_url_prefix_for(date(2027, 1, 5)),
+            "https://yunchengsoft.cn/wp-content/uploads/2027/01",
+        )
+
+    def test_export_blocks_empty_prefix_keeps_relative_filename(self):
+        chart = (
+            alt.Chart(pd.DataFrame({"x": [1], "y": [1]}))
+            .mark_line()
+            .encode(x="x:Q", y="y:Q")
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            result = wechat_export.export_blocks(
+                [{"kind": "image", "name": "曲线", "chart": chart}],
+                output_dir=directory,
+                wordpress_url_prefix="",
+            )
+            wp_html = Path(result["wordpress_html"]).read_text(encoding="utf-8")
+            self.assertIn('src="%E6%9B%B2%E7%BA%BF.png"', wp_html)
 
     def test_export_blocks_wordpress_url_prefix(self):
         chart = (

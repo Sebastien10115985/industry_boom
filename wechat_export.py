@@ -28,6 +28,16 @@ PROJECT_DIR = Path(__file__).resolve().parent
 DEFAULT_OUTPUT_DIR = PROJECT_DIR / "data" / "export" / "wechat"
 MARKDOWN_PREFIX = "A股牛熊-行业景气度-重点出口商品-流动性分析数据"
 
+# WordPress 站点媒体库地址：导出 .wp.html 时默认给图片加上完整 URL，
+# 直接粘贴即可显示，无需再手动替换文件名。年月按导出日期动态生成。
+WORDPRESS_SITE_URL = "https://yunchengsoft.cn"
+
+
+def wordpress_url_prefix_for(day: date | None = None) -> str:
+    """按日期返回媒体库上传目录的完整 URL 前缀（年/月动态生成）。"""
+    day = day or date.today()
+    return f"{WORDPRESS_SITE_URL}/wp-content/uploads/{day.year}/{day.month:02d}"
+
 # 公众号大宗商品分值曲线：顺序与用户口径一致，图形直接复用项目页面。
 COMMODITY_SCORE_SERIES = (
     {"code": "SC0", "name": "原油"},
@@ -612,7 +622,7 @@ def export_blocks(
     output_dir: str | Path = DEFAULT_OUTPUT_DIR,
     markdown_name: str | None = None,
     subdir: str | None = None,
-    wordpress_url_prefix: str = "",
+    wordpress_url_prefix: str | None = None,
 ) -> dict[str, Any]:
     """按块导出 Markdown、PNG、自包含 HTML 与可直接粘贴到 WordPress 的 HTML。
 
@@ -624,9 +634,12 @@ def export_blocks(
     HTML 与 Markdown 同名（扩展名 .html），图片用 Base64 data URI 内嵌，供公众号复制。
     同时生成同名 ``.wp.html``：去掉最外层 html/body 与标题，图片改为文件引用，
     可直接粘贴到 WordPress 后台「文章 → 写文章」的文本模式。
-    ``wordpress_url_prefix`` 用于给图片引用加统一 URL 前缀（如媒体库地址）；
-    留空则使用相对文件名，上传到媒体库后再批量替换。
+    ``wordpress_url_prefix`` 用于给图片引用加统一 URL 前缀（媒体库地址）。
+    默认 ``None`` 会按当天日期自动生成站点媒体库前缀（年/月），粘贴到 WordPress
+    即可显示图片；显式传 ``""`` 可关闭，改用相对文件名自行批量替换。
     """
+    if wordpress_url_prefix is None:
+        wordpress_url_prefix = wordpress_url_prefix_for()
     md_name = markdown_name or dated_markdown_name()
     title = Path(md_name).stem
     target = Path(output_dir)

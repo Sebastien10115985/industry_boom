@@ -8,13 +8,24 @@
     同目录下 <原名>.wp.html —— 可直接粘进 WordPress「文本」模式编辑器
     图片 src 从 data:image/...;base64,... 改为图片文件名。
     文件名通过图片内容的 MD5 与导出目录里的 PNG 精确匹配，避免 alt 命名差异导致错链。
+    默认给图片加上站点媒体库完整 URL（按当天年/月），粘贴即可显示；
+    --url-prefix "" 可关闭，改用相对文件名自行批量替换。
 """
 import argparse
 import base64
 import hashlib
 import re
+from datetime import date
 from pathlib import Path
 from urllib.parse import quote
+
+WORDPRESS_SITE_URL = "https://yunchengsoft.cn"
+
+
+def default_url_prefix() -> str:
+    """按当天日期生成站点媒体库 URL 前缀（年/月动态生成）。"""
+    today = date.today()
+    return f"{WORDPRESS_SITE_URL}/wp-content/uploads/{today.year}/{today.month:02d}"
 
 
 def build_file_index(source: Path) -> dict[str, str]:
@@ -82,11 +93,12 @@ def main() -> None:
     parser.add_argument("html", type=Path, help="IndustryBoom 导出的 HTML 文件")
     parser.add_argument(
         "--url-prefix",
-        default="",
-        help="图片 URL 前缀，如 https://yunchengsoft.cn/wp-content/uploads/2026/12",
+        default=None,
+        help="图片 URL 前缀；默认按当天日期生成站点媒体库地址，传空字符串则关闭",
     )
     args = parser.parse_args()
-    convert(args.html, args.url_prefix)
+    url_prefix = default_url_prefix() if args.url_prefix is None else args.url_prefix
+    convert(args.html, url_prefix)
 
 
 if __name__ == "__main__":
