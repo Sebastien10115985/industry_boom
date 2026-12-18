@@ -508,6 +508,28 @@ class WechatExportTests(unittest.TestCase):
             self.assertIn('alt="开发者微信二维码"', html)
             self.assertEqual(result["images"], ["开发者微信二维码.png"])
 
+    def test_export_blocks_batch_tag_avoids_duplicate_names(self):
+        chart = (
+            alt.Chart(pd.DataFrame({"x": [1], "y": [1]}))
+            .mark_line()
+            .encode(x="x:Q", y="y:Q")
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            result = wechat_export.export_blocks(
+                [{"kind": "image", "name": "曲线", "chart": chart}],
+                output_dir=directory,
+                batch_tag="20261218_0905",
+                wordpress_url_prefix="https://example.cn/uploads/2026/12",
+            )
+            self.assertTrue((Path(directory) / "曲线_20261218_0905.png").exists())
+            self.assertEqual(result["images"], ["曲线_20261218_0905.png"])
+            wp_html = Path(result["wordpress_html"]).read_text(encoding="utf-8")
+            self.assertIn(
+                "src=\"https://example.cn/uploads/2026/12/"
+                "%E6%9B%B2%E7%BA%BF_20261218_0905.png\"",
+                wp_html,
+            )
+
     def test_export_blocks_renders_subheadings(self):
         blocks = [
             {"kind": "heading", "title": "流动性分析"},

@@ -623,6 +623,7 @@ def export_blocks(
     markdown_name: str | None = None,
     subdir: str | None = None,
     wordpress_url_prefix: str | None = None,
+    batch_tag: str | None = None,
 ) -> dict[str, Any]:
     """按块导出 Markdown、PNG、自包含 HTML 与可直接粘贴到 WordPress 的 HTML。
 
@@ -637,6 +638,8 @@ def export_blocks(
     ``wordpress_url_prefix`` 用于给图片引用加统一 URL 前缀（媒体库地址）。
     默认 ``None`` 会按当天日期自动生成站点媒体库前缀（年/月），粘贴到 WordPress
     即可显示图片；显式传 ``""`` 可关闭，改用相对文件名自行批量替换。
+    ``batch_tag`` 用于给图片文件名加批次标识（如 ``20261218_0905``），同一月份
+    多次导出也不会重名，从根本上避免 WordPress 自动追加 ``-1/-2/-3``。
     """
     if wordpress_url_prefix is None:
         wordpress_url_prefix = wordpress_url_prefix_for()
@@ -671,6 +674,11 @@ def export_blocks(
         else:
             src = quote(filename)
         return f'<img src="{src}" alt="{html_escape(name)}" style="{_HTML_IMG_STYLE}">'
+
+    def tagged_filename(name: str) -> str:
+        """按批次标识生成图片文件名，避免同月多次导出重名。"""
+        base = safe_filename(name)
+        return f"{base}_{batch_tag}" if batch_tag else base
 
     images: list[str] = []
     previous_transformer = alt.data_transformers.active
@@ -714,7 +722,7 @@ def export_blocks(
                 chart = block.get("chart")
                 if chart is None:
                     continue
-                filename = f"{safe_filename(name)}.png"
+                filename = f"{tagged_filename(name)}.png"
                 chart.save(str(target / filename), format="png", scale=2)
                 encoded = base64.b64encode((target / filename).read_bytes()).decode("ascii")
                 lines.append(f"![{name}]({filename})")
@@ -729,7 +737,7 @@ def export_blocks(
                 source = Path(str(block.get("path") or ""))
                 if not source.exists():
                     continue
-                filename = f"{safe_filename(name)}.png"
+                filename = f"{tagged_filename(name)}.png"
                 shutil.copyfile(source, target / filename)
                 lines.append(f"![{name}]({filename})")
                 encoded = base64.b64encode((target / filename).read_bytes()).decode("ascii")

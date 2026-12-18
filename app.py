@@ -9,7 +9,7 @@ import hashlib
 import hmac
 import json
 import os
-from datetime import date
+from datetime import date, datetime
 from html import escape
 from io import BytesIO
 from pathlib import Path
@@ -5447,10 +5447,13 @@ def _export_wechat_content() -> dict[str, Any]:
     )
 
     export_day = date.today()
+    # 批次标识精确到分钟：同一天多次导出也不重名，避免 WordPress 追加 -1/-2/-3。
+    batch_tag = datetime.now().strftime("%Y%m%d_%H%M")
     return export_wechat_blocks(
         blocks,
         subdir=dated_folder_name(export_day),
         markdown_name=dated_markdown_name(export_day),
+        batch_tag=batch_tag,
     )
 
 
@@ -5480,7 +5483,7 @@ with st.sidebar:
                     st.success(
                         f"已生成 {export_result['markdown']}，图片 {len(export_result['images'])} 张；"
                         f"自包含 HTML：{export_result['html']}（浏览器打开后可整页复制到公众号后台）；"
-                        f"WordPress 版：{export_result['wordpress_html']}（文本模式粘贴，图片上传到媒体库后替换文件名）。"
+                        f"WordPress 版：{export_result['wordpress_html']}（文本模式粘贴即可，图片已按批次命名并带媒体库地址；同名图上传不会冲突）。"
                     )
                 except Exception as exc:
                     st.error(f"导出失败：{exc}")
