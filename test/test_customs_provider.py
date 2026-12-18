@@ -172,6 +172,19 @@ class ChineseTableUnitTests(unittest.TestCase):
         self.assertAlmostEqual(cum_value, 143.464, places=4)
         self.assertAlmostEqual(yoy, -4.7, places=4)
 
+    def test_rare_earth_ignores_broader_products_row(self):
+        aggregate = (
+            "<tr><td>稀土及其制品</td><td>吨</td><td>1</td><td>307,615</td>"
+            "<td>2</td><td>2,973,959</td><td>3</td><td>4</td><td>5</td><td>33.5</td></tr>"
+        )
+        html = self.TABLE.replace("<tr><td>稀土</td>", aggregate + "<tr><td>稀土</td>")
+        matched = parse_cn_table(html)
+        row_name, month_value, cum_value, yoy = matched["稀土"]
+        self.assertEqual(row_name, "稀土")
+        self.assertAlmostEqual(month_value, 27.5141, places=4)
+        self.assertAlmostEqual(cum_value, 143.464, places=4)
+        self.assertAlmostEqual(yoy, -4.7, places=4)
+
     def test_usd_table_is_rejected(self):
         html = self.TABLE.replace("单位：万元人民币", "金额单位：万美元")
         with self.assertRaises(CustomsError):
