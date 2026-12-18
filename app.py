@@ -5009,6 +5009,19 @@ def _export_preflight_sources() -> list[dict[str, str]]:
         latest = frame["month"].max() if not frame.empty else None
         return monthly_cache_status(latest, release_day=18, today=today)
 
+    def pool_check(loader) -> tuple[bool, str]:
+        """观察池扫描缓存：按扫描日期(as_of)判断是否覆盖上一工作日。"""
+        cache = loader()
+        if cache is None:
+            return daily_cache_status(None, today=today)
+        return daily_cache_status(cache.get("as_of"), today=today)
+
+    def bottom_volume_check() -> tuple[bool, str]:
+        return pool_check(load_bottom_volume_cache)
+
+    def bullish_candle_check() -> tuple[bool, str]:
+        return pool_check(load_bullish_candle_cache)
+
     def liquidity_check() -> tuple[bool, str]:
         stale_notes: list[str] = []
         fresh_notes: list[str] = []
@@ -5038,6 +5051,28 @@ def _export_preflight_sources() -> list[dict[str, str]]:
 
         return check
 
+    def refresh_bottom_volume() -> None:
+        pool, failed = _scan_bottom_volume_pool()
+        failed = sorted(set(failed))
+        save_bottom_volume_cache(
+            pool,
+            failed,
+            scanned=len(bottom_volume_source),
+            as_of=today.isoformat(),
+            universe=bottom_volume_source,
+        )
+
+    def refresh_bullish_candle() -> None:
+        pool, failed = _scan_bullish_candle_pool()
+        failed = sorted(set(failed))
+        save_bullish_candle_cache(
+            pool,
+            failed,
+            scanned=len(bottom_volume_source),
+            as_of=today.isoformat(),
+            universe=bottom_volume_source,
+        )
+
     sources = [
         {
             "name": "五宽基指数日线与牛熊估算",
@@ -5058,6 +5093,16 @@ def _export_preflight_sources() -> list[dict[str, str]]:
             "name": "海关总署重点出口商品量值",
             "check": customs_check,
             "update": lambda: update_customs(months=13),
+        },
+        {
+            "name": "底部放量观察标的池",
+            "check": bottom_volume_check,
+            "update": refresh_bottom_volume,
+        },
+        {
+            "name": "收阳观察标的池",
+            "check": bullish_candle_check,
+            "update": refresh_bullish_candle,
         },
         {
             "name": "流动性指标（DR007/国债/两融/M1M2/社融）",
