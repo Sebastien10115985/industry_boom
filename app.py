@@ -177,6 +177,7 @@ from wechat_export import (
     COMMODITY_SCORE_SERIES,
     CUSTOMS_EXPORT_NOTE,
     build_liquidity_balance_yoy_chart,
+    customs_cache_status,
     daily_cache_status,
     dated_folder_name,
     dated_markdown_name,
@@ -5005,9 +5006,7 @@ def _export_preflight_sources() -> list[dict[str, str]]:
         return monthly_cache_status(latest, release_day=15, today=today)
 
     def customs_check() -> tuple[bool, str]:
-        frame = load_customs()
-        latest = frame["month"].max() if not frame.empty else None
-        return monthly_cache_status(latest, release_day=18, today=today)
+        return customs_cache_status(load_customs(), release_day=18, today=today)
 
     def pool_check(loader) -> tuple[bool, str]:
         """观察池扫描缓存：按扫描日期(as_of)判断是否覆盖上一工作日。"""

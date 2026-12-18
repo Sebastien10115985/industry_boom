@@ -5,10 +5,12 @@
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import quote
 
 import pandas as pd
 
 from customs_provider import (
+    CUSTOMS_EXPORT_ITEMS,
     CustomsError,
     find_major_exports_links,
     import_customs_article,
@@ -17,11 +19,17 @@ from customs_provider import (
     merge_customs,
     month_from_exports_title,
     parse_major_exports,
+    save_customs,
 )
 from tools.import_customs_html_dir import (
     _is_rmb_export_sheet,
+    download_customs_xls,
+    import_dir,
+    import_urls,
+    month_from_file,
     parse_cn_table,
     parse_cn_xls,
+    resolve_customs_xls_url,
 )
 
 ARTICLE_HTML = """
@@ -231,6 +239,160 @@ class ChineseXlsUnitTests(unittest.TestCase):
         self.assertAlmostEqual(month_value, 1000.0)
         self.assertAlmostEqual(cum_value, 9000.0)
         self.assertAlmostEqual(yoy, 45.6)
+
+
+class FakeResponse:
+    def __init__(self, content: bytes, status_code: int = 200):
+        self.content = content
+        self.status_code = status_code
+
+
+class FakeSession:
+    def __init__(self, responses: dict[str, FakeResponse]):
+        self.responses = responses
+        self.calls: list[str] = []
+
+    def get(self, url: str, **kwargs) -> FakeResponse:
+        self.calls.append(url)
+        return self.responses[url]
+
+
+class CustomsUrlImportTests(unittest.TestCase):
+    SHEET = "M119RMB（5）全国出口重点商品量值表"
+
+    @classmethod
+    def _write_report(
+        cls,
+        path: Path,
+        names: list[str],
+        *,
+        offset: float = 0.0,
+        title: str = "（5）2026年11月全国出口重点商品量值表（人民币值）",
+    ) -> None:
+        rows = [
+            [None] * 11,
+            [None, title] + [None] * 9,
+            [None, "单位：亿元人民币"] + [None] * 9,
+            [None, "商品名称", "计量单位", "11月", None, "1至11月累计", None,
+             "2025年1至11月累计", None, "累计比去年同期±%", None],
+            [None, None, None, "数量", "金额", "数量", "金额", "数量", "金额", "数量", "金额"],
+        ]
+        for index, name in enumerate(names, start=1):
+            value = offset + index
+            rows.append([None, name, "-", None, value, None, value * 10, None, None, None, value / 10])
+        with pd.ExcelWriter(path, engine="openpyxl") as writer:
+            pd.DataFrame(rows).to_excel(writer, sheet_name=cls.SHEET, header=False, index=False)
+
+    @staticmethod
+    def _seed(path: Path) -> None:
+        records = []
+        for month, name, value in (("2026-10", "稀土", 10.0), ("2026-11", "旧商品", 20.0)):
+            records.append(
+                {
+                    "month": month,
+                    "commodity_cn": name,
+                    "commodity_en": name,
+                    "export_month_amount_yi": value,
+                    "export_cum_amount_yi": value * 10,
+                    "export_cum_yoy_pct": value / 10,
+                    "source_url": "old",
+                    "fetched_at": "old",
+                }
+            )
+        save_customs(pd.DataFrame(records), path)
+
+    def test_resolve_direct_and_office_viewer_urls(self):
+        direct = "http://www.customs.gov.cn/customs/attachDir/2026/12/2026121810041554183.xls"
+        viewer = "https://view.officeapps.live.com/op/view.aspx?src=" + quote(direct, safe="")
+        self.assertEqual(resolve_customs_xls_url(direct), direct)
+        self.assertEqual(resolve_customs_xls_url(viewer), direct)
+        invalid = (
+            "https://example.com/customs/attachDir/2026/12/a.xls",
+            direct + "?download=1",
+            "https://view.officeapps.live.com/op/view.aspx?src=" + quote("https://example.com/a.xls", safe=""),
+            "file:///C:/temp/a.xls",
+        )
+        for url in invalid:
+            with self.subTest(url=url), self.assertRaises(CustomsError):
+                resolve_customs_xls_url(url)
+
+    def test_download_validates_binary_header(self):
+        url = "http://www.customs.gov.cn/customs/attachDir/2026/12/random.xls"
+        header = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+        with tempfile.TemporaryDirectory() as directory:
+            session = FakeSession({url: FakeResponse(header + b"payload")})
+            path = download_customs_xls(url, directory, session=session)
+            self.assertEqual(path.read_bytes(), header + b"payload")
+            self.assertEqual(session.calls, [url])
+        with tempfile.TemporaryDirectory() as directory:
+            session = FakeSession({url: FakeResponse(b"<html>WAF challenge</html>")})
+            with self.assertRaisesRegex(CustomsError, "HTML/WAF"):
+                download_customs_xls(url, directory, session=session)
+            self.assertFalse((Path(directory) / "random.xls").exists())
+
+    def test_random_attachment_name_is_not_used_as_month(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "2026121810041554183.xlsx"
+            self._write_report(path, ["稀土"], title="（5）全国出口重点商品量值表（人民币值）")
+            self.assertIsNone(month_from_file(path))
+
+    def test_partial_opt_in_then_complete_report_replaces_month(self):
+        names = [name for name, _ in CUSTOMS_EXPORT_ITEMS]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            csv_path = root / "customs.csv"
+            self._write_report(root / "partial.xlsx", ["稀土", "汽车"], offset=1)
+            with self.assertRaisesRegex(CustomsError, "allow-partial"):
+                import_dir(root, True, csv_path)
+            self.assertFalse(csv_path.exists())
+
+            partial = import_dir(root, True, csv_path, allow_partial=True)
+            self.assertEqual(len(partial[partial["month"] == "2026-11"]), 2)
+            self._write_report(root / "full.xlsx", names, offset=100)
+            merged = import_dir(root, True, csv_path, allow_partial=True)
+            current = merged[merged["month"] == "2026-11"]
+            self.assertEqual(len(current), len(names))
+            self.assertNotIn("旧商品", set(current["commodity_cn"]))
+            rare_earth = current[current["commodity_cn"] == "稀土"].iloc[0]
+            expected = 100 + names.index("稀土") + 1
+            self.assertEqual(float(rare_earth["export_month_amount_yi"]), expected)
+            self.assertTrue(csv_path.with_suffix(".csv.bak").exists())
+
+    def test_url_import_complete_report_wins_in_either_order(self):
+        names = [name for name, _ in CUSTOMS_EXPORT_ITEMS]
+        partial_url = "http://www.customs.gov.cn/customs/attachDir/2026/12/partial.xlsx"
+        full_url = "http://www.customs.gov.cn/customs/attachDir/2026/12/full.xlsx"
+        viewer_url = "https://view.officeapps.live.com/op/view.aspx?src=" + quote(full_url, safe="")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write_report(root / "partial-source.xlsx", ["稀土", "汽车"], offset=1)
+            self._write_report(root / "full-source.xlsx", names, offset=100)
+            responses = {
+                partial_url: FakeResponse((root / "partial-source.xlsx").read_bytes()),
+                full_url: FakeResponse((root / "full-source.xlsx").read_bytes()),
+            }
+            outputs = []
+            for index, urls in enumerate(([viewer_url, partial_url], [partial_url, full_url])):
+                with self.subTest(order=index):
+                    csv_path = root / f"customs-{index}.csv"
+                    self._seed(csv_path)
+                    merged = import_urls(
+                        list(urls),
+                        True,
+                        csv_path,
+                        allow_partial=True,
+                        directory=root / f"downloads-{index}",
+                        session=FakeSession(responses),
+                    )
+                    current = merged[merged["month"] == "2026-11"]
+                    self.assertEqual(len(current), len(names))
+                    self.assertEqual(set(current["source_url"]), {full_url})
+                    self.assertNotIn("旧商品", set(current["commodity_cn"]))
+                    previous = merged[merged["month"] == "2026-10"]
+                    self.assertEqual(len(previous), 1)
+                    self.assertEqual(float(previous.iloc[0]["export_month_amount_yi"]), 10.0)
+                    outputs.append(merged.drop(columns=["fetched_at"]).reset_index(drop=True))
+            pd.testing.assert_frame_equal(outputs[0], outputs[1])
 
 
 if __name__ == "__main__":

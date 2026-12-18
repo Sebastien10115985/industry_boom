@@ -633,6 +633,35 @@ class WechatExportTests(unittest.TestCase):
         )
         self.assertFalse(stale)
 
+    def test_customs_cache_status_requires_complete_latest_month(self):
+        from customs_provider import CUSTOMS_EXPORT_ITEMS
+
+        names = [name for name, _ in CUSTOMS_EXPORT_ITEMS]
+        frame = pd.DataFrame(
+            {
+                "month": ["2026-11"] * len(names),
+                "commodity_cn": names,
+                "export_month_amount_yi": [1.0] * len(names),
+                "export_cum_amount_yi": [10.0] * len(names),
+                "export_cum_yoy_pct": [2.0] * len(names),
+            }
+        )
+        stale, detail = wechat_export.customs_cache_status(
+            frame.iloc[:12], today=date(2026, 12, 20)
+        )
+        self.assertTrue(stale)
+        self.assertIn("12/21", detail)
+        self.assertIn("完整月报待补更", detail)
+
+        stale, detail = wechat_export.customs_cache_status(frame, today=date(2026, 12, 20))
+        self.assertFalse(stale)
+        self.assertIn("21/21", detail)
+
+        frame.loc[0, "export_cum_yoy_pct"] = float("nan")
+        stale, detail = wechat_export.customs_cache_status(frame, today=date(2026, 12, 20))
+        self.assertTrue(stale)
+        self.assertIn("20/21", detail)
+
     def test_refresh_stale_sources_updates_only_stale_and_continues_on_failure(self):
         day = date(2026, 12, 7)
         state = {"latest": "2026-12-03"}

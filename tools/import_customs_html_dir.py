@@ -2,27 +2,37 @@
 # You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0
 # Copyright 2026 孔维刚(Kong Weigang, Sebastien)
 # 软件名称：行业景气度、出口商品和货币流动性分析系统V1.0
-"""批量导入中文站另存的「重点出口商品量值表」HTML 到海关月度库。
+"""导入中文站「重点出口商品量值表」HTML/XLS，或直接下载海关 XLS 附件。
 
-用法：
-  1. 把浏览器另存的各期文章 HTML 放入 data/customs_html_backfill/
-     （文件名建议含年月，如 2025-12.html 或 2025年12月.html）；
-  2. 预览（不写库）：python tools/import_customs_html_dir.py
-  3. 确认后写入：python tools/import_customs_html_dir.py --apply
-  4. 若新版表不再单列部分商品，可加 --allow-partial 只导入匹配到的项
+目录导入：
+  python tools/import_customs_html_dir.py
+  python tools/import_customs_html_dir.py --apply
 
-安全：写入前自动备份 customs_monthly.csv；经 merge_customs 合并（只增不删）；
-     默认解析不足 12 项的期数跳过；--allow-partial 需显式确认，避免脏数据入库。
+附件导入（--url 可重复；支持 attachDir 直链及 Office viewer 的 src 链接）：
+  python tools/import_customs_html_dir.py --url "http://www.customs.gov.cn/customs/attachDir/....xls"
+  python tools/import_customs_html_dir.py --url "..." --apply
+
+8 号左右的快报若只有部分商品，须显式加 --allow-partial；18 号左右取得完整月报后，
+完整文件会替换同月全部旧记录，并优先于同批次的部分文件。月份只取工作表标题，
+不会根据随机附件 ID 猜测。自动发现文章附件仍可能需要有效 Cookie；提供附件 URL 后
+下载、校验、解析和合并均由本工具完成。
+
+安全：默认 dry-run，写入前备份 customs_monthly.csv；完整标准为 CUSTOMS_EXPORT_ITEMS
+     当前全部商品均有有效数值。附件只接受海关白名单地址并校验 XLS/XLSX 文件头。
 """
 
 from __future__ import annotations
 
 import argparse
+import math
 import re
 import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit, urlunsplit
+
+import requests
 
 _TOOLS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(_TOOLS_DIR.parent))
@@ -43,12 +53,107 @@ from customs_provider import (
 )
 
 BACKFILL_DIR = Path(__file__).resolve().parent.parent / "data" / "customs_html_backfill"
+CUSTOMS_HOSTS = {"customs.gov.cn", "www.customs.gov.cn"}
+OFFICE_VIEWER_HOST = "view.officeapps.live.com"
+MAX_XLS_BYTES = 20 * 1024 * 1024
+
+
+def resolve_customs_xls_url(url: str) -> str:
+    """返回经白名单校验的海关附件直链；Office viewer 只提取其 src 参数。"""
+    candidate = str(url).strip()
+    try:
+        parsed = urlsplit(candidate)
+        port = parsed.port
+    except ValueError as exc:
+        raise CustomsError(f"附件 URL 无效：{url}") from exc
+    host = (parsed.hostname or "").lower()
+    if host == OFFICE_VIEWER_HOST:
+        if parsed.scheme.lower() != "https" or parsed.path.lower() != "/op/view.aspx" or port is not None:
+            raise CustomsError("Office viewer 仅支持 https://view.officeapps.live.com/op/view.aspx?src=...")
+        sources = parse_qs(parsed.query, keep_blank_values=True).get("src", [])
+        if len(sources) != 1 or not sources[0].strip():
+            raise CustomsError("Office viewer 链接必须且只能包含一个非空 src 参数")
+        candidate = sources[0].strip()
+        try:
+            parsed = urlsplit(candidate)
+            port = parsed.port
+        except ValueError as exc:
+            raise CustomsError("Office viewer 的 src 不是有效 URL") from exc
+        host = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme.lower() not in {"http", "https"}
+        or host not in CUSTOMS_HOSTS
+        or port is not None
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or not re.fullmatch(
+            r"/customs/attachDir/\d{4}/\d{2}/[A-Za-z0-9_.-]+\.xlsx?",
+            parsed.path,
+            re.I,
+        )
+    ):
+        raise CustomsError(
+            "只接受 customs.gov.cn 的 /customs/attachDir/YYYY/MM/文件名.xls(x) 直链，"
+            "或包含该直链 src 参数的 Office viewer 链接"
+        )
+    return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path, "", ""))
+
+
+def download_customs_xls(
+    url: str,
+    directory: str | Path = BACKFILL_DIR,
+    *,
+    session: requests.Session | None = None,
+) -> Path:
+    """下载并归档海关 XLS/XLSX；拒绝重定向、超限内容及 HTML/WAF 响应。"""
+    direct_url = resolve_customs_xls_url(url)
+    getter = session.get if session is not None else requests.get
+    try:
+        response = getter(
+            direct_url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+                "Accept": "application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/octet-stream,*/*;q=0.8",
+                "Referer": "http://www.customs.gov.cn/",
+            },
+            timeout=60,
+            allow_redirects=False,
+        )
+    except requests.RequestException as exc:
+        raise CustomsError(f"下载海关附件失败：{direct_url}（{exc}）") from exc
+    if response.status_code != 200:
+        raise CustomsError(f"海关附件返回 HTTP {response.status_code}：{direct_url}")
+    content = response.content
+    if not content or len(content) > MAX_XLS_BYTES:
+        raise CustomsError(f"附件为空或超过 {MAX_XLS_BYTES // 1024 // 1024} MB：{direct_url}")
+    suffix = Path(urlsplit(direct_url).path).suffix.lower()
+    valid_header = (
+        content.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+        if suffix == ".xls"
+        else content.startswith(b"PK\x03\x04")
+    )
+    if not valid_header:
+        raise CustomsError(f"附件不是有效的 {suffix} 二进制文件（可能是 HTML/WAF 页面）：{direct_url}")
+    filename = Path(unquote(urlsplit(direct_url).path)).name
+    target_dir = Path(directory)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / filename
+    temporary = target.with_suffix(target.suffix + ".tmp")
+    try:
+        temporary.write_bytes(content)
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    print(f"已下载：{direct_url} → {target}（{len(content):,} 字节）")
+    return target
 
 
 def month_from_file(path: Path) -> str | None:
-    """从内容标题解析统计月份（YYYY-MM）；文件名是发布时间不可靠，仅作兜底。"""
+    """从内容标题解析统计月份（YYYY-MM）；XLS 随机附件名不参与月份推断。"""
     if path.suffix.lower() in {".xls", ".xlsx"}:
-        return _month_from_xls(path) or _month_from_stem(path)
+        return _month_from_xls(path)
     text = path.read_text(encoding="utf-8", errors="ignore")
     title_match = re.search(r"<title>(.*?)</title>", text, re.S | re.I)
     title = _strip_html(title_match.group(1)) if title_match else ""
@@ -233,89 +338,168 @@ def parse_cn_table(html: str) -> dict[str, tuple[str, float, float, float]]:
     return matched
 
 
+def _valid_matches(
+    matched: dict[str, tuple[str, float, float, float]],
+) -> dict[str, tuple[str, float, float, float]]:
+    """只保留当月、累计、累计同比均为有限数值的商品。"""
+    valid = {}
+    for name, values in matched.items():
+        try:
+            if all(math.isfinite(float(value)) for value in values[1:]):
+                valid[name] = values
+        except (TypeError, ValueError):
+            continue
+    return valid
+
+
+def _import_sources(
+    sources: list[tuple[Path, str]],
+    apply: bool,
+    path: str | Path | None,
+    allow_partial: bool,
+) -> pd.DataFrame:
+    """解析本地文件，仲裁同月快报/月报，并按统一安全流程写库。"""
+    fetched_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    parsed_files: list[dict[str, object]] = []
+    skipped: list[str] = []
+    for file, source_url in sources:
+        month = month_from_file(file)
+        if not month:
+            skipped.append(f"{file.name}（无法从内容标题识别月份）")
+            continue
+        if file.suffix.lower() in {".xls", ".xlsx"}:
+            matched = _valid_matches(parse_cn_xls(file))
+        else:
+            matched = _valid_matches(parse_cn_table(file.read_text(encoding="utf-8", errors="ignore")))
+        missing = [cn for cn, _ in CUSTOMS_EXPORT_ITEMS if cn not in matched]
+        if not matched:
+            skipped.append(f"{file.name}（{month}，未匹配到有效商品数据）")
+            continue
+        if missing and not allow_partial:
+            skipped.append(f"{file.name}（{month}，缺 {len(missing)} 项：{'/'.join(missing)}）")
+            continue
+        parsed_files.append(
+            {"file": file, "month": month, "matched": matched, "missing": missing, "source_url": source_url}
+        )
+    for item in skipped:
+        print("跳过：", item)
+
+    records: list[dict[str, object]] = []
+    complete_months: set[str] = set()
+    months = sorted({str(item["month"]) for item in parsed_files})
+    for month in months:
+        candidates = [item for item in parsed_files if item["month"] == month]
+        complete = [item for item in candidates if not item["missing"]]
+        selected = complete or candidates
+        if complete:
+            complete_months.add(month)
+            for item in candidates:
+                if item["missing"]:
+                    print(f"忽略部分文件：{Path(item['file']).name}（{month} 完整月报优先）")
+        for item in selected:
+            file = Path(item["file"])
+            matched = item["matched"]
+            missing = item["missing"]
+            label = "PARTIAL" if missing else "OK"
+            details = []
+            if missing:
+                details.append(f"导入 {len(matched)}/{len(CUSTOMS_EXPORT_ITEMS)} 项，缺：{'/'.join(missing)}")
+            for name in ("稀土", "汽车"):
+                if name in matched:
+                    _, month_value, cum_value, cum_yoy = matched[name]
+                    details.append(f"{name}={month_value:.1f}/{cum_value:.1f}/{cum_yoy:.1f}")
+            print(f"{month} [{file.name}] {label}" + (f"，{'；'.join(details)}" if details else ""))
+            for cn_name, (row_name, month_value, cum_value, cum_yoy) in matched.items():
+                records.append(
+                    {
+                        "month": month,
+                        "commodity_cn": cn_name,
+                        "commodity_en": row_name,
+                        "export_month_amount_yi": month_value,
+                        "export_cum_amount_yi": cum_value,
+                        "export_cum_yoy_pct": cum_yoy,
+                        "source_url": item["source_url"],
+                        "fetched_at": fetched_at,
+                    }
+                )
+    if not records:
+        raise CustomsError("没有任何文件成功解析出可用商品数据；部分快报须显式加 --allow-partial。")
+
+    print(f"共 {len(records)} 条记录、{len(months)} 期：{months[0]} ~ {months[-1]}")
+    target = Path(path or DEFAULT_CUSTOMS_PATH)
+    existing = load_customs(target)
+    if complete_months:
+        existing = existing[~existing["month"].astype(str).isin(complete_months)].copy()
+        print(f"完整月报整月替换：{', '.join(sorted(complete_months))}")
+    merged = merge_customs(existing, pd.DataFrame(records))
+    if apply:
+        backup = target.with_suffix(".csv.bak")
+        if target.exists():
+            shutil.copy2(target, backup)
+        save_customs(merged, target)
+        print(f"已写入：{len(existing)} 行保留记录 + {len(records)} 条导入记录 → {len(merged)} 行")
+        if backup.exists():
+            print(f"原数据备份于 {backup}")
+    else:
+        print("dry-run 完成；确认各期数值无误后加 --apply 写入。")
+    return merged
+
+
 def import_dir(
-    directory: Path,
+    directory: str | Path,
     apply: bool,
     path: str | Path | None = None,
     allow_partial: bool = False,
-) -> None:
-    files = sorted(directory.glob("*.htm*")) + sorted(directory.glob("*.xls*")) if directory.exists() else []
+) -> pd.DataFrame:
+    source_dir = Path(directory)
+    files = sorted(source_dir.glob("*.htm*")) + sorted(source_dir.glob("*.xls*")) if source_dir.exists() else []
     if not files:
-        raise CustomsError(f"目录 {directory} 中没有 HTML/XLS 文件。请先把各期文章页或 XLS 表放入该目录。")
+        raise CustomsError(f"目录 {source_dir} 中没有 HTML/XLS 文件。请先把各期文章页或 XLS 表放入该目录。")
+    return _import_sources([(file, "") for file in files], apply, path, allow_partial)
 
-    fetched_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    records: list[dict[str, object]] = []
-    skipped: list[str] = []
-    for file in files:
-        month = month_from_file(file)
-        if not month:
-            skipped.append(f"{file.name}（无法识别月份）")
-            continue
-        if file.suffix.lower() in {".xls", ".xlsx"}:
-            matched = parse_cn_xls(file)
-        else:
-            matched = parse_cn_table(file.read_text(encoding="utf-8", errors="ignore"))
-        missing = [cn for cn, _ in CUSTOMS_EXPORT_ITEMS if cn not in matched]
-        if not matched:
-            skipped.append(f"{file.name}（{month}，未匹配到任何商品）")
-            continue
-        if len(matched) < len(CUSTOMS_EXPORT_ITEMS) and not allow_partial:
-            skipped.append(f"{file.name}（{month}，缺 {len(missing)} 项：{'/'.join(missing)}）")
-            continue
-        label = "PARTIAL" if missing else "OK"
-        details = []
-        if label == "PARTIAL":
-            details.append(f"导入 {len(matched)}/{len(CUSTOMS_EXPORT_ITEMS)} 项，缺：{'/'.join(missing)}")
-        for name in ("稀土", "汽车"):
-            if name in matched:
-                _, month_value, cum_value, cum_yoy = matched[name]
-                details.append(f"{name}={month_value:.1f}/{cum_value:.1f}/{cum_yoy:.1f}")
-        print(f"{month} [{file.name}] {label}" + (f"，{'；'.join(details)}" if details else ""))
-        for cn_name, (row_name, month_value, cum_value, cum_yoy) in matched.items():
-            records.append(
-                {
-                    "month": month,
-                    "commodity_cn": cn_name,
-                    "commodity_en": row_name,
-                    "export_month_amount_yi": month_value,
-                    "export_cum_amount_yi": cum_value,
-                    "export_cum_yoy_pct": cum_yoy,
-                    "source_url": "",
-                    "fetched_at": fetched_at,
-                }
-            )
-    for item in skipped:
-        print("跳过：", item)
-    if not records:
-        raise CustomsError("没有任何文件成功解析出可用商品数据。")
 
-    months = sorted({str(r["month"]) for r in records})
-    print(f"共 {len(records)} 条记录、{len(months)} 期：{months[0]} ~ {months[-1]}")
-    if apply:
-        frame = load_customs(path or DEFAULT_CUSTOMS_PATH)
-        target = Path(path or DEFAULT_CUSTOMS_PATH)
-        shutil.copy2(target, target.with_suffix(".csv.bak"))
-        merged = merge_customs(frame, pd.DataFrame(records))
-        save_customs(merged, path or DEFAULT_CUSTOMS_PATH)
-        print(f"已写入：{len(frame)} 行（{frame['month'].min()}~{frame['month'].max()}）→ {len(merged)} 行"
-              f"（{merged['month'].min()}~{merged['month'].max()}）")
-        print(f"原数据备份于 {target.with_suffix('.csv.bak')}")
-    else:
-        print("dry-run 完成；确认各期数值无误后加 --apply 写入。")
+def import_urls(
+    urls: list[str],
+    apply: bool,
+    path: str | Path | None = None,
+    allow_partial: bool = False,
+    *,
+    directory: str | Path = BACKFILL_DIR,
+    session: requests.Session | None = None,
+) -> pd.DataFrame:
+    """下载一组海关附件后统一导入；真实附件地址写入 source_url。"""
+    if not urls:
+        raise CustomsError("至少提供一个海关附件 URL")
+    sources = []
+    for url in urls:
+        direct_url = resolve_customs_xls_url(url)
+        file = download_customs_xls(direct_url, directory, session=session)
+        sources.append((file, direct_url))
+    return _import_sources(sources, apply, path, allow_partial)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dir", default=str(BACKFILL_DIR), help="HTML 文件目录")
+    parser.add_argument("--dir", default=str(BACKFILL_DIR), help="HTML/XLS 目录，也是 URL 附件归档目录")
+    parser.add_argument("--url", action="append", default=[], help="海关 XLS 直链或 Office viewer 链接；可重复")
     parser.add_argument("--apply", action="store_true", help="实际写入（默认 dry-run 只预览）")
     parser.add_argument("--path", default=None, help="自定义 CSV 路径")
     parser.add_argument(
         "--allow-partial",
         action="store_true",
-        help="允许只导入文件中匹配到的商品；未匹配项保留缺失",
+        help="显式允许部分快报按商品合并；同批完整月报仍优先并整月替换",
     )
     args = parser.parse_args()
-    import_dir(Path(args.dir), args.apply, args.path, args.allow_partial)
+    if args.url:
+        import_urls(
+            args.url,
+            args.apply,
+            args.path,
+            args.allow_partial,
+            directory=args.dir,
+        )
+    else:
+        import_dir(Path(args.dir), args.apply, args.path, args.allow_partial)
 
 
 if __name__ == "__main__":

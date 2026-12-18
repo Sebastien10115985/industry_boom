@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import re
 import shutil
 from datetime import date, timedelta
@@ -267,6 +268,35 @@ def monthly_cache_status(
     if current < expected:
         return True, f"本地截至 {current}，应至少至 {expected}"
     return False, f"本地截至 {current}"
+
+
+def customs_cache_status(
+    frame: pd.DataFrame | None, *, release_day: int = 18, today: date | None = None
+) -> tuple[bool, str]:
+    """海关缓存须同时满足最新月份和该月全部跟踪商品数值有效。"""
+    from customs_provider import CUSTOMS_EXPORT_ITEMS
+
+    latest = frame["month"].max() if frame is not None and not frame.empty else None
+    stale, detail = monthly_cache_status(latest, release_day=release_day, today=today)
+    if stale:
+        return stale, detail
+    current = _latest_month_text(latest)
+    rows = frame[frame["month"].map(_latest_month_text) == current]
+    required = {name for name, _ in CUSTOMS_EXPORT_ITEMS}
+    value_columns = ("export_month_amount_yi", "export_cum_amount_yi", "export_cum_yoy_pct")
+    covered: set[str] = set()
+    for row in rows.to_dict("records"):
+        name = str(row.get("commodity_cn", ""))
+        try:
+            valid = all(math.isfinite(float(row.get(column))) for column in value_columns)
+        except (TypeError, ValueError):
+            valid = False
+        if name in required and valid:
+            covered.add(name)
+    total = len(required)
+    if len(covered) < total:
+        return True, f"{detail}，但 {current} 仅 {len(covered)}/{total} 项有效商品，完整月报待补更"
+    return False, f"{detail}，{current} 有效商品 {len(covered)}/{total}"
 
 
 def refresh_stale_sources(

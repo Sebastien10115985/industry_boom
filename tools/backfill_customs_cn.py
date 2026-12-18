@@ -18,7 +18,7 @@
 安全设计：
   - 写入前自动备份 data/prosperity/customs_monthly.csv；
   - 通过 merge_customs 合并（同月同商品新数据优先，已有数据不丢失）；
-  - 每期解析出不足 12 项时跳过并记录，避免脏数据入库。
+  - 每期未覆盖 CUSTOMS_EXPORT_ITEMS 当前全部商品时跳过并记录，避免脏数据入库。
 """
 
 from __future__ import annotations

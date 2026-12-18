@@ -72,6 +72,15 @@ python online_cli.py industry rank --industry 数字芯片设计 --as-of 2026-11
 python daily_refresh.py --force
 ```
 
+海关中文月报可用附件 URL 自动下载并导入，`--url` 支持海关 `attachDir` 的 XLS/XLSX 直链，也支持 Office viewer 链接中的 `src` 参数；重复传入可批量处理。先 dry-run，确认后再写库：
+
+```powershell
+python tools/import_customs_html_dir.py --url "海关附件直链或Office viewer链接"
+python tools/import_customs_html_dir.py --url "海关附件直链或Office viewer链接" --apply
+```
+
+下载文件归档到 `data/customs_html_backfill/`，写库前自动备份 CSV。完整月报覆盖同月全部旧记录；8 号左右只有部分商品的快报须显式加 `--allow-partial --apply`，后续完整月报会补齐并替换它。月份只从工作表标题识别，不按随机附件 ID 猜测。提供 URL 后无需人工下载；从文章页自动发现附件仍可能受网站 Cookie/瑞数限制。
+
 页面操作：管理员登录后，侧栏点击「输出公众号内容」，按当天日期生成 Markdown、PNG 与自包含 HTML。
 
 ## 链接入口

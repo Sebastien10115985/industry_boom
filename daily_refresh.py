@@ -57,7 +57,12 @@ from liquidity_sources import (  # noqa: E402
 from nbs_provider import load_history, update_history  # noqa: E402
 from ranking import prepare_growth_metrics, score_snapshot, select_snapshot  # noqa: E402
 from regime_provider import compute_or_cached_report, load_cached_report  # noqa: E402
-from wechat_export import daily_cache_status, monthly_cache_status, refresh_stale_sources  # noqa: E402
+from wechat_export import (  # noqa: E402
+    customs_cache_status,
+    daily_cache_status,
+    monthly_cache_status,
+    refresh_stale_sources,
+)
 
 STATUS_PATH = PROJECT_DIR / "data" / "daily_refresh_status.json"
 WEBHOOK_CONFIG_PATH = PROJECT_DIR / "data" / "notify_webhooks.json"
@@ -749,9 +754,7 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
         return monthly_cache_status(latest, release_day=15, today=today)
 
     def customs_check() -> tuple[bool, str]:
-        frame = load_customs()
-        latest = frame["month"].max() if not frame.empty else None
-        return monthly_cache_status(latest, release_day=18, today=today)
+        return customs_cache_status(load_customs(), release_day=18, today=today)
 
     def liquidity_check() -> tuple[bool, str]:
         stale_notes: list[str] = []
