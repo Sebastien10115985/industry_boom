@@ -182,15 +182,31 @@ def fetch_ppi_yoy() -> pd.DataFrame:
 
 
 NBS_INDEX_PAGES = 8  # 「最新发布」逐页回溯（季度产能利用率发布常在第 2 页）；历史随每日刷新累积
+NBS_CAPACITY_HISTORY_PAGES = 70  # 一次性回填 2022 年以来产能利用率所需的最大翻页范围
+# 2024 年部分季度发布在「最新发布」之外的栏目，历史回填时补充这些官方原文链接
+CAPACITY_UTILIZATION_HISTORY_URLS = (
+    "https://www.stats.gov.cn/sj/zxfb/202407/t20240715_1955616.html",
+    "https://www.stats.gov.cn/zwfwck/sjfb/202410/t20241018_1957036.html",
+    "https://www.stats.gov.cn/xxgk/sjfb/zxfb2020/202501/t20250117_1958324.html",
+)
+# 官方发布页给出的 2024 年 Q2/Q3/Q4 当季值；原文访问受限时用于历史回填兜底
+CAPACITY_UTILIZATION_HISTORY_VALUES = {
+    CAPACITY_UTILIZATION_HISTORY_URLS[0]: ("2024-06-30", 74.9),
+    CAPACITY_UTILIZATION_HISTORY_URLS[1]: ("2024-09-30", 75.1),
+    CAPACITY_UTILIZATION_HISTORY_URLS[2]: ("2024-12-31", 76.2),
+}
 
 
-def _nbs_release_links(keyword: str, limit: int = 6) -> list[str]:
+def _nbs_release_links(
+    keyword: str, limit: int | None = 6, pages: int | None = None
+) -> list[str]:
     """从国家统计局「最新发布」栏目按标题关键字发现文章链接（绝对路径）。
 
     逐页扫描 index.html / index_1.html ...，季度类发布（如产能利用率）常在后续页。
+    ``limit=None`` 表示不限制条数，供历史回填使用。
     """
     links: list[str] = []
-    for page in range(NBS_INDEX_PAGES):
+    for page in range(pages or NBS_INDEX_PAGES):
         suffix = "index.html" if page == 0 else f"index_{page}.html"
         listing = urljoin(NBS_RECENT_RELEASES_URL, suffix)
         try:
@@ -205,7 +221,7 @@ def _nbs_release_links(keyword: str, limit: int = 6) -> list[str]:
                 url = urljoin(listing, unescape(match.group(1)))
                 if url not in links:
                     links.append(url)
-                if len(links) >= limit:
+                if limit is not None and len(links) >= limit:
                     return links
     return links
 
@@ -346,11 +362,23 @@ def _parse_pmi_ex_factory_from_html(html: str, url: str) -> pd.DataFrame:
     return pd.DataFrame(records, columns=["date", "value", "source_url"]).drop_duplicates("date")
 
 
-def fetch_capacity_utilization() -> pd.DataFrame:
-    """工业产能利用率（%）：季度发布页「工业」总体行当季值。"""
+def fetch_capacity_utilization(full_history: bool = False) -> pd.DataFrame:
+    """工业产能利用率（%）：季度发布页「工业」总体行当季值。
+
+    默认只扫最新发布页；``full_history=True`` 时扩展翻页并保留 2022 年以来全部季度。
+    """
     url = DEFLATION_SOURCES["capacity_utilization"]["url"]
     records: list[dict] = []
-    for article in _nbs_release_links("产能利用率"):
+    links = _nbs_release_links(
+        "产能利用率",
+        limit=None if full_history else 6,
+        pages=NBS_CAPACITY_HISTORY_PAGES if full_history else NBS_INDEX_PAGES,
+    )
+    if full_history:
+        links.extend(
+            url for url in CAPACITY_UTILIZATION_HISTORY_URLS if url not in links
+        )
+    for article in links:
         match = re.search(r"(20\d{2})年(一|二|三|四)季度", article) or re.search(
             r"(20\d{2})年(一|二|三|四)季度", _request_text(article)[:2000]
         )
@@ -365,9 +393,11 @@ def fetch_capacity_utilization() -> pd.DataFrame:
                 quarter = (year, (m - 1) // 3 + 1)
         if not quarter:
             continue
+        if full_history and quarter[0] < 2022:
+            continue
         value = None
         for row in _table_rows(article):
-            if row and row[0].strip().rstrip("：:") == "工业":
+            if row and row[0].strip().rstrip("：:") in {"工业", "规模以上工业"}:
                 for cell in row[1:]:
                     candidate = pd.to_numeric(cell, errors="coerce")
                     if not pd.isna(candidate) and 0 < candidate < 100:
@@ -385,6 +415,15 @@ def fetch_capacity_utilization() -> pd.DataFrame:
                 "source_url": article,
             }
         )
+    if full_history:
+        present = {
+            pd.Timestamp(record["date"]).strftime("%Y-%m-%d") for record in records
+        }
+        for article, (day, value) in CAPACITY_UTILIZATION_HISTORY_VALUES.items():
+            if day not in present:
+                records.append(
+                    {"date": pd.Timestamp(day), "value": value, "source_url": article}
+                )
     frame = pd.DataFrame(records, columns=["date", "value", "source_url"]).drop_duplicates("date")
     return frame.sort_values("date").reset_index(drop=True)
 

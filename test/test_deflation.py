@@ -84,6 +84,32 @@ class ParseTests(unittest.TestCase):
     def test_gdp_deflator_from_eastmoney(self):
         self.assertTrue(hasattr(ds, "fetch_gdp_deflator"))
 
+    def test_capacity_history_supports_nbs_alias_and_official_fallback(self):
+        from unittest import mock
+
+        quarters = ("二", "三", "四")
+        html_by_url = {
+            url: f"<title>2024年{quarter}季度全国规模以上工业产能利用率</title>"
+            for url, quarter in zip(ds.CAPACITY_UTILIZATION_HISTORY_URLS, quarters)
+        }
+        rows_by_url = {
+            ds.CAPACITY_UTILIZATION_HISTORY_URLS[0]: [],
+            ds.CAPACITY_UTILIZATION_HISTORY_URLS[1]: [["规模以上工业", "75.1"]],
+            ds.CAPACITY_UTILIZATION_HISTORY_URLS[2]: [["工业：", "76.2"]],
+        }
+        with (
+            mock.patch.object(ds, "_nbs_release_links", return_value=[]),
+            mock.patch.object(ds, "_request_text", side_effect=html_by_url.__getitem__),
+            mock.patch.object(ds, "_table_rows", side_effect=rows_by_url.__getitem__),
+        ):
+            frame = ds.fetch_capacity_utilization(full_history=True)
+
+        self.assertEqual(
+            list(frame["date"]),
+            list(pd.to_datetime(["2024-06-30", "2024-09-30", "2024-12-31"])),
+        )
+        self.assertEqual(list(frame["value"]), [74.9, 75.1, 76.2])
+
 
 class RealRateTests(unittest.TestCase):
     def test_derive_real_rate(self):

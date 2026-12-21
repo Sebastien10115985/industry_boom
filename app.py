@@ -1036,12 +1036,12 @@ DEFLATION_RAW_NOTES: dict[str, str] = {
     "cpi_yoy": "单位 %。CPI 当月同比，东方财富转载的国家统计局月度数据。",
     "ppi_yoy": "单位 %。PPI 当月同比，东方财富转载的国家统计局月度数据。",
     "core_cpi_yoy": "单位 %。核心 CPI 当月同比（不含食品和能源），来自国家统计局 CPI 发布表。",
-    "gdp_deflator": "单位 %。GDP 平减指数同比，以名义增速减实际增速派生。",
+    "gdp_deflator": "蓝色柱为 GDP 平减指数（链式定基，首期=100，左轴），红色曲线为 GDP 平减指数同比（%，右轴），同比以名义增速减实际增速派生。",
     "m1_yoy": "单位 %。M1 同比增速，来自央行货币供应量统计。",
     "capacity_utilization": "单位 %。全国规模以上工业产能利用率，季度发布。",
     "urban_unemployment_rate": "单位 %。全国城镇调查失业率，月度发布。",
     "pmi_ex_factory_price": "指数点。PMI 出厂价格指数，来自国家统计局采购经理指数表2。",
-    "bond_30y": "单位 %。三十年期国债收益率，原始缓存为日度，指数取每周最后交易日。",
+    "bond_30y": "单位 %。三十年期国债收益率，原始缓存为日度，指数取每周最后交易日；红色横线为 1.8% 参考线。",
     "real_rate": "单位 %。实际利率 = 十年期国债收益率 − CPI 当月同比，按月派生。",
 }
 
@@ -1073,7 +1073,7 @@ METRIC_CHART_NOTES: dict[str, str] = {
     ),
     "bond_10y": (
         "单位 %。中债十年期国债到期收益率，反映长端无风险利率水平，"
-        "参与信用货币长期利率与增速指数合成。越高越紧。"
+        "红色横线为 1.5% 参考线；参与信用货币长期利率与增速指数合成。越高越紧。"
     ),
     "margin_balance": (
         "蓝色柱为两融余额（万亿元，左轴），红色曲线为两融余额同比（%，右轴）。"
@@ -3144,6 +3144,19 @@ def _attach_group_share(
     return frame
 
 
+def _add_yield_reference_line(chart: alt.Chart, value: float, label: str) -> alt.Chart:
+    """给收益率曲线叠加一条红色水平参考线。"""
+    rule = (
+        alt.Chart(pd.DataFrame({"value": [value]}))
+        .mark_rule(color="#dc2626", strokeWidth=2)
+        .encode(
+            y=alt.Y("value:Q"),
+            tooltip=[alt.Tooltip("value:Q", title=label, format=".2f")],
+        )
+    )
+    return chart + rule
+
+
 def render_liquidity_block(
     series: pd.Series,
     *,
@@ -3720,6 +3733,8 @@ with liquidity_tab:
                     metric_chart = chart_base.mark_line(color="#2563eb").properties(
                         height=520, width="container"
                     )
+                if metric_id == "bond_10y":
+                    metric_chart = _add_yield_reference_line(metric_chart, 1.5, "1.5%")
                 liquidity_raw_charts.append((METRIC_LABELS[metric_id], metric_chart))
                 st.altair_chart(metric_chart, width="stretch")
                 st.caption(METRIC_CHART_NOTES[metric_id])
@@ -3778,50 +3793,67 @@ with liquidity_tab:
                 if raw_series is None or raw_series.empty:
                     st.info("本地暂无该指标缓存，点上方「从公开数据源更新流动性数据」即可补齐。")
                     continue
-                display_series = prepare_metric_display_series(metric_id, raw_series)
-                raw_frame = display_series.rename("数值").reset_index()
-                raw_frame.columns = ["date", "数值"]
-                monthly_axis = metric_id != "bond_30y"
-                x_axis = (
-                    alt.Axis(
-                        format="%Y-%m",
-                        title="月份",
-                        labelAngle=-30,
-                        labelFontSize=11,
-                        titleFontSize=12,
-                        tickCount=8,
+                display_series = prepare_metric_display_series(metric_id, raw_series).dropna()
+                if display_series.empty:
+                    st.info("该指标暂无数值，点上方按钮联网更新即可补齐。")
+                    continue
+                if metric_id == "gdp_deflator":
+                    deflator_index = (1 + display_series / 100).cumprod()
+                    deflator_index = deflator_index / deflator_index.iloc[0] * 100
+                    metric_chart = build_liquidity_balance_yoy_chart(
+                        deflator_index,
+                        display_series,
+                        balance_name="GDP 平减指数（链式定基）",
+                        yoy_name="GDP 平减指数同比",
+                        balance_unit="点",
+                        monthly=True,
                     )
-                    if monthly_axis
-                    else alt.Axis(
-                        title="日期",
-                        labelAngle=-30,
-                        labelFontSize=11,
-                        titleFontSize=12,
-                        tickCount=8,
+                else:
+                    raw_frame = display_series.rename("数值").reset_index()
+                    raw_frame.columns = ["date", "数值"]
+                    monthly_axis = metric_id != "bond_30y"
+                    x_axis = (
+                        alt.Axis(
+                            format="%Y-%m",
+                            title="月份",
+                            labelAngle=-30,
+                            labelFontSize=11,
+                            titleFontSize=12,
+                            tickCount=8,
+                        )
+                        if monthly_axis
+                        else alt.Axis(
+                            title="日期",
+                            labelAngle=-30,
+                            labelFontSize=11,
+                            titleFontSize=12,
+                            tickCount=8,
+                        )
                     )
-                )
-                date_tooltip = (
-                    alt.Tooltip("date:T", title="月份", format="%Y-%m")
-                    if monthly_axis
-                    else alt.Tooltip("date:T", title="日期")
-                )
-                metric_chart = (
-                    alt.Chart(raw_frame)
-                    .encode(
-                        x=alt.X("date:T", axis=x_axis),
-                        y=alt.Y(
-                            "数值:Q",
-                            title=label,
-                            axis=alt.Axis(labelFontSize=11, titleFontSize=12, tickCount=6),
-                        ),
-                        tooltip=[
-                            date_tooltip,
-                            alt.Tooltip("数值:Q", title=label, format=".2f"),
-                        ],
+                    date_tooltip = (
+                        alt.Tooltip("date:T", title="月份", format="%Y-%m")
+                        if monthly_axis
+                        else alt.Tooltip("date:T", title="日期")
                     )
-                    .mark_line(color="#2563eb")
-                    .properties(height=520, width="container")
-                )
+                    metric_chart = (
+                        alt.Chart(raw_frame)
+                        .encode(
+                            x=alt.X("date:T", axis=x_axis),
+                            y=alt.Y(
+                                "数值:Q",
+                                title=label,
+                                axis=alt.Axis(labelFontSize=11, titleFontSize=12, tickCount=6),
+                            ),
+                            tooltip=[
+                                date_tooltip,
+                                alt.Tooltip("数值:Q", title=label, format=".2f"),
+                            ],
+                        )
+                        .mark_line(color="#2563eb")
+                        .properties(height=520, width="container")
+                    )
+                if metric_id == "bond_30y":
+                    metric_chart = _add_yield_reference_line(metric_chart, 1.8, "1.8%")
                 deflation_raw_charts.append((label, metric_chart))
                 st.altair_chart(metric_chart, width="stretch")
                 spec = DEFLATION_SOURCES[metric_id]
