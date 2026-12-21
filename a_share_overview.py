@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: Apache-2.0
+# You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0
+# Copyright 2026 孔维刚(Kong Weigang, Sebastien)
+# 软件名称：行业景气度、出口商品和货币流动性分析系统V1.0
+"""A股沪深两市总换手率（交易所官方概况 + 本地缓存）。
+
+换手率 = 当日沪深两市总成交额 ÷ A股总市值。
+沪市取自上交所每日成交概况（成交金额、市价总值），深市取自深交所每日概况
+（成交金额、总市值），均为交易所官网数据，不使用第三方行情快照。
+
+缓存文件：``data/a_share_turnover.csv``，列 ``date / amount_yi / market_cap_yi /
+turnover_rate / retrieved_at``；每次更新覆盖为最新一个交易日快照。
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+import pandas as pd
+
+DEFAULT_CACHE_PATH = Path(__file__).resolve().parent / "data" / "a_share_turnover.csv"
+COLUMNS = ["date", "amount_yi", "market_cap_yi", "turnover_rate", "retrieved_at"]
+
+
+class AShareOverviewError(RuntimeError):
+    """A股换手率取数失败。"""
+
+
+def fetch_a_share_turnover() -> pd.DataFrame:
+    """抓取沪深两市当日总成交额与总市值，返回单行 DataFrame。"""
+    try:
+        import akshare as ak
+    except ImportError as exc:  # pragma: no cover - 依赖缺失时由调用方提示
+        raise AShareOverviewError("缺少 akshare，请先安装 requirements.txt") from exc
+
+    # 沪市：成交金额、市价总值（亿元）
+    sse = ak.stock_sse_deal_daily().set_index("单日情况")["股票"]
+    sh_amount = float(sse["成交金额"])
+    sh_cap = float(sse["市价总值"])
+
+    # 深市：证券类别为「股票」的合计行（成交金额、总市值单位元 → 亿元）
+    sz = ak.stock_szse_summary()
+    stock_rows = sz[sz["证券类别"] == "股票"]
+    if stock_rows.empty:
+        raise AShareOverviewError("深交所概况未返回「股票」合计行")
+    stock_row = stock_rows.iloc[0]
+    sz_amount = float(stock_row["成交金额"]) / 1e8
+    sz_cap = float(stock_row["总市值"]) / 1e8
+
+    amount = sh_amount + sz_amount
+    cap = sh_cap + sz_cap
+    if cap <= 0:
+        raise AShareOverviewError("A股总市值为 0，无法计算换手率")
+    rate = amount / cap * 100
+    today = date.today().isoformat()
+    return pd.DataFrame(
+        [
+            {
+                "date": today,
+                "amount_yi": round(amount, 2),
+                "market_cap_yi": round(cap, 2),
+                "turnover_rate": round(rate, 4),
+                "retrieved_at": today,
+            }
+        ],
+        columns=COLUMNS,
+    )
+
+
+def load_cached_turnover() -> pd.DataFrame:
+    """读本地缓存；无缓存返回空 DataFrame。"""
+    if not DEFAULT_CACHE_PATH.exists():
+        return pd.DataFrame(columns=COLUMNS)
+    frame = pd.read_csv(DEFAULT_CACHE_PATH, encoding="utf-8-sig")
+    for column in COLUMNS:
+        if column not in frame.columns:
+            frame[column] = pd.NA
+    frame["amount_yi"] = pd.to_numeric(frame["amount_yi"], errors="coerce")
+    frame["market_cap_yi"] = pd.to_numeric(frame["market_cap_yi"], errors="coerce")
+    frame["turnover_rate"] = pd.to_numeric(frame["turnover_rate"], errors="coerce")
+    return frame[COLUMNS].dropna(subset=["date"]).reset_index(drop=True)
+
+
+def save_turnover(frame: pd.DataFrame) -> None:
+    """写本地缓存（覆盖为最新一行快照）。"""
+    if frame.empty:
+        return
+    DEFAULT_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    frame[COLUMNS].to_csv(DEFAULT_CACHE_PATH, index=False, encoding="utf-8-sig")

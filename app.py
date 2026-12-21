@@ -110,6 +110,7 @@ from customs_provider import (
     update_customs_cn_first,
 )
 from cffex_provider import CffexError, load_if_daily, update_if_daily
+from a_share_overview import fetch_a_share_turnover, load_cached_turnover, save_turnover
 from macro_risk import (
     DEFAULT_RISK_VALUES,
     add_comment,
@@ -2705,6 +2706,32 @@ with watch_tab:
             ):
                 for item in recent_failures:
                     st.caption(item)
+
+    st.divider()
+    st.markdown("**A股总换手率**")
+    st.caption(
+        "口径：沪深两市当日总成交额 ÷ A股总市值。"
+        "沪市取上交所每日成交概况（成交金额、市价总值），深市取深交所每日概况（成交金额、总市值）。"
+    )
+    turnover_button_col, _ = st.columns([3, 2])
+    if turnover_button_col.button(
+        "更新A股总换手率", key="a_share_turnover_update", width="stretch", type="primary"
+    ):
+        try:
+            with st.spinner("正在从交易所概况接口取数…"):
+                save_turnover(fetch_a_share_turnover())
+            st.success("A股总换手率已更新。")
+        except Exception as exc:
+            st.error(f"A股总换手率更新失败：{exc}")
+    turnover = load_cached_turnover()
+    if turnover.empty:
+        st.info("暂无A股总换手率缓存，点击上方按钮更新。")
+    else:
+        latest = turnover.iloc[-1]
+        turnover_cols = st.columns(3)
+        turnover_cols[0].metric("换手率", f"{float(latest['turnover_rate']):.2f}%")
+        turnover_cols[1].metric("总成交额", f"{float(latest['amount_yi']):,.0f} 亿元")
+        turnover_cols[2].metric("A股总市值", f"{float(latest['market_cap_yi']):,.0f} 亿元")
 
 with prosperity_tab:
     st.caption(
