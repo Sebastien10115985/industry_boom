@@ -3145,16 +3145,22 @@ def _attach_group_share(
 
 
 def _add_yield_reference_line(chart: alt.Chart, value: float, label: str) -> alt.Chart:
-    """给收益率曲线叠加一条红色水平参考线。"""
+    """给收益率曲线叠加一条红色水平参考线，并在左端标注数值。"""
+    reference = pd.DataFrame({"value": [value]})
     rule = (
-        alt.Chart(pd.DataFrame({"value": [value]}))
+        alt.Chart(reference)
         .mark_rule(color="#dc2626", strokeWidth=1)
         .encode(
             y=alt.Y("value:Q"),
             tooltip=[alt.Tooltip("value:Q", title=label, format=".2f")],
         )
     )
-    return chart + rule
+    label_mark = (
+        alt.Chart(reference.assign(text=[label]))
+        .mark_text(align="left", dx=6, dy=-5, color="#dc2626", fontSize=12, fontWeight=600)
+        .encode(x=alt.value(0), y=alt.Y("value:Q"), text="text:N")
+    )
+    return chart + rule + label_mark
 
 
 def _build_cpi_comparison_chart(cpi: pd.Series, core_cpi: pd.Series) -> alt.Chart:

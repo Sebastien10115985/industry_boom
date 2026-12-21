@@ -38,6 +38,7 @@ class DeflationConfigTests(unittest.TestCase):
         self.assertEqual(specs["urban_unemployment_rate"]["direction"], 1)
         self.assertEqual(specs["real_rate"]["direction"], 1)
         self.assertEqual(specs["bond_30y"]["direction"], -1)
+        self.assertEqual(specs["m1_m2_gap"]["direction"], -1)
 
     def test_sources_registered(self):
         ds.register_sources()
@@ -305,6 +306,7 @@ class DeflationCacheAndLayoutTests(unittest.TestCase):
         self.assertIn("rolling(window=4, min_periods=4)", app_source)
         self.assertIn('if metric_id == "core_cpi_yoy":\n                    continue', app_source)
         self.assertIn('mark_rule(color="#dc2626", strokeWidth=1)', app_source)
+        self.assertIn('mark_text(align="left", dx=6, dy=-5, color="#dc2626"', app_source)
         export_block = app_source.split("raw_charts = globals().get", 1)[1]
         self.assertLess(
             export_block.index('"原始指标走势"'), export_block.index('"通缩指数"')

@@ -6,7 +6,7 @@
 
 方向约定：通缩 = 数值变大（与流动性指数相反）。
 - 物价类（PPI/CPI/核心 CPI/GDP 平减）同比越低越通缩，direction = -1；
-- 货币信用类 M1 同比、社融同比越低越通缩，direction = -1；M1-M2 剪刀差越负越通缩，direction = 1；
+- 货币信用类 M1 同比、社融同比越低越通缩，direction = -1；M1-M2 剪刀差越负越通缩，direction = -1；
 - 需求产能类失业率越高越通缩，direction = 1；产能利用率、PMI 出厂价格越低越通缩，direction = -1；
 - 利率类 10Y/30Y 国债收益率越低越通缩，direction = -1；实际利率越高越通缩，direction = 1。
 
@@ -53,7 +53,7 @@ DEFLATION_METRICS: dict[str, dict[str, object]] = {
     "core_cpi_yoy": {"label": "核心 CPI 当月同比", "frequency": "monthly", "direction": -1, "weight": 0.06, "group": "price"},
     "gdp_deflator": {"label": "GDP 平减指数同比", "frequency": "monthly", "direction": -1, "weight": 0.04, "group": "price"},
     "m1_yoy": {"label": "M1 同比增速", "frequency": "monthly", "direction": -1, "weight": 0.10, "group": "credit"},
-    "m1_m2_gap": {"label": "M1-M2 同比剪刀差", "frequency": "monthly", "direction": 1, "weight": 0.08, "group": "credit"},
+    "m1_m2_gap": {"label": "M1-M2 同比剪刀差", "frequency": "monthly", "direction": -1, "weight": 0.08, "group": "credit"},
     "social_financing_yoy": {"label": "社融存量同比", "frequency": "monthly", "direction": -1, "weight": 0.07, "group": "credit"},
     "capacity_utilization": {"label": "工业产能利用率", "frequency": "monthly", "direction": -1, "weight": 0.08, "group": "demand"},
     "urban_unemployment_rate": {"label": "城镇调查失业率", "frequency": "monthly", "direction": 1, "weight": 0.07, "group": "demand"},
