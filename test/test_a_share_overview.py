@@ -123,6 +123,23 @@ class AShareOverviewTests(unittest.TestCase):
             self.assertEqual(len(loaded), 1)
             self.assertAlmostEqual(float(loaded["turnover_rate"].iloc[0]), 1.6338)
 
+    def test_fetch_daily_amount_sums_both_markets(self):
+        def em(symbol):
+            if symbol == "sh000001":
+                return pd.DataFrame(
+                    {"date": ["2026-12-18", "2026-12-21"], "amount": [6.0e11, 6.16e11]}
+                )
+            return pd.DataFrame(
+                {"date": ["2026-12-18", "2026-12-21"], "amount": [5.0e11, 5.5e11]}
+            )
+
+        with mock.patch("akshare.stock_zh_index_daily_em", side_effect=em):
+            frame = ao.fetch_a_share_daily_amount(years=1)
+
+        self.assertEqual(list(frame["date"]), ["2026-12-18", "2026-12-21"])
+        self.assertAlmostEqual(float(frame["amount_yi"].iloc[0]), (6.0e11 + 5.0e11) / 1e8, places=2)
+        self.assertAlmostEqual(float(frame["amount_yi"].iloc[1]), (6.16e11 + 5.5e11) / 1e8, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

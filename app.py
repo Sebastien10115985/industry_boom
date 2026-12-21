@@ -111,10 +111,13 @@ from customs_provider import (
 )
 from cffex_provider import CffexError, load_if_daily, update_if_daily
 from a_share_overview import (
+    fetch_a_share_daily_amount,
     fetch_a_share_turnover,
     fetch_a_share_turnover_history,
+    load_cached_daily_amount,
     load_cached_turnover,
     load_cached_turnover_history,
+    save_daily_amount,
     save_turnover,
     save_turnover_history,
 )
@@ -2790,6 +2793,45 @@ with watch_tab:
             .encode(x=alt.value(0), y=alt.Y("value:Q"), text="text:N")
         )
         st.altair_chart(history_line + history_rule + history_label, width="stretch")
+
+    st.divider()
+    st.markdown("**A股每日成交额（近一年）**")
+    st.caption("沪深两市每日成交额之和（上证综指 + 深证综指，亿元）。")
+    daily_button_col, _ = st.columns([3, 2])
+    if daily_button_col.button(
+        "更新日成交额", key="a_share_daily_amount_update", width="stretch"
+    ):
+        try:
+            with st.spinner("正在抓取日成交额…"):
+                save_daily_amount(fetch_a_share_daily_amount())
+            st.success("日成交额已更新。")
+        except Exception as exc:
+            st.error(f"日成交额更新失败：{exc}")
+    daily = load_cached_daily_amount()
+    if daily.empty:
+        st.info("暂无日成交额缓存，点击上方按钮更新。")
+    else:
+        daily_frame = daily.copy()
+        daily_frame["date"] = pd.to_datetime(daily_frame["date"])
+        daily_frame["amount_yi"] = pd.to_numeric(daily_frame["amount_yi"])
+        daily_chart = (
+            alt.Chart(daily_frame)
+            .mark_line(color="#2563eb", strokeWidth=1.5)
+            .encode(
+                x=alt.X("date:T", title=None, axis=alt.Axis(labelAngle=-30, tickCount=8)),
+                y=alt.Y(
+                    "amount_yi:Q",
+                    title="成交额（亿元）",
+                    axis=alt.Axis(labelFontSize=11, titleFontSize=12, tickCount=6),
+                ),
+                tooltip=[
+                    alt.Tooltip("date:T", title="日期"),
+                    alt.Tooltip("amount_yi:Q", title="成交额（亿元）", format=",.0f"),
+                ],
+            )
+            .properties(height=360, width="container")
+        )
+        st.altair_chart(daily_chart, width="stretch")
 
 with prosperity_tab:
     st.caption(

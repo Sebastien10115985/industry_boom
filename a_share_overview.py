@@ -24,6 +24,8 @@ DEFAULT_CACHE_PATH = Path(__file__).resolve().parent / "data" / "a_share_turnove
 COLUMNS = ["date", "amount_yi", "market_cap_yi", "turnover_rate", "retrieved_at"]
 HISTORY_CACHE_PATH = Path(__file__).resolve().parent / "data" / "a_share_turnover_history.csv"
 HISTORY_COLUMNS = ["date", "turnover_rate", "monthly_amount_yi", "market_cap_yi"]
+DAILY_AMOUNT_CACHE_PATH = Path(__file__).resolve().parent / "data" / "a_share_daily_amount.csv"
+DAILY_AMOUNT_COLUMNS = ["date", "amount_yi"]
 
 
 class AShareOverviewError(RuntimeError):
@@ -166,3 +168,52 @@ def save_turnover_history(frame: pd.DataFrame) -> None:
         return
     HISTORY_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
     frame[HISTORY_COLUMNS].to_csv(HISTORY_CACHE_PATH, index=False, encoding="utf-8-sig")
+
+
+def fetch_a_share_daily_amount(years: int = 1) -> pd.DataFrame:
+    """抓取沪深两市每日成交额（上证综指 + 深证综指成交额之和，亿元）。
+
+    数据源为东方财富指数历史行情（``stock_zh_index_daily_em``），返回最近 ``years`` 年
+    的日频成交额序列。
+    """
+    try:
+        import akshare as ak
+    except ImportError as exc:  # pragma: no cover - 依赖缺失时由调用方提示
+        raise AShareOverviewError("缺少 akshare，请先安装 requirements.txt") from exc
+
+    sh = ak.stock_zh_index_daily_em(symbol="sh000001")
+    sz = ak.stock_zh_index_daily_em(symbol="sz399106")
+    sh = sh[["date", "amount"]].rename(columns={"amount": "sh_amount"})
+    sz = sz[["date", "amount"]].rename(columns={"amount": "sz_amount"})
+    merged = pd.merge(sh, sz, on="date", how="inner")
+    merged["date"] = pd.to_datetime(merged["date"])
+    merged["amount_yi"] = (
+        pd.to_numeric(merged["sh_amount"], errors="coerce")
+        + pd.to_numeric(merged["sz_amount"], errors="coerce")
+    ) / 1e8
+    cutoff = pd.Timestamp(date.today()) - pd.DateOffset(years=years)
+    merged = merged[merged["date"] >= cutoff]
+    result = merged[["date", "amount_yi"]].sort_values("date").reset_index(drop=True)
+    result["date"] = result["date"].dt.strftime("%Y-%m-%d")
+    result["amount_yi"] = result["amount_yi"].round(2)
+    return result
+
+
+def load_cached_daily_amount() -> pd.DataFrame:
+    """读日成交额缓存；无缓存返回空 DataFrame。"""
+    if not DAILY_AMOUNT_CACHE_PATH.exists():
+        return pd.DataFrame(columns=DAILY_AMOUNT_COLUMNS)
+    frame = pd.read_csv(DAILY_AMOUNT_CACHE_PATH, encoding="utf-8-sig")
+    for column in DAILY_AMOUNT_COLUMNS:
+        if column not in frame.columns:
+            frame[column] = pd.NA
+    frame["amount_yi"] = pd.to_numeric(frame["amount_yi"], errors="coerce")
+    return frame[DAILY_AMOUNT_COLUMNS].dropna(subset=["date"]).reset_index(drop=True)
+
+
+def save_daily_amount(frame: pd.DataFrame) -> None:
+    """写日成交额缓存。"""
+    if frame.empty:
+        return
+    DAILY_AMOUNT_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    frame[DAILY_AMOUNT_COLUMNS].to_csv(DAILY_AMOUNT_CACHE_PATH, index=False, encoding="utf-8-sig")
