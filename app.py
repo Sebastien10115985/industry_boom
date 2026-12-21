@@ -3687,6 +3687,16 @@ with liquidity_tab:
 
             st.divider()
             st.subheader("数据源留存")
+            st.caption(
+                "频率说明（原始指标统计频率，非抓取频率）："
+                "日频留存、周频使用——银行间存款7天回购利率DR007、十年期/三十年期国债收益率、两融余额；"
+                "原始缓存按交易日逐日留存，流动性指数取每周最后交易日。"
+                "月频——M1-M2同比剪刀差、M2余额、M2同比增速、社融存量及同比、PSL余额及净新增/净偿还、"
+                "CPI/PPI/核心CPI同比、M1同比、城镇调查失业率、PMI出厂价格指数，"
+                "及增值税/企业所得税/消费税/个人所得税/证券交易印花税/契税累计同比。"
+                "季频（季度）——全国规模以上工业产能利用率、GDP平减指数同比。"
+                "下表「频率」列按上述口径标注。"
+            )
             source_rows = []
             for metric_id, info in SOURCE_REGISTRY.items():
                 cached = load_cached_metric(metric_id)
