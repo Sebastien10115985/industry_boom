@@ -36,14 +36,14 @@ DEFLATION_GROUP_LABELS = {
     "price": "物价实测",
     "credit": "货币信用",
     "demand": "需求与产能",
-    "rates": "利率与预期",
+    "rates": "长期利率",
 }
 DEFLATION_INDEX_LABELS = {
     "deflation_index": "通缩指数",
     "price_index": "物价实测",
     "credit_index": "货币信用",
     "demand_index": "需求与产能",
-    "rates_index": "利率与预期",
+    "rates_index": "长期利率",
 }
 
 # 季频指标单独窗口：12 个季度（3 年）滚动、至少 6 个季度（1.5 年），

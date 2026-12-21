@@ -3842,7 +3842,7 @@ with liquidity_tab:
             st.divider()
             st.subheader("通缩指数")
             st.caption(
-                "通缩指数数值越大越通缩，按物价实测、货币信用、需求与产能、利率与预期四维加权合成；"
+                "通缩指数数值越大越通缩，按物价实测、货币信用、需求与产能、长期利率四维加权合成；"
                 "口径与流动性指数相反，请勿混读。指标同向化后按滚动窗口标准化，组内缺失按现有权重归一化。"
             )
             deflation_indices, deflation_components, deflation_notes = compute_deflation_indices(
@@ -5623,7 +5623,7 @@ def _export_wechat_content() -> dict[str, Any]:
             {
                 "kind": "text",
                 "content": (
-                    "通缩指数数值越大越通缩，按物价实测、货币信用、需求与产能、利率与预期四维加权合成，"
+                    "通缩指数数值越大越通缩，按物价实测、货币信用、需求与产能、长期利率四维加权合成，"
                     "口径与流动性指数相反。指标同向化后按滚动窗口标准化，组内缺失按现有权重归一化。"
                 ),
             }
