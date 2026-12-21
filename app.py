@@ -995,8 +995,8 @@ UNIT_CAPTION = (
     "缺失该指标的公司排在最后；点击表头也可临时改排序。"
 )
 
-# 流动性原始曲线的展示顺序：两融、M2、PSL 的余额与同比分别合并展示；
-# PSL 余额同比参与指数，PSL 余额与净投放仅作长期流动性原始观察
+# 流动性原始曲线的展示顺序：两融、M2、PSL、社融存量的余额与同比分别合并展示；
+# 社融存量同比不再单独出图；PSL 余额同比参与指数，PSL 余额与净投放仅作长期流动性原始观察
 METRIC_CHART_ORDER: tuple[str, ...] = (
     "dr007",
     "margin_balance",
@@ -1062,8 +1062,9 @@ METRIC_CHART_NOTES: dict[str, str] = {
         + PSL_TOOL_NOTE
     ),
     "social_financing_stock": (
-        "单位 万亿元。社会融资规模存量余额，衡量实体信用总量，"
-        "从央行《社会融资规模存量统计表》按月解析。越高越宽松。"
+        "蓝色柱为社会融资规模存量（万亿元，左轴），红色曲线为社融存量同比（%，右轴）。"
+        "存量衡量实体信用总量，从央行《社会融资规模存量统计表》按月解析；"
+        "同比直接取表中「增速」列并参与指数合成。两者越高越宽松。"
     ),
     "social_financing_yoy": (
         "单位 %。社融存量同比增速，直接取央行存量统计表中的「增速」列，"
@@ -3563,15 +3564,42 @@ with liquidity_tab:
             st.subheader("原始指标走势")
             st.caption(
                 "各指标的原始值走势（未同向化、未标准化），直接读取本地留存数据，离线可查看；"
-                "两融、M2 和 PSL 均为余额柱状图与同比曲线双轴叠加，PSL净新增/净偿还仅以柱状图展示，"
-                "其余指标为曲线；页面与公众号导出统一使用放大尺寸。"
+                "两融、M2、PSL 和社融存量均为余额柱状图与同比曲线双轴叠加，"
+                "PSL净新增/净偿还仅以柱状图展示，其余指标为曲线；"
+                "页面与公众号导出统一使用放大尺寸。"
                 "原始来源链接见下方「数据源留存」表。"
                 "两融余额同比、PSL余额同比分别由水平余额派生；"
                 "PSL余额与净投放仍仅作长期流动性原始观察，不参与指数合成。"
             )
             liquidity_raw_charts: list[tuple[str, alt.Chart]] = []
+            social_financing_combined = False
             for metric_id in METRIC_CHART_ORDER:
                 raw_series = liquidity_metrics.get(metric_id)
+                if metric_id == "social_financing_stock":
+                    yoy_series = liquidity_metrics.get("social_financing_yoy")
+                    if (
+                        raw_series is not None
+                        and not raw_series.empty
+                        and yoy_series is not None
+                        and not yoy_series.empty
+                    ):
+                        metric_chart = build_liquidity_balance_yoy_chart(
+                            raw_series,
+                            yoy_series,
+                            balance_name="社会融资规模存量",
+                            yoy_name="社融存量同比",
+                            balance_unit="万亿元",
+                            monthly=True,
+                        )
+                        chart_label = "社会融资规模存量与同比"
+                        st.markdown(f"**{chart_label}**")
+                        liquidity_raw_charts.append((chart_label, metric_chart))
+                        st.altair_chart(metric_chart, width="stretch")
+                        st.caption(METRIC_CHART_NOTES[metric_id])
+                        social_financing_combined = True
+                        continue
+                if metric_id == "social_financing_yoy" and social_financing_combined:
+                    continue
                 if metric_id == "margin_balance" and (
                     raw_series is not None and not raw_series.empty
                 ):

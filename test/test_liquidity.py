@@ -465,10 +465,15 @@ class MoneySupplyTests(unittest.TestCase):
         )[0]
         self.assertNotIn('"margin_balance_yoy"', order_block)
         self.assertNotIn('"psl_balance"', order_block)
-        self.assertEqual(raw_block.count("build_liquidity_balance_yoy_chart("), 3)
+        self.assertEqual(raw_block.count("build_liquidity_balance_yoy_chart("), 4)
         self.assertIn('chart_label = "两融余额与同比"', raw_block)
         self.assertIn('chart_label = "M2余额与同比增速"', raw_block)
         self.assertIn('chart_label = "PSL余额与同比"', raw_block)
+        self.assertIn('chart_label = "社会融资规模存量与同比"', raw_block)
+        self.assertIn(
+            'if metric_id == "social_financing_yoy" and social_financing_combined:',
+            raw_block,
+        )
         self.assertIn('balance_unit="亿元"', raw_block)
         self.assertIn("for label, chart in raw_charts", export_block)
         self.assertIn("prepare_chart(chart, width=900)", export_block)
