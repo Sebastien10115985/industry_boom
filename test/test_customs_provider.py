@@ -4,6 +4,7 @@
 # 软件名称：行业景气度、出口商品和货币流动性分析系统V1.0
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from urllib.parse import quote
 
@@ -23,12 +24,19 @@ from customs_provider import (
 )
 from tools.import_customs_html_dir import (
     _is_rmb_export_sheet,
+    customs_annual_url,
+    discover_customs_xls_url,
     download_customs_xls,
+    fetch_customs_html,
+    find_customs_article_attachments,
+    import_auto,
     import_dir,
     import_urls,
     month_from_file,
     parse_cn_table,
     parse_cn_xls,
+    parse_customs_annual_links,
+    resolve_auto_month,
     resolve_customs_xls_url,
 )
 
@@ -393,6 +401,275 @@ class CustomsUrlImportTests(unittest.TestCase):
                     self.assertEqual(float(previous.iloc[0]["export_month_amount_yi"]), 10.0)
                     outputs.append(merged.drop(columns=["fetched_at"]).reset_index(drop=True))
             pd.testing.assert_frame_equal(outputs[0], outputs[1])
+
+
+ANNUAL_HTML = """
+<html><body><table>
+<tr><td>2026年统计月报目录</td></tr>
+<tr>
+  <td>（5）2026年人民币出口主要商品量值表</td>
+  <td>
+    <a href="202609/t20260918.html">9月</a>
+    <a href='202610/t20261018.html'>10月</a>
+    <a href="http://www.customs.gov.cn/customs/attachDir/2026/12/2026121810041554183.xls">11月</a>
+  </td>
+</tr>
+<tr><td>（5）2026年美元出口主要商品量值表</td>
+  <td><a href="202611/usd.html">11月</a></td></tr>
+<tr><td>2026年进口主要商品量值表（人民币值）</td>
+  <td><a href="202611/import.html">11月</a></td></tr>
+<tr><td>（5）2026年出口主要商品量值表（贸易方式、人民币值）</td>
+  <td><a href="202611/trade.html">11月</a></td></tr>
+</table></body></html>
+"""
+
+ARTICLE_PAGE_HTML = """
+<html><body>
+<p>（5）2026年11月全国出口重点商品量值表（人民币值）</p>
+<a href="/customs/attachDir/2026/12/2026121810041554183.xls">下载数据</a>
+<a href="/customs/302249/other.html">其它资料</a>
+</body></html>
+"""
+
+
+class CustomsAnnualUrlTests(unittest.TestCase):
+    def test_url_uses_year_template(self):
+        url = customs_annual_url(2026)
+        self.assertTrue(url.startswith("http://www.customs.gov.cn/customs/"))
+        self.assertTrue(url.endswith("/2026/index.html"))
+
+    def test_invalid_year_raises(self):
+        for year in (1999, 2100):
+            with self.subTest(year=year), self.assertRaises(CustomsError):
+                customs_annual_url(year)
+
+
+class ResolveAutoMonthTests(unittest.TestCase):
+    def test_full_month(self):
+        self.assertEqual(resolve_auto_month(month="2026-11"), "2026-11")
+        self.assertEqual(resolve_auto_month(month="2026-1"), "2026-01")
+
+    def test_year_with_numeric_month(self):
+        self.assertEqual(resolve_auto_month(2026, 11), "2026-11")
+        self.assertEqual(resolve_auto_month(2026, "3"), "2026-03")
+        self.assertEqual(resolve_auto_month(2026, "12"), "2026-12")
+
+    def test_conflicting_year_raises(self):
+        with self.assertRaises(CustomsError):
+            resolve_auto_month(2025, "2026-11")
+
+    def test_year_without_month_raises(self):
+        with self.assertRaises(CustomsError):
+            resolve_auto_month(year=2026)
+
+    def test_bad_month_raises(self):
+        for value in ("13", "0", "2026-13", "not-a-month"):
+            with self.subTest(value=value), self.assertRaises(CustomsError):
+                resolve_auto_month(month=value)
+
+    def test_default_follows_18th_publish_rule(self):
+        self.assertEqual(resolve_auto_month(today=date(2026, 12, 17)), "2026-10")
+        self.assertEqual(resolve_auto_month(today=date(2026, 12, 18)), "2026-11")
+        self.assertEqual(resolve_auto_month(today=date(2026, 12, 25)), "2026-11")
+        self.assertEqual(resolve_auto_month(today=date(2026, 1, 17)), "2025-11")
+        self.assertEqual(resolve_auto_month(today=date(2026, 1, 18)), "2025-12")
+
+
+class ParseAnnualLinksTests(unittest.TestCase):
+    BASE_URL = customs_annual_url(2026)
+
+    def test_only_rmb_export_rows_are_collected(self):
+        links = parse_customs_annual_links(ANNUAL_HTML, 2026, self.BASE_URL)
+        self.assertEqual(
+            links,
+            {
+                "2026-09": "http://www.customs.gov.cn/customs/302249/zfxxgk/fdzdgknr/302274/302277/2026/202609/t20260918.html",
+                "2026-10": "http://www.customs.gov.cn/customs/302249/zfxxgk/fdzdgknr/302274/302277/2026/202610/t20261018.html",
+                "2026-11": "http://www.customs.gov.cn/customs/attachDir/2026/12/2026121810041554183.xls",
+            },
+        )
+
+    def test_mixed_currency_row_raises(self):
+        html = ANNUAL_HTML.replace(
+            "人民币出口主要商品量值表", "人民币/美元出口主要商品量值表", 1
+        )
+        with self.assertRaisesRegex(CustomsError, "人民币和美元"):
+            parse_customs_annual_links(html, 2026, self.BASE_URL)
+
+    def test_two_different_links_for_one_month_raises(self):
+        html = ANNUAL_HTML.replace(
+            'href="202609/t20260918.html">9月',
+            'href="202609/t20260918.html">9月</a><a href="202609/other.html">9月',
+            1,
+        )
+        with self.assertRaisesRegex(CustomsError, "多个不同链接"):
+            parse_customs_annual_links(html, 2026, self.BASE_URL)
+
+    def test_missing_target_row_raises(self):
+        with self.assertRaisesRegex(CustomsError, "未找到"):
+            parse_customs_annual_links("<html><body>empty</body></html>", 2026, self.BASE_URL)
+
+    def test_non_customs_article_link_raises(self):
+        html = ANNUAL_HTML.replace(
+            'href="202609/t20260918.html"', 'href="https://example.com/evil.html"', 1
+        )
+        with self.assertRaisesRegex(CustomsError, "非海关文章地址"):
+            parse_customs_annual_links(html, 2026, self.BASE_URL)
+
+
+class FetchAndAttachmentsTests(unittest.TestCase):
+    ANNUAL_URL = customs_annual_url(2026)
+    ARTICLE_URL = (
+        "http://www.customs.gov.cn/customs/302249/zfxxgk/fdzdgknr/"
+        "302274/302277/2026/202611/t20261118.html"
+    )
+    DIRECT = "http://www.customs.gov.cn/customs/attachDir/2026/12/2026121810041554183.xls"
+
+    def test_fetch_returns_body(self):
+        session = FakeSession({self.ANNUAL_URL: FakeResponse(ANNUAL_HTML.encode("utf-8"))})
+        self.assertIn("出口主要商品量值表", fetch_customs_html(self.ANNUAL_URL, session=session))
+
+    def test_fetch_rejects_http_error_and_waf(self):
+        session = FakeSession({self.ANNUAL_URL: FakeResponse(b"blocked", status_code=412)})
+        with self.assertRaisesRegex(CustomsError, "HTTP 412"):
+            fetch_customs_html(self.ANNUAL_URL, session=session)
+        session = FakeSession({self.ANNUAL_URL: FakeResponse(b"<html>$_ts=challenge</html>")})
+        with self.assertRaisesRegex(CustomsError, "WAF"):
+            fetch_customs_html(self.ANNUAL_URL, session=session)
+        session = FakeSession({self.ANNUAL_URL: FakeResponse(b"not html")})
+        with self.assertRaisesRegex(CustomsError, "不是有效 HTML"):
+            fetch_customs_html(self.ANNUAL_URL, session=session)
+
+    def test_fetch_decodes_gb18030(self):
+        body = '<html><body>出口主要商品量值表 人民币</body></html>'.encode("gb18030")
+        session = FakeSession({self.ANNUAL_URL: FakeResponse(body)})
+        self.assertIn("人民币", fetch_customs_html(self.ANNUAL_URL, session=session))
+
+    def test_article_attachments_ignore_other_resources_and_dedupe(self):
+        html = (
+            f'<a href="{self.DIRECT}">一</a>'
+            f'<a href="{self.DIRECT}">二</a>'
+            '<a href="/customs/302249/other.html">资料</a>'
+            '<script src="/static/app.js"></script>'
+        )
+        self.assertEqual(
+            find_customs_article_attachments(html, self.ARTICLE_URL), [self.DIRECT]
+        )
+
+    def test_office_viewer_attachment_is_decoded(self):
+        viewer = "https://view.officeapps.live.com/op/view.aspx?src=" + quote(self.DIRECT, safe="")
+        html = f'<iframe src="{viewer}"></iframe>'
+        self.assertEqual(find_customs_article_attachments(html, self.ARTICLE_URL), [self.DIRECT])
+
+
+class DiscoverCustomsXlsUrlTests(unittest.TestCase):
+    ANNUAL_URL = customs_annual_url(2026)
+    DIRECT = "http://www.customs.gov.cn/customs/attachDir/2026/12/2026121810041554183.xls"
+    ARTICLE_URL = (
+        "http://www.customs.gov.cn/customs/302249/zfxxgk/fdzdgknr/"
+        "302274/302277/2026/202611/t20261118.html"
+    )
+
+    def test_direct_xls_link_is_returned(self):
+        session = FakeSession({self.ANNUAL_URL: FakeResponse(ANNUAL_HTML.encode("utf-8"))})
+        self.assertEqual(discover_customs_xls_url("2026-11", session=session), self.DIRECT)
+
+    def test_article_link_yields_single_attachment(self):
+        annual = ANNUAL_HTML.replace(
+            f'href="{self.DIRECT}"', f'href="{self.ARTICLE_URL}"', 1
+        )
+        session = FakeSession(
+            {
+                self.ANNUAL_URL: FakeResponse(annual.encode("utf-8")),
+                self.ARTICLE_URL: FakeResponse(ARTICLE_PAGE_HTML.encode("utf-8")),
+            }
+        )
+        self.assertEqual(discover_customs_xls_url("2026-11", session=session), self.DIRECT)
+
+    def test_unpublished_month_raises(self):
+        session = FakeSession({self.ANNUAL_URL: FakeResponse(ANNUAL_HTML.encode("utf-8"))})
+        with self.assertRaisesRegex(CustomsError, "尚未发布"):
+            discover_customs_xls_url("2026-12", session=session)
+
+    def test_article_with_multiple_attachments_raises(self):
+        annual = ANNUAL_HTML.replace(
+            f'href="{self.DIRECT}"', f'href="{self.ARTICLE_URL}"', 1
+        )
+        article = ARTICLE_PAGE_HTML.replace(
+            "</body>",
+            '<a href="/customs/attachDir/2026/12/another.xls">另一个</a></body>',
+        )
+        session = FakeSession(
+            {
+                self.ANNUAL_URL: FakeResponse(annual.encode("utf-8")),
+                self.ARTICLE_URL: FakeResponse(article.encode("utf-8")),
+            }
+        )
+        with self.assertRaisesRegex(CustomsError, "只能包含一个"):
+            discover_customs_xls_url("2026-11", session=session)
+
+
+class ImportAutoTests(unittest.TestCase):
+    SHEET = "M119RMB（5）全国出口重点商品量值表"
+    ANNUAL_URL = customs_annual_url(2026)
+    DIRECT = "http://www.customs.gov.cn/customs/attachDir/2026/12/2026121810041554183.xlsx"
+
+    def _annual_html(self) -> str:
+        return ANNUAL_HTML.replace(
+            "2026121810041554183.xls", "2026121810041554183.xlsx", 1
+        )
+
+    def test_auto_discovers_downloads_and_imports(self):
+        names = [name for name, _ in CUSTOMS_EXPORT_ITEMS]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = root / "source.xlsx"
+            CustomsUrlImportTests._write_report(report, names, offset=100)
+            csv_path = root / "customs.csv"
+            session = FakeSession(
+                {
+                    self.ANNUAL_URL: FakeResponse(self._annual_html().encode("utf-8")),
+                    self.DIRECT: FakeResponse(report.read_bytes()),
+                }
+            )
+            merged = import_auto(
+                "2026-11",
+                True,
+                csv_path,
+                directory=root / "downloads",
+                session=session,
+            )
+            current = merged[merged["month"] == "2026-11"]
+            self.assertEqual(len(current), len(names))
+            self.assertEqual(set(current["source_url"]), {self.DIRECT})
+            self.assertTrue(csv_path.exists())
+
+    def test_wrong_attachment_month_is_rejected_without_writing(self):
+        names = [name for name, _ in CUSTOMS_EXPORT_ITEMS]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = root / "source.xlsx"
+            CustomsUrlImportTests._write_report(
+                report,
+                names,
+                title="（5）2026年10月全国出口重点商品量值表（人民币值）",
+            )
+            csv_path = root / "customs.csv"
+            session = FakeSession(
+                {
+                    self.ANNUAL_URL: FakeResponse(self._annual_html().encode("utf-8")),
+                    self.DIRECT: FakeResponse(report.read_bytes()),
+                }
+            )
+            with self.assertRaisesRegex(CustomsError, "不符"):
+                import_auto(
+                    "2026-11",
+                    True,
+                    csv_path,
+                    directory=root / "downloads",
+                    session=session,
+                )
+            self.assertFalse(csv_path.exists())
 
 
 if __name__ == "__main__":

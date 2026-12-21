@@ -12,10 +12,14 @@
   python tools/import_customs_html_dir.py --url "http://www.customs.gov.cn/customs/attachDir/....xls"
   python tools/import_customs_html_dir.py --url "..." --apply
 
+年度栏目自动发现（缺省按 18 日发布规则选择最新应发布月）：
+  python tools/import_customs_html_dir.py --auto --month 2026-11
+  python tools/import_customs_html_dir.py --auto --year 2026 --month 11 --apply
+
 8 号左右的快报若只有部分商品，须显式加 --allow-partial；18 号左右取得完整月报后，
 完整文件会替换同月全部旧记录，并优先于同批次的部分文件。月份只取工作表标题，
-不会根据随机附件 ID 猜测。自动发现文章附件仍可能需要有效 Cookie；提供附件 URL 后
-下载、校验、解析和合并均由本工具完成。
+不会根据随机附件 ID 猜测。自动发现会拒绝 HTTP 错误、重定向、空页和瑞数/WAF 挑战；
+如网站要求有效会话，可通过 CUSTOMS_COOKIE 和 CUSTOMS_USER_AGENT 环境变量提供。
 
 安全：默认 dry-run，写入前备份 customs_monthly.csv；完整标准为 CUSTOMS_EXPORT_ITEMS
      当前全部商品均有有效数值。附件只接受海关白名单地址并校验 XLS/XLSX 文件头。
@@ -24,13 +28,16 @@
 from __future__ import annotations
 
 import argparse
+import html
 import math
+import os
 import re
 import shutil
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlsplit, urlunsplit
+from urllib.parse import parse_qs, unquote, urljoin, urlsplit, urlunsplit
 
 import requests
 
@@ -55,7 +62,34 @@ from customs_provider import (
 BACKFILL_DIR = Path(__file__).resolve().parent.parent / "data" / "customs_html_backfill"
 CUSTOMS_HOSTS = {"customs.gov.cn", "www.customs.gov.cn"}
 OFFICE_VIEWER_HOST = "view.officeapps.live.com"
+CUSTOMS_ANNUAL_URL_TEMPLATE = (
+    "http://www.customs.gov.cn/customs/302249/zfxxgk/fdzdgknr/"
+    "302274/302277/{year}/index.html"
+)
+CUSTOMS_DEFAULT_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+)
 MAX_XLS_BYTES = 20 * 1024 * 1024
+MAX_HTML_BYTES = 5 * 1024 * 1024
+
+
+def _customs_headers(accept: str) -> dict[str, str]:
+    headers = {
+        "User-Agent": os.getenv("CUSTOMS_USER_AGENT", CUSTOMS_DEFAULT_USER_AGENT).strip(),
+        "Accept": accept,
+        "Referer": "http://www.customs.gov.cn/",
+    }
+    cookie = os.getenv("CUSTOMS_COOKIE", "").strip()
+    if cookie:
+        headers["Cookie"] = cookie
+    return headers
+
+
+def customs_annual_url(year: int) -> str:
+    if not 2000 <= int(year) <= 2099:
+        raise CustomsError(f"海关年度无效：{year}")
+    return CUSTOMS_ANNUAL_URL_TEMPLATE.format(year=int(year))
 
 
 def resolve_customs_xls_url(url: str) -> str:
@@ -113,11 +147,11 @@ def download_customs_xls(
     try:
         response = getter(
             direct_url,
-            headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
-                "Accept": "application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/octet-stream,*/*;q=0.8",
-                "Referer": "http://www.customs.gov.cn/",
-            },
+            headers=_customs_headers(
+                "application/vnd.ms-excel,"
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,"
+                "application/octet-stream,*/*;q=0.8"
+            ),
             timeout=60,
             allow_redirects=False,
         )
@@ -458,6 +492,224 @@ def import_dir(
     return _import_sources([(file, "") for file in files], apply, path, allow_partial)
 
 
+class _ResourceLinkParser(HTMLParser):
+    """只收集 HTML 属性中的链接，不执行脚本或展开不可信资源。"""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.links: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        for name, value in attrs:
+            if name.lower() in {"href", "src"} and value and value.strip():
+                self.links.append(value.strip())
+
+
+def _customs_page_url(url: str, base_url: str) -> str:
+    """校验年度月份文章地址；附件和 Office viewer 另行走附件白名单。"""
+    candidate = urljoin(base_url, html.unescape(str(url)).strip())
+    try:
+        parsed = urlsplit(candidate)
+        port = parsed.port
+    except ValueError as exc:
+        raise CustomsError(f"年度栏目中的文章 URL 无效：{url}") from exc
+    if (
+        parsed.scheme.lower() not in {"http", "https"}
+        or (parsed.hostname or "").lower() not in CUSTOMS_HOSTS
+        or port is not None
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or not parsed.path.lower().startswith(("/customs/", "/tjs/"))
+        or not parsed.path.lower().endswith((".htm", ".html"))
+    ):
+        raise CustomsError(f"年度栏目包含非海关文章地址，已拒绝：{candidate}")
+    return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path, "", ""))
+
+
+def _annual_resource_url(url: str, base_url: str) -> str:
+    candidate = urljoin(base_url, html.unescape(str(url)).strip())
+    try:
+        return resolve_customs_xls_url(candidate)
+    except CustomsError:
+        return _customs_page_url(candidate, base_url)
+
+
+def parse_customs_annual_links(html_text: str, year: int, base_url: str | None = None) -> dict[str, str]:
+    """从固定年度栏目提取人民币出口主要/重点商品量值表的各月链接。"""
+    annual_url = base_url or customs_annual_url(year)
+    links: dict[str, str] = {}
+    target_found = False
+    rows = re.findall(r"<tr\b[^>]*>(.*?)</tr\s*>", html_text, re.S | re.I)
+    for row in rows:
+        row_text = re.sub(r"\s+", "", html.unescape(_strip_html(row)))
+        if "出口" not in row_text or not re.search(r"(?:主要|重点)商品量值表", row_text):
+            continue
+        if "进口" in row_text or "贸易方式" in row_text:
+            continue
+        has_rmb = "人民币" in row_text or "RMB" in row_text.upper()
+        has_usd = "美元" in row_text or "USD" in row_text.upper()
+        if has_usd and not has_rmb:
+            continue
+        if has_usd and has_rmb:
+            raise CustomsError("出口量值表同一行混有人民币和美元链接，无法安全区分，请显式提供 --url")
+        target_found = True
+        anchors = re.finditer(
+            r"<a\b(?P<attrs>[^>]*)>(?P<text>.*?)</a\s*>", row, re.S | re.I
+        )
+        for anchor in anchors:
+            attrs = anchor.group("attrs")
+            href_match = re.search(
+                r"\bhref\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))", attrs, re.I
+            )
+            if not href_match:
+                continue
+            anchor_text = html.unescape(_strip_html(anchor.group("text")))
+            month_match = re.search(r"(?<!\d)(1[0-2]|[1-9])\s*月", anchor_text)
+            if not month_match:
+                continue
+            month = f"{int(year):04d}-{int(month_match.group(1)):02d}"
+            href = next(value for value in href_match.groups() if value is not None)
+            resource_url = _annual_resource_url(href, annual_url)
+            previous = links.get(month)
+            if previous is not None and previous != resource_url:
+                raise CustomsError(f"年度栏目中 {month} 有多个不同链接，请显式提供 --url")
+            links[month] = resource_url
+    if not target_found:
+        raise CustomsError(f"年度栏目中未找到 {year} 年人民币出口主要/重点商品量值表")
+    return links
+
+
+def _decode_customs_html(response: requests.Response, url: str) -> str:
+    content = response.content
+    if not content or len(content) > MAX_HTML_BYTES:
+        raise CustomsError(f"栏目/文章响应为空或超过 {MAX_HTML_BYTES // 1024 // 1024} MB：{url}")
+    encodings = []
+    apparent = getattr(response, "apparent_encoding", None)
+    for encoding in (apparent, "utf-8", "gb18030"):
+        if encoding and str(encoding).lower() not in {str(item).lower() for item in encodings}:
+            encodings.append(str(encoding))
+    for encoding in encodings:
+        try:
+            return content.decode(encoding)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    raise CustomsError(f"无法解码海关栏目/文章 HTML：{url}")
+
+
+def fetch_customs_html(url: str, *, session: requests.Session | None = None) -> str:
+    """抓取栏目或文章正文；禁止重定向并拒绝空页、代理错误和瑞数/WAF 挑战。"""
+    getter = session.get if session is not None else requests.get
+    try:
+        response = getter(
+            url,
+            headers=_customs_headers("text/html,application/xhtml+xml,*/*;q=0.8"),
+            timeout=60,
+            allow_redirects=False,
+        )
+    except requests.RequestException as exc:
+        raise CustomsError(f"抓取海关栏目/文章失败：{url}（{exc}）") from exc
+    if response.status_code != 200:
+        raise CustomsError(f"海关栏目/文章返回 HTTP {response.status_code}：{url}")
+    text = _decode_customs_html(response, url)
+    lowered = text.lower()
+    if any(marker in lowered for marker in ("$_ts", "waf challenge", "瑞数", "bad gateway")):
+        raise CustomsError(f"海关返回瑞数/WAF/代理挑战页而非正文：{url}")
+    if not re.search(r"<(?:!doctype|html|body|table|a|iframe)\b", text, re.I):
+        raise CustomsError(f"海关栏目/文章响应不是有效 HTML 正文：{url}")
+    return text
+
+
+def find_customs_article_attachments(html_text: str, base_url: str) -> list[str]:
+    """从文章 href/src 中提取并解码海关 XLS；忽略其它普通资源。"""
+    parser = _ResourceLinkParser()
+    parser.feed(html_text)
+    parser.close()
+    attachments: list[str] = []
+    for link in parser.links:
+        candidate = urljoin(base_url, link)
+        try:
+            direct_url = resolve_customs_xls_url(candidate)
+        except CustomsError:
+            continue
+        if direct_url not in attachments:
+            attachments.append(direct_url)
+    return attachments
+
+
+def resolve_auto_month(
+    year: int | None = None, month: str | int | None = None, *, today: date | None = None
+) -> str:
+    """解析 --year/--month；未指定时按海关 18 日发布规则取最新应发布月。"""
+    if month is not None and str(month).strip():
+        value = str(month).strip()
+        full_match = re.fullmatch(r"(20\d{2})-(1[0-2]|[1-9])", value)
+        if full_match:
+            target_year, target_month = int(full_match.group(1)), int(full_match.group(2))
+            if year is not None and int(year) != target_year:
+                raise CustomsError("--year 与 --month 中的年份不一致")
+            return f"{target_year}-{target_month:02d}"
+        if year is None or not re.fullmatch(r"1[0-2]|[1-9]", value):
+            raise CustomsError("--month 请使用 YYYY-MM，或与 --year 合用的 1-12")
+        return f"{int(year):04d}-{int(value):02d}"
+    if year is not None:
+        raise CustomsError("单独指定 --year 时还必须提供数字 --month")
+    current = today or date.today()
+    latest = current.replace(day=1) - timedelta(days=1)
+    if current.day < 18:
+        latest = latest.replace(day=1) - timedelta(days=1)
+    return latest.strftime("%Y-%m")
+
+
+def discover_customs_xls_url(
+    month: str, *, session: requests.Session | None = None
+) -> str:
+    """从固定年度页发现目标月 XLS；月份链接为文章时继续提取唯一附件。"""
+    target_month = resolve_auto_month(month=month)
+    annual_url = customs_annual_url(int(target_month[:4]))
+    annual_html = fetch_customs_html(annual_url, session=session)
+    links = parse_customs_annual_links(annual_html, int(target_month[:4]), annual_url)
+    resource_url = links.get(target_month)
+    if resource_url is None:
+        available = "、".join(sorted(links)) or "无"
+        raise CustomsError(
+            f"年度栏目尚未发布 {target_month} 人民币出口月报（已发现：{available}）；保留现有缓存"
+        )
+    if urlsplit(resource_url).path.lower().endswith((".xls", ".xlsx")):
+        return resolve_customs_xls_url(resource_url)
+
+    article_html = fetch_customs_html(resource_url, session=session)
+    attachments = find_customs_article_attachments(article_html, resource_url)
+    if len(attachments) != 1:
+        raise CustomsError(
+            f"{target_month} 文章页应包含且只能包含一个有效 XLS 附件，实际发现 {len(attachments)} 个：{resource_url}"
+        )
+    return attachments[0]
+
+
+def import_auto(
+    month: str,
+    apply: bool,
+    path: str | Path | None = None,
+    allow_partial: bool = False,
+    *,
+    directory: str | Path = BACKFILL_DIR,
+    session: requests.Session | None = None,
+) -> pd.DataFrame:
+    """自动发现、下载并导入目标月正式月报；任何校验失败均不写本地 CSV。"""
+    target_month = resolve_auto_month(month=month)
+    direct_url = discover_customs_xls_url(target_month, session=session)
+    print(f"发现 {target_month} 月报附件：{direct_url}")
+    file = download_customs_xls(direct_url, directory, session=session)
+    actual_month = month_from_file(file)
+    if actual_month != target_month:
+        raise CustomsError(
+            f"附件标题月份为 {actual_month or '无法识别'}，与目标 {target_month} 不符；未写入本地缓存"
+        )
+    return _import_sources([(file, direct_url)], apply, path, allow_partial)
+
+
 def import_urls(
     urls: list[str],
     apply: bool,
@@ -482,6 +734,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dir", default=str(BACKFILL_DIR), help="HTML/XLS 目录，也是 URL 附件归档目录")
     parser.add_argument("--url", action="append", default=[], help="海关 XLS 直链或 Office viewer 链接；可重复")
+    parser.add_argument("--auto", action="store_true", help="从固定年度栏目自动发现并导入目标月 XLS")
+    parser.add_argument("--year", type=int, default=None, help="与数字 --month 合用的年度，如 2026")
+    parser.add_argument("--month", default=None, help="目标月份 YYYY-MM，或与 --year 合用的 1-12")
     parser.add_argument("--apply", action="store_true", help="实际写入（默认 dry-run 只预览）")
     parser.add_argument("--path", default=None, help="自定义 CSV 路径")
     parser.add_argument(
@@ -490,7 +745,23 @@ def main() -> None:
         help="显式允许部分快报按商品合并；同批完整月报仍优先并整月替换",
     )
     args = parser.parse_args()
-    if args.url:
+    if args.auto and args.url:
+        parser.error("--auto 与 --url 不能同时使用")
+    if not args.auto and (args.year is not None or args.month is not None):
+        parser.error("--year/--month 只能与 --auto 合用")
+    if args.auto:
+        try:
+            target_month = resolve_auto_month(args.year, args.month)
+        except CustomsError as exc:
+            parser.error(str(exc))
+        import_auto(
+            target_month,
+            args.apply,
+            args.path,
+            args.allow_partial,
+            directory=args.dir,
+        )
+    elif args.url:
         import_urls(
             args.url,
             args.apply,
