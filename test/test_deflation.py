@@ -40,6 +40,19 @@ class DeflationConfigTests(unittest.TestCase):
         self.assertEqual(specs["bond_30y"]["direction"], -1)
         self.assertEqual(specs["m1_m2_gap"]["direction"], -1)
 
+    def test_quarterly_metrics_have_quarterly_frequency(self):
+        specs = deflation.DEFLATION_METRICS
+        self.assertEqual(specs["gdp_deflator"]["frequency"], "quarterly")
+        self.assertEqual(specs["capacity_utilization"]["frequency"], "quarterly")
+
+    def test_quarterly_effective_day_and_window(self):
+        series = pd.Series([78.0], index=pd.DatetimeIndex(["2026-06-30"]))
+        prepared = deflation.prepare_deflation_series("capacity_utilization", series)
+        self.assertEqual(prepared.index[0].month, 7)
+        self.assertEqual(prepared.index[0].day, 15)
+        self.assertEqual(deflation.ZSCORE_WINDOW_QUARTERS, 12)
+        self.assertEqual(deflation.ZSCORE_MIN_QUARTERS, 6)
+
     def test_sources_registered(self):
         ds.register_sources()
         for metric_id in ds.DEFLATION_SOURCES:

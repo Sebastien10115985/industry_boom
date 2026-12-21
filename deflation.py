@@ -10,8 +10,8 @@
 - 需求产能类失业率越高越通缩，direction = 1；产能利用率、PMI 出厂价格越低越通缩，direction = -1；
 - 利率类 10Y/30Y 国债收益率越低越通缩，direction = -1；实际利率越高越通缩，direction = 1。
 
-标准化与合成复用 liquidity.py：周频指标 52 周、月频指标 36 个月滚动 Z-score，
-月度数据在次月 10 日生效；组内缺失按现有权重归一化补位。指数 = 四维子指数按
+标准化与合成复用 liquidity.py：周频指标 52 周、月频指标 36 个月、季频指标 12 个季度滚动 Z-score，
+月度数据在次月 10 日生效、季频数据在次季首月中旬（约 15 日）生效；组内缺失按现有权重归一化补位。指数 = 四维子指数按
 维度权重（物价 40% / 货币信用 25% / 需求产能 20% / 利率预期 15%）加权合成。
 详见 doc/design.md 3.10.3。
 """
@@ -46,16 +46,22 @@ DEFLATION_INDEX_LABELS = {
     "rates_index": "利率与预期",
 }
 
+# 季频指标单独窗口：12 个季度（3 年）滚动、至少 6 个季度（1.5 年），
+# 与月频 36 个月（3 年）/ 18 个月（1.5 年）在时间跨度上对齐，避免 Z 值尺度不可比。
+ZSCORE_WINDOW_QUARTERS = 12
+ZSCORE_MIN_QUARTERS = 6
+QUARTERLY_EFFECTIVE_DAYS = 15  # 季末 + 15 天 ≈ 次季首月中旬
+
 # 13 项指标，权重合计 1.0
 DEFLATION_METRICS: dict[str, dict[str, object]] = {
     "ppi_yoy": {"label": "PPI 当月同比", "frequency": "monthly", "direction": -1, "weight": 0.18, "group": "price"},
     "cpi_yoy": {"label": "CPI 当月同比", "frequency": "monthly", "direction": -1, "weight": 0.12, "group": "price"},
     "core_cpi_yoy": {"label": "核心 CPI 当月同比", "frequency": "monthly", "direction": -1, "weight": 0.06, "group": "price"},
-    "gdp_deflator": {"label": "GDP 平减指数同比", "frequency": "monthly", "direction": -1, "weight": 0.04, "group": "price"},
+    "gdp_deflator": {"label": "GDP 平减指数同比", "frequency": "quarterly", "direction": -1, "weight": 0.04, "group": "price"},
     "m1_yoy": {"label": "M1 同比增速", "frequency": "monthly", "direction": -1, "weight": 0.10, "group": "credit"},
     "m1_m2_gap": {"label": "M1-M2 同比剪刀差", "frequency": "monthly", "direction": -1, "weight": 0.08, "group": "credit"},
     "social_financing_yoy": {"label": "社融存量同比", "frequency": "monthly", "direction": -1, "weight": 0.07, "group": "credit"},
-    "capacity_utilization": {"label": "工业产能利用率", "frequency": "monthly", "direction": -1, "weight": 0.08, "group": "demand"},
+    "capacity_utilization": {"label": "工业产能利用率", "frequency": "quarterly", "direction": -1, "weight": 0.08, "group": "demand"},
     "urban_unemployment_rate": {"label": "城镇调查失业率", "frequency": "monthly", "direction": 1, "weight": 0.07, "group": "demand"},
     "pmi_ex_factory_price": {"label": "PMI 出厂价格指数", "frequency": "monthly", "direction": -1, "weight": 0.05, "group": "demand"},
     "bond_10y": {"label": "十年期国债收益率", "frequency": "weekly", "direction": -1, "weight": 0.06, "group": "rates"},
@@ -78,10 +84,16 @@ def derive_real_rate(
 
 
 def prepare_deflation_series(metric_id: str, series: pd.Series) -> pd.Series:
-    """把原始序列整理为周度、同向化后的口径（未标准化）。"""
+    """把原始序列整理为周度、同向化后的口径（未标准化）。
+
+    季频指标用独立的生效日（次季首月中旬 ≈ 15 日），避免与月频共用次月 10 日带来的前视。
+    """
     spec = DEFLATION_METRICS[metric_id]
-    if str(spec["frequency"]) == "weekly":
+    frequency = str(spec["frequency"])
+    if frequency == "weekly":
         series = resample_weekly(series)
+    elif frequency == "quarterly":
+        series = align_monthly_to_weekly(series, effective_days=QUARTERLY_EFFECTIVE_DAYS)
     else:
         series = align_monthly_to_weekly(series)
     return directional(series, int(spec["direction"]))
@@ -168,11 +180,15 @@ def compute_deflation_indices(
     aligned: dict[str, pd.Series] = {}
     monthly_zscores: dict[str, pd.Series] = {}
     for mid, series in prepared.items():
-        if str(DEFLATION_METRICS[mid]["frequency"]) == "weekly":
+        frequency = str(DEFLATION_METRICS[mid]["frequency"])
+        if frequency == "weekly":
             aligned[mid] = series.reindex(calendar)
             continue
         aligned[mid] = series.reindex(calendar, method="ffill")
-        monthly_zscores[mid] = rolling_zscore(series, ZSCORE_WINDOW_MONTHS, ZSCORE_MIN_MONTHS)
+        if frequency == "quarterly":
+            monthly_zscores[mid] = rolling_zscore(series, ZSCORE_WINDOW_QUARTERS, ZSCORE_MIN_QUARTERS)
+        else:
+            monthly_zscores[mid] = rolling_zscore(series, ZSCORE_WINDOW_MONTHS, ZSCORE_MIN_MONTHS)
 
     zscores: dict[str, pd.Series] = {}
     for mid, series in aligned.items():
