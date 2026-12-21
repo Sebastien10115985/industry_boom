@@ -129,10 +129,12 @@ def build_deflation_component_table(
             continue
         zscore = zscores.get(metric_id)
         latest_z = "—" if zscore is None or zscore.dropna().empty else f"{zscore.dropna().iloc[-1]:.2f}"
+        # 成分表展示原始口径：prepared 已按方向因子同向化，乘 int(direction) 还原原值
+        latest_raw = raw_series.iloc[-1] * int(spec["direction"])
         rows.append(
             {
                 **base,
-                "最新值": f"{raw_series.iloc[-1]:.2f}",
+                "最新值": f"{latest_raw:.2f}",
                 "Z值": latest_z,
                 "数据区间": f"{raw_series.index.min():%Y-%m-%d} → {raw_series.index.max():%Y-%m-%d}",
             }

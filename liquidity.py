@@ -393,7 +393,8 @@ def build_component_table(
         raw_series = raw_series.dropna()
         if now is not None:
             raw_series = raw_series[raw_series.index.le(pd.Timestamp(now))]
-        latest_raw = raw_series.iloc[-1]
+        # 成分表展示原始口径：prepared 已按方向因子同向化，乘 int(direction) 还原原值
+        latest_raw = raw_series.iloc[-1] * int(spec["direction"])
         zscore = zscores.get(metric_id)
         latest_z = "—" if zscore is None or zscore.dropna().empty else f"{zscore.dropna().iloc[-1]:.2f}"
         rows.append(

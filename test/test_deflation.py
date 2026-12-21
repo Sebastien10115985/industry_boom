@@ -283,6 +283,15 @@ class ComputeTests(unittest.TestCase):
         self.assertEqual(len(components), len(deflation.DEFLATION_METRICS))
         self.assertTrue(notes)
 
+    def test_component_table_shows_original_value(self):
+        # 负向指标（PPI direction=-1）同向化取负，成分表「最新值」应还原为原始值
+        prepared = -pd.Series([3.9, 3.8], index=pd.to_datetime(["2026-07-31", "2026-08-31"]))
+        table = deflation.build_deflation_component_table(
+            {}, {"ppi_yoy": pd.Series(dtype="float64")}, {"ppi_yoy": prepared}
+        )
+        row = table[table["metric"].eq("ppi_yoy")].iloc[0]
+        self.assertEqual(row["最新值"], "3.80")
+
 
 class DeflationCacheAndLayoutTests(unittest.TestCase):
     def test_real_rate_has_independent_cache_and_registration(self):

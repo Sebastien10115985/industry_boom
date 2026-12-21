@@ -39,6 +39,16 @@ class DirectionAndScalingTests(unittest.TestCase):
         kept = lq.directional(series, 1)
         self.assertTrue(np.allclose(kept.to_numpy(), [1.5, 2.0]))
 
+    def test_component_table_shows_original_value(self):
+        # 负向指标（DR007 direction=-1）同向化取负，成分表「最新值」应还原为原始正值
+        raw = pd.Series([1.85, 1.90], index=pd.date_range("2026-01-02", periods=2, freq="W-FRI"))
+        prepared = lq.directional(raw, -1)
+        table = lq.build_component_table(
+            {}, {"dr007": pd.Series(dtype="float64")}, {"dr007": prepared}
+        )
+        row = table[table["metric"].eq("dr007")].iloc[0]
+        self.assertEqual(row["最新值"], "1.90")
+
     def test_rolling_zscore_standardizes(self):
         series = make_weekly_series()
         zscore = lq.rolling_zscore(series, window=52, min_periods=26)
