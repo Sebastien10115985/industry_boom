@@ -3472,13 +3472,13 @@ with liquidity_tab:
                 compare_window=52,
                 monthly=False,
             )
-            st.markdown("**成分参数及权重**")
-            liquidity_weight_table = _total_weight_table(custom_weights)
-            st.dataframe(liquidity_weight_table, width="stretch", hide_index=True)
-            st.caption(
-                "权重为该指标在流动性总指数中的绝对权重；"
-                "子指数内部占比见下方两个子指数的成分表。"
-            )
+            with st.expander("成分参数及权重", expanded=False):
+                liquidity_weight_table = _total_weight_table(custom_weights)
+                st.dataframe(liquidity_weight_table, width="stretch", hide_index=True)
+                st.caption(
+                    "权重为该指标在流动性总指数中的绝对权重；"
+                    "子指数内部占比见下方两个子指数的成分表。"
+                )
 
             st.divider()
             st.subheader("短期资金价格与市场风偏")
@@ -3496,9 +3496,10 @@ with liquidity_tab:
                 "short_term",
                 custom_weights,
             )
-            st.dataframe(short_term_components, width="stretch", hide_index=True)
-            for note in LIQUIDITY_COMPONENT_NOTES:
-                st.caption(note)
+            with st.expander("短期资金价格与市场风偏成分参数及权重", expanded=False):
+                st.dataframe(short_term_components, width="stretch", hide_index=True)
+                for note in LIQUIDITY_COMPONENT_NOTES:
+                    st.caption(note)
 
             st.divider()
             st.subheader("信用货币长期利率与增速")
@@ -3516,8 +3517,9 @@ with liquidity_tab:
                 "money",
                 custom_weights,
             )
-            st.dataframe(money_components, width="stretch", hide_index=True)
-            st.caption("十年期国债收益率为周频数据，其余四项为月频数据；月度数据按次月 10 日生效。")
+            with st.expander("信用货币长期利率与增速成分参数及权重", expanded=False):
+                st.dataframe(money_components, width="stretch", hide_index=True)
+                st.caption("十年期国债收益率为周频数据，其余四项为月频数据；月度数据按次月 10 日生效。")
 
             st.divider()
             st.subheader("通缩指数")
@@ -3539,11 +3541,24 @@ with liquidity_tab:
                     compare_window=52,
                     monthly=False,
                 )
-                st.dataframe(
-                    deflation_components.drop(columns=["metric"], errors="ignore"),
-                    width="stretch",
-                    hide_index=True,
-                )
+                deflation_weight_table = deflation_components.drop(
+                    columns=["metric"], errors="ignore"
+                ).copy()
+                if "分组" in deflation_weight_table.columns:
+                    columns = ["分组"] + [
+                        column
+                        for column in deflation_weight_table.columns
+                        if column != "分组"
+                    ]
+                    deflation_weight_table = deflation_weight_table[columns]
+                    deflation_weight_table["分组"] = deflation_weight_table["分组"].where(
+                        deflation_weight_table["分组"].ne(
+                            deflation_weight_table["分组"].shift()
+                        ),
+                        "",
+                    )
+                with st.expander("通缩指数成分参数及权重", expanded=False):
+                    st.dataframe(deflation_weight_table, width="stretch", hide_index=True)
             st.divider()
             st.subheader("原始指标走势")
             st.caption(
