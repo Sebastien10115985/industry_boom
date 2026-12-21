@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -337,6 +337,29 @@ def update_customs(
     merged = merge_customs(load_customs(path), pd.DataFrame(records))
     save_customs(merged, path)
     return merged
+
+
+def update_customs_cn_first(
+    months: int = 13,
+    path: str | Path = DEFAULT_CUSTOMS_PATH,
+    *,
+    session: requests.Session | None = None,
+    today: date | None = None,
+) -> pd.DataFrame:
+    """更新海关缓存：中文站年度栏目正式月报优先，失败回退英文站月度公报。
+
+    中文站按 18 日发布规则定位最新应发布月，从年度栏目自动发现正式月报附件并整月
+    替换；WAF 挑战、附件缺失、月份不符等任何中文站失败都回退到 ``update_customs``，
+    保证导出前补更和定时刷新不会因中文站反爬而中断。返回合并后的完整数据。
+    """
+    try:
+        from tools.import_customs_html_dir import import_auto, resolve_auto_month
+
+        target_month = resolve_auto_month(today=today)
+        return import_auto(target_month, True, path, session=session)
+    except Exception as exc:  # noqa: BLE001 - 中文站任何失败都要回退英文站
+        print(f"中文站海关月报更新失败（{exc}），回退英文站月度公报")
+        return update_customs(months=months, path=path, session=session)
 
 
 def import_customs_article(html: str, path: str | Path = DEFAULT_CUSTOMS_PATH) -> pd.DataFrame:

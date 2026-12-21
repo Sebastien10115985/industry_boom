@@ -97,7 +97,7 @@ from customs_provider import (
     WIND_INDUSTRY_MAP,
     import_customs_article,
     load_customs,
-    update_customs,
+    update_customs_cn_first,
 )
 from cffex_provider import CffexError, load_if_daily, update_if_daily
 from macro_risk import (
@@ -3142,7 +3142,7 @@ with customs_tab:
     st.caption(
         "数据源：海关总署月度公报「(5) China's Major Exports by Quantity and Value（人民币值）」，"
         "与中文站「重点出口商品量值表」同源，金额单位亿元；同比为累计金额比上年同期（±%）。"
-        "中文站有反爬限制，自动抓取走同源英文站；若失败可下载中文站文章页另存为 HTML 上传导入。"
+        "自动更新优先走中文站统计月报正式月报，失败时回退同源英文站；若均失败可下载中文站文章页另存为 HTML 上传导入。"
     )
     customs_frame = load_customs()
     customs_cols = st.columns([1, 2, 1])
@@ -3153,9 +3153,9 @@ with customs_tab:
             use_container_width=True,
             type="primary",
         ):
-            with st.spinner("正在抓取海关月度公报……"):
+            with st.spinner("正在更新海关月报（中文站优先，失败回退英文站）……"):
                 try:
-                    customs_frame = update_customs(months=13)
+                    customs_frame = update_customs_cn_first(months=13)
                     latest_month = customs_frame["month"].max()
                     st.success(f"已更新至 {latest_month}，共 {len(customs_frame)} 行。")
                 except CustomsError as exc:
@@ -5091,7 +5091,7 @@ def _export_preflight_sources() -> list[dict[str, str]]:
         {
             "name": "海关总署重点出口商品量值",
             "check": customs_check,
-            "update": lambda: update_customs(months=13),
+            "update": lambda: update_customs_cn_first(months=13),
         },
         {
             "name": "底部放量观察标的池",

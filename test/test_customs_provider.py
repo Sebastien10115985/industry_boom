@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import quote
 
 import pandas as pd
@@ -21,6 +22,7 @@ from customs_provider import (
     month_from_exports_title,
     parse_major_exports,
     save_customs,
+    update_customs_cn_first,
 )
 from tools.import_customs_html_dir import (
     _is_rmb_export_sheet,
@@ -670,6 +672,44 @@ class ImportAutoTests(unittest.TestCase):
                     session=session,
                 )
             self.assertFalse(csv_path.exists())
+
+
+class CnFirstFallbackTests(unittest.TestCase):
+    def test_chinese_success_uses_cn_path(self):
+        expected = pd.DataFrame([{"month": "2026-11", "commodity_cn": "稀土"}])
+        with patch(
+            "tools.import_customs_html_dir.import_auto", return_value=expected
+        ) as cn, patch("customs_provider.update_customs") as en:
+            result = update_customs_cn_first(today=date(2026, 12, 21))
+        self.assertIs(result, expected)
+        cn.assert_called_once()
+        self.assertEqual(cn.call_args.args[0], "2026-11")
+        self.assertIs(cn.call_args.args[1], True)
+        en.assert_not_called()
+
+    def test_chinese_failure_falls_back_to_english(self):
+        expected = pd.DataFrame([{"month": "2026-11", "commodity_cn": "稀土"}])
+        with patch(
+            "tools.import_customs_html_dir.import_auto",
+            side_effect=CustomsError("WAF challenge"),
+        ) as cn, patch(
+            "customs_provider.update_customs", return_value=expected
+        ) as en:
+            result = update_customs_cn_first(months=9, today=date(2026, 12, 21))
+        self.assertIs(result, expected)
+        cn.assert_called_once()
+        en.assert_called_once()
+        self.assertEqual(en.call_args.kwargs["months"], 9)
+
+    def test_chinese_unexpected_error_also_falls_back(self):
+        expected = pd.DataFrame([{"month": "2026-11"}])
+        with patch(
+            "tools.import_customs_html_dir.import_auto",
+            side_effect=RuntimeError("boom"),
+        ), patch("customs_provider.update_customs", return_value=expected) as en:
+            result = update_customs_cn_first(today=date(2026, 12, 21))
+        self.assertIs(result, expected)
+        en.assert_called_once()
 
 
 if __name__ == "__main__":

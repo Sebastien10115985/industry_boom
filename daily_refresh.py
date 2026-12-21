@@ -44,7 +44,7 @@ from catalyst import (  # noqa: E402
     screen_bottom_volume,
     screen_bullish_candles,
 )
-from customs_provider import load_customs, update_customs  # noqa: E402
+from customs_provider import load_customs, update_customs_cn_first  # noqa: E402
 from data_io import normalize_input  # noqa: E402
 from disclosure_pipeline import DEFAULT_DATA_PATH, load_online_financials  # noqa: E402
 from industry_pipeline import load_all_industry_financials  # noqa: E402
@@ -824,7 +824,7 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
         {
             "name": "海关总署重点出口商品量值",
             "check": customs_check,
-            "update": lambda: update_customs(months=13),
+            "update": lambda: update_customs_cn_first(months=13),
         },
         {
             "name": "流动性指标（DR007/国债/两融/M1M2/社融）",
