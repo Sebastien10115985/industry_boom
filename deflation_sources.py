@@ -112,6 +112,13 @@ DEFLATION_SOURCES: dict[str, dict[str, str]] = {
         "url": "https://data.eastmoney.com/cjsj/gdp.html",
         "mode": "自动",
     },
+    "real_rate": {
+        "label": "实际利率（10Y−CPI）",
+        "frequency": "月频（十年期国债收益率−CPI 派生）",
+        "provider": "中债十年期国债收益率与 CPI 当月同比派生",
+        "url": CHINABOND_PAGE_URL,
+        "mode": "派生",
+    },
 }
 
 METRIC_LABELS: dict[str, str] = {
@@ -486,22 +493,23 @@ def update_deflation_cache(progress=None) -> dict[str, int]:
         ("bond_30y", fetch_bond_30y),
         ("gdp_deflator", fetch_gdp_deflator),
     ]
+    total = len(jobs) + 2
     counts: dict[str, int] = {}
     for index, (metric_id, fetcher) in enumerate(jobs, start=1):
         if progress is not None:
-            progress(index, len(jobs), f"正在更新 {METRIC_LABELS[metric_id]}")
+            progress(index, total, f"正在更新 {METRIC_LABELS[metric_id]}")
         try:
             save_metric(metric_id, fetcher())
         except Exception as exc:  # noqa: BLE001 - 单项失败不影响其它指标
             if progress is not None:
-                progress(index, len(jobs), f"{METRIC_LABELS[metric_id]} 更新失败：{exc}")
+                progress(index, total, f"{METRIC_LABELS[metric_id]} 更新失败：{exc}")
         counts[metric_id] = len(load_cached_metric(metric_id))
 
     # M1 同比复用货币供应量抓取，单独建缓存
     if progress is not None:
-        progress(len(jobs), len(jobs), "正在更新 M1 同比")
+        progress(len(jobs) + 1, total, "正在更新 M1 同比")
     try:
-        from liquidity_sources import fetch_money_supply, PBC_SOCIAL_FINANCE_PAGE_URL
+        from liquidity_sources import PBC_SOCIAL_FINANCE_PAGE_URL, fetch_money_supply
 
         supply = fetch_money_supply()
         m1 = supply.rename(columns={"m1_yoy": "value"})[["date", "value"]]
@@ -509,6 +517,27 @@ def update_deflation_cache(progress=None) -> dict[str, int]:
         save_metric("m1_yoy", m1)
     except Exception as exc:  # noqa: BLE001
         if progress is not None:
-            progress(len(jobs), len(jobs), f"M1 同比更新失败：{exc}")
+            progress(len(jobs) + 1, total, f"M1 同比更新失败：{exc}")
     counts["m1_yoy"] = len(load_cached_metric("m1_yoy"))
+
+    # 实际利率由十年期国债收益率与 CPI 派生，单独建缓存
+    if progress is not None:
+        progress(total, total, "正在派生实际利率")
+    try:
+        from deflation import derive_real_rate
+
+        bond = load_cached_metric("bond_10y")
+        cpi = load_cached_metric("cpi_yoy")
+        if not bond.empty and not cpi.empty:
+            real = derive_real_rate(
+                bond.set_index("date")["value"],
+                cpi.set_index("date")["value"],
+            )
+            frame = real.rename("value").reset_index()
+            frame["source_url"] = CHINABOND_PAGE_URL
+            save_metric("real_rate", frame)
+    except Exception as exc:  # noqa: BLE001
+        if progress is not None:
+            progress(total, total, f"实际利率派生失败：{exc}")
+    counts["real_rate"] = len(load_cached_metric("real_rate"))
     return counts

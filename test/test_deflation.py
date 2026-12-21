@@ -3,6 +3,7 @@
 # Copyright 2026 孔维刚(Kong Weigang, Sebastien)
 # 软件名称：行业景气度、出口商品和货币流动性分析系统V1.0
 import unittest
+from pathlib import Path
 
 import pandas as pd
 
@@ -134,6 +135,41 @@ class ComputeTests(unittest.TestCase):
         self.assertTrue(indices.empty)
         self.assertEqual(len(components), len(deflation.DEFLATION_METRICS))
         self.assertTrue(notes)
+
+
+class DeflationCacheAndLayoutTests(unittest.TestCase):
+    def test_real_rate_has_independent_cache_and_registration(self):
+        ds.register_sources()
+        self.assertEqual(SOURCE_REGISTRY["real_rate"]["mode"], "派生")
+        cache = Path(__file__).resolve().parents[1] / "data" / "liquidity" / "real_rate.csv"
+        self.assertTrue(cache.exists())
+
+    def test_app_shows_deflation_after_raw_charts(self):
+        app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+        self.assertIn("register_deflation_sources()", app_source)
+        raw_order = app_source.split("DEFLATION_RAW_METRICS", 1)[1].split(")", 1)[0]
+        for metric_id in (
+            "cpi_yoy",
+            "ppi_yoy",
+            "core_cpi_yoy",
+            "gdp_deflator",
+            "m1_yoy",
+            "capacity_utilization",
+            "urban_unemployment_rate",
+            "pmi_ex_factory_price",
+            "bond_30y",
+            "real_rate",
+        ):
+            self.assertIn(f'"{metric_id}"', raw_order)
+        raw_pos = app_source.index('st.subheader("原始指标走势")')
+        deflation_pos = app_source.index('st.subheader("通缩指数")')
+        self.assertLess(raw_pos, deflation_pos)
+        self.assertIn('st.subheader("通缩指数原始指标")', app_source)
+        export_block = app_source.split("raw_charts = globals().get", 1)[1]
+        self.assertLess(
+            export_block.index('"原始指标走势"'), export_block.index('"通缩指数"')
+        )
+        self.assertIn('"通缩指数原始指标"', export_block)
 
 
 if __name__ == "__main__":

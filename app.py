@@ -68,6 +68,11 @@ from deflation import (
     DEFLATION_METRICS,
     compute_deflation_indices,
 )
+from deflation_sources import (
+    DEFLATION_SOURCES,
+    METRIC_LABELS as DEFLATION_METRIC_LABELS,
+    register_sources as register_deflation_sources,
+)
 from liquidity import (
     INDEX_LABELS,
     METRICS,
@@ -207,6 +212,10 @@ from ranking import (
     select_watchlist,
 )
 from sw_constituents import SNAPSHOT_DATE, constituents_for, industry_coverage
+
+# 通缩指数指标与流动性指标共用缓存登记：页面加载时先注册，保证原始指标可读
+register_deflation_sources()
+ALL_METRIC_LABELS = {**METRIC_LABELS, **DEFLATION_METRIC_LABELS}
 
 st.set_page_config(page_title="宏观与行业景气动态观察看板", page_icon=None, layout="wide")
 st.markdown(
@@ -1008,6 +1017,33 @@ METRIC_CHART_ORDER: tuple[str, ...] = (
     "social_financing_stock",
     "social_financing_yoy",
 )
+
+# 通缩指数专属原始指标：未被上方「原始指标走势」覆盖，逐项独立缓存并在通缩指数下展示
+DEFLATION_RAW_METRICS: tuple[str, ...] = (
+    "cpi_yoy",
+    "ppi_yoy",
+    "core_cpi_yoy",
+    "gdp_deflator",
+    "m1_yoy",
+    "capacity_utilization",
+    "urban_unemployment_rate",
+    "pmi_ex_factory_price",
+    "bond_30y",
+    "real_rate",
+)
+
+DEFLATION_RAW_NOTES: dict[str, str] = {
+    "cpi_yoy": "单位 %。CPI 当月同比，东方财富转载的国家统计局月度数据。",
+    "ppi_yoy": "单位 %。PPI 当月同比，东方财富转载的国家统计局月度数据。",
+    "core_cpi_yoy": "单位 %。核心 CPI 当月同比（不含食品和能源），来自国家统计局 CPI 发布表。",
+    "gdp_deflator": "单位 %。GDP 平减指数同比，以名义增速减实际增速派生。",
+    "m1_yoy": "单位 %。M1 同比增速，来自央行货币供应量统计。",
+    "capacity_utilization": "单位 %。全国规模以上工业产能利用率，季度发布。",
+    "urban_unemployment_rate": "单位 %。全国城镇调查失业率，月度发布。",
+    "pmi_ex_factory_price": "指数点。PMI 出厂价格指数，来自国家统计局采购经理指数表2。",
+    "bond_30y": "单位 %。三十年期国债收益率，原始缓存为日度，指数取每周最后交易日。",
+    "real_rate": "单位 %。实际利率 = 十年期国债收益率 − CPI 当月同比，按月派生。",
+}
 
 # PSL 合并图与净投放月频图固定显示“年-月”，避免自动刻度只显示月日导致无法辨认年份
 YEAR_MONTH_AXIS_METRICS = frozenset({"psl_balance_yoy", "psl_net"})
@@ -3405,7 +3441,7 @@ with liquidity_tab:
             liquidity_progress.progress(1.0, text="更新完成")
             st.success(
                 "流动性数据已更新："
-                + "、".join(f"{METRIC_LABELS[key]} {count} 条" for key, count in liquidity_counts.items())
+                + "、".join(f"{ALL_METRIC_LABELS[key]} {count} 条" for key, count in liquidity_counts.items())
             )
         except Exception as exc:
             st.error(f"流动性数据更新失败：{exc}")
@@ -3522,44 +3558,6 @@ with liquidity_tab:
                 st.dataframe(money_components, width="stretch", hide_index=True)
                 st.caption("十年期国债收益率为周频数据，其余四项为月频数据；月度数据按次月 10 日生效。")
 
-            st.divider()
-            st.subheader("通缩指数")
-            st.caption(
-                "通缩指数数值越大越通缩，按物价实测、货币信用、需求与产能、利率与预期四维加权合成；"
-                "口径与流动性指数相反，请勿混读。指标同向化后按滚动窗口标准化，组内缺失按现有权重归一化。"
-            )
-            deflation_indices, deflation_components, deflation_notes = compute_deflation_indices(
-                liquidity_metrics
-            )
-            for note in deflation_notes:
-                st.caption(note)
-            if deflation_indices.empty:
-                st.info("通缩指数缓存数据还不足以计算，请先更新数据。")
-            else:
-                render_liquidity_block(
-                    deflation_indices["deflation_index"],
-                    label=DEFLATION_INDEX_LABELS["deflation_index"],
-                    compare_window=52,
-                    monthly=False,
-                )
-                deflation_weight_table = deflation_components.drop(
-                    columns=["metric"], errors="ignore"
-                ).copy()
-                if "分组" in deflation_weight_table.columns:
-                    columns = ["分组"] + [
-                        column
-                        for column in deflation_weight_table.columns
-                        if column != "分组"
-                    ]
-                    deflation_weight_table = deflation_weight_table[columns]
-                    deflation_weight_table["分组"] = deflation_weight_table["分组"].where(
-                        deflation_weight_table["分组"].ne(
-                            deflation_weight_table["分组"].shift()
-                        ),
-                        "",
-                    )
-                with st.expander("通缩指数成分参数及权重", expanded=False):
-                    st.dataframe(deflation_weight_table, width="stretch", hide_index=True)
             st.divider()
             st.subheader("原始指标走势")
             st.caption(
@@ -3729,6 +3727,110 @@ with liquidity_tab:
                     st.caption("蓝色柱为净投放，红色柱为净偿还。")
 
             st.divider()
+            st.subheader("通缩指数")
+            st.caption(
+                "通缩指数数值越大越通缩，按物价实测、货币信用、需求与产能、利率与预期四维加权合成；"
+                "口径与流动性指数相反，请勿混读。指标同向化后按滚动窗口标准化，组内缺失按现有权重归一化。"
+            )
+            deflation_indices, deflation_components, deflation_notes = compute_deflation_indices(
+                liquidity_metrics
+            )
+            for note in deflation_notes:
+                st.caption(note)
+            if deflation_indices.empty:
+                st.info("通缩指数缓存数据还不足以计算，请先更新数据。")
+            else:
+                render_liquidity_block(
+                    deflation_indices["deflation_index"],
+                    label=DEFLATION_INDEX_LABELS["deflation_index"],
+                    compare_window=52,
+                    monthly=False,
+                )
+                deflation_weight_table = deflation_components.drop(
+                    columns=["metric"], errors="ignore"
+                ).copy()
+                if "分组" in deflation_weight_table.columns:
+                    columns = ["分组"] + [
+                        column
+                        for column in deflation_weight_table.columns
+                        if column != "分组"
+                    ]
+                    deflation_weight_table = deflation_weight_table[columns]
+                    deflation_weight_table["分组"] = deflation_weight_table["分组"].where(
+                        deflation_weight_table["分组"].ne(
+                            deflation_weight_table["分组"].shift()
+                        ),
+                        "",
+                    )
+                with st.expander("通缩指数成分参数及权重", expanded=False):
+                    st.dataframe(deflation_weight_table, width="stretch", hide_index=True)
+
+            st.subheader("通缩指数原始指标")
+            st.caption(
+                "以下为通缩指数用到、但未包含在上方「原始指标走势」中的指标；"
+                "每项独立留存于 data/liquidity/ 下，按各自频率展示原始值。"
+            )
+            deflation_raw_charts: list[tuple[str, alt.Chart]] = []
+            for metric_id in DEFLATION_RAW_METRICS:
+                raw_series = liquidity_metrics.get(metric_id)
+                label = DEFLATION_METRIC_LABELS[metric_id]
+                st.markdown(f"**{label}**")
+                if raw_series is None or raw_series.empty:
+                    st.info("本地暂无该指标缓存，点上方「从公开数据源更新流动性数据」即可补齐。")
+                    continue
+                display_series = prepare_metric_display_series(metric_id, raw_series)
+                raw_frame = display_series.rename("数值").reset_index()
+                raw_frame.columns = ["date", "数值"]
+                monthly_axis = metric_id != "bond_30y"
+                x_axis = (
+                    alt.Axis(
+                        format="%Y-%m",
+                        title="月份",
+                        labelAngle=-30,
+                        labelFontSize=11,
+                        titleFontSize=12,
+                        tickCount=8,
+                    )
+                    if monthly_axis
+                    else alt.Axis(
+                        title="日期",
+                        labelAngle=-30,
+                        labelFontSize=11,
+                        titleFontSize=12,
+                        tickCount=8,
+                    )
+                )
+                date_tooltip = (
+                    alt.Tooltip("date:T", title="月份", format="%Y-%m")
+                    if monthly_axis
+                    else alt.Tooltip("date:T", title="日期")
+                )
+                metric_chart = (
+                    alt.Chart(raw_frame)
+                    .encode(
+                        x=alt.X("date:T", axis=x_axis),
+                        y=alt.Y(
+                            "数值:Q",
+                            title=label,
+                            axis=alt.Axis(labelFontSize=11, titleFontSize=12, tickCount=6),
+                        ),
+                        tooltip=[
+                            date_tooltip,
+                            alt.Tooltip("数值:Q", title=label, format=".2f"),
+                        ],
+                    )
+                    .mark_line(color="#2563eb")
+                    .properties(height=520, width="container")
+                )
+                deflation_raw_charts.append((label, metric_chart))
+                st.altair_chart(metric_chart, width="stretch")
+                spec = DEFLATION_SOURCES[metric_id]
+                st.caption(
+                    DEFLATION_RAW_NOTES.get(metric_id, "")
+                    + f" 频率：{spec['frequency']}；来源：{spec['provider']}。"
+                )
+
+            st.divider()
             st.subheader("数据源留存")
             st.caption(
                 "频率说明（原始指标统计频率，非抓取频率）："
@@ -3748,7 +3850,7 @@ with liquidity_tab:
                     latest_fetch = str(cached["retrieved_at"].dropna().max())[:10]
                 source_rows.append(
                     {
-                        "指标": METRIC_LABELS[metric_id],
+                        "指标": ALL_METRIC_LABELS[metric_id],
                         "频率": info["frequency"],
                         "来源": info["provider"],
                         "更新方式": info["mode"],
@@ -5116,7 +5218,7 @@ def _export_preflight_sources() -> list[dict[str, str]]:
                 )
             else:
                 stale, note = daily_cache_status(latest, today=today)
-            label = METRIC_LABELS.get(metric_id, metric_id)
+            label = ALL_METRIC_LABELS.get(metric_id, metric_id)
             if stale:
                 stale_notes.append(f"{label}：{note}")
             else:
@@ -5350,6 +5452,22 @@ def _export_wechat_content() -> dict[str, Any]:
             )
             add_image("流动性三条曲线", prepare_chart(liquidity_chart, width=900))
 
+    blocks.append({"kind": "heading", "title": "成分参数及权重", "level": 3})
+    blocks.append(
+        {"kind": "text", "content": format_weight_note(globals().get("liquidity_weight_table"))}
+    )
+
+    raw_charts = globals().get("liquidity_raw_charts") or []
+    raw_export_items = [
+        (label, prepared)
+        for label, chart in raw_charts
+        if (prepared := prepare_chart(chart, width=900)) is not None
+    ]
+    if raw_export_items:
+        blocks.append({"kind": "heading", "title": "原始指标走势", "level": 3})
+        for label, prepared in raw_export_items:
+            add_image(f"原始指标走势-{label}", prepared)
+
     # ---- 通缩指数 ----
     deflation_export = globals().get("deflation_indices")
     if deflation_export is not None and not getattr(deflation_export, "empty", False):
@@ -5404,21 +5522,17 @@ def _export_wechat_content() -> dict[str, Any]:
                 .properties(height=320, width=900)
             )
             add_image("通缩指数曲线", prepare_chart(dchart, width=900))
-    blocks.append({"kind": "heading", "title": "成分参数及权重", "level": 3})
-    blocks.append(
-        {"kind": "text", "content": format_weight_note(globals().get("liquidity_weight_table"))}
-    )
 
-    raw_charts = globals().get("liquidity_raw_charts") or []
-    raw_export_items = [
+    deflation_raw_charts = globals().get("deflation_raw_charts") or []
+    deflation_raw_export_items = [
         (label, prepared)
-        for label, chart in raw_charts
+        for label, chart in deflation_raw_charts
         if (prepared := prepare_chart(chart, width=900)) is not None
     ]
-    if raw_export_items:
-        blocks.append({"kind": "heading", "title": "原始指标走势", "level": 3})
-        for label, prepared in raw_export_items:
-            add_image(f"原始指标走势-{label}", prepared)
+    if deflation_raw_export_items:
+        blocks.append({"kind": "heading", "title": "通缩指数原始指标", "level": 3})
+        for label, prepared in deflation_raw_export_items:
+            add_image(f"通缩指数原始指标-{label}", prepared)
 
     # ---- 行业景气/详情 ----
     blocks.append({"kind": "heading", "title": "行业景气与详情"})
