@@ -338,17 +338,15 @@ def compute_liquidity_indices(
         )
         for group in ("short_term", "money")
     }
-    group_parts = []
-    if "short_term" in group_frames:
-        group_parts.append((group_weights["short_term"], group_frames["short_term"]))
-    if "money" in group_frames:
-        group_parts.append((group_weights["money"], group_frames["money"]))
+    # 总指数用固定组权重合成（默认 0.37 短期 + 0.63 长期）；整组缺失时不重新归一化，
+    # 缺失组视为不贡献（0），避免缺失把指数放大。
     liquidity = None
-    if group_parts:
-        total_weight = sum(weight for weight, _ in group_parts)
-        for weight, series in group_parts:
-            part = series * (weight / total_weight)
-            liquidity = part if liquidity is None else liquidity.add(part, fill_value=float("nan"))
+    for group in ("short_term", "money"):
+        series = group_frames.get(group)
+        if series is None:
+            continue
+        part = series * group_weights[group]
+        liquidity = part if liquidity is None else liquidity.add(part, fill_value=float("nan"))
 
     indices = pd.DataFrame(index=calendar)
     indices.index.name = "date"

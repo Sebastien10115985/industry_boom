@@ -221,13 +221,15 @@ def compute_deflation_indices(
         )
         for group in GROUP_ORDER
     }
-    group_parts = [(group_weights[g], group_frames[g]) for g in GROUP_ORDER if g in group_frames]
+    # 总指数用固定维度权重合成（40%/25%/20%/15%）；整组缺失时不重新归一化，
+    # 缺失组视为不贡献（0），避免缺失把指数放大。
     combined_all = None
-    if group_parts:
-        total_weight = sum(weight for weight, _ in group_parts)
-        for weight, series in group_parts:
-            part = series * (weight / total_weight)
-            combined_all = part if combined_all is None else combined_all.add(part, fill_value=float("nan"))
+    for group in GROUP_ORDER:
+        series = group_frames.get(group)
+        if series is None:
+            continue
+        part = series * group_weights[group]
+        combined_all = part if combined_all is None else combined_all.add(part, fill_value=float("nan"))
 
     indices = pd.DataFrame(index=calendar)
     indices.index.name = "date"

@@ -292,6 +292,22 @@ class ComputeTests(unittest.TestCase):
         row = table[table["metric"].eq("ppi_yoy")].iloc[0]
         self.assertEqual(row["最新值"], "3.80")
 
+    def test_total_uses_fixed_group_weights_when_group_missing(self):
+        # 仅利率组（周频）有数据时，通缩指数应为 0.15×利率子指数，而非 100% 利率
+        weekly = pd.Series(
+            [1.7 + 0.01 * (i % 5) for i in range(80)],
+            index=pd.date_range("2025-01-03", periods=80, freq="W-FRI"),
+        )
+        indices, _, _ = deflation.compute_deflation_indices(
+            {"bond_10y": weekly.copy(), "bond_30y": weekly.copy()}
+        )
+        self.assertIn("deflation_index", indices.columns)
+        self.assertIn("rates_index", indices.columns)
+        check = indices.dropna(subset=["deflation_index", "rates_index"])
+        self.assertFalse(check.empty)
+        diff = (check["deflation_index"] - 0.15 * check["rates_index"]).abs()
+        self.assertLess(float(diff.max()), 1e-9)
+
 
 class DeflationCacheAndLayoutTests(unittest.TestCase):
     def test_real_rate_has_independent_cache_and_registration(self):

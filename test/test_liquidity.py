@@ -209,6 +209,27 @@ class WeightAndSynthesisTests(unittest.TestCase):
         rebuilt = 0.37 * check["short_term_index"] + 0.63 * check["money_index"]
         self.assertTrue(np.allclose(rebuilt, check["liquidity_index"], atol=1e-6))
 
+    def test_total_uses_fixed_group_weights_when_group_missing(self):
+        # 只有短期组数据时，总指数应为 0.37×短期（长期缺失视为 0），而非 100% 短期
+        weekly = pd.Series(
+            np.sin(np.arange(60)) + 2,
+            index=pd.date_range("2025-01-03", periods=60, freq="W-FRI"),
+        )
+        metrics = {
+            "dr007": weekly.copy(),
+            "margin_balance": weekly * 1000,
+            "margin_balance_yoy": weekly * 0.01,
+        }
+        indices, _, _ = lq.compute_liquidity_indices(metrics)
+        self.assertIn("liquidity_index", indices.columns)
+        self.assertIn("short_term_index", indices.columns)
+        self.assertNotIn("money_index", indices.columns)
+        check = indices.dropna(subset=["liquidity_index", "short_term_index"])
+        self.assertFalse(check.empty)
+        self.assertTrue(
+            np.allclose(check["liquidity_index"], 0.37 * check["short_term_index"], atol=1e-9)
+        )
+
     def test_custom_weights_change_index_and_tables(self):
         metrics = make_source_metrics()
         base_indices, _, _ = lq.compute_liquidity_indices(metrics)
