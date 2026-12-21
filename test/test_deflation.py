@@ -299,6 +299,10 @@ class DeflationCacheAndLayoutTests(unittest.TestCase):
         self.assertLess(raw_pos, deflation_pos)
         self.assertIn('st.subheader("通缩指数原始指标")', app_source)
         self.assertIn("_build_cpi_comparison_chart(", app_source)
+        self.assertIn("_build_capacity_utilization_chart(", app_source)
+        self.assertIn("scale=alt.Scale(domain=[60, 90], nice=False)", app_source)
+        self.assertIn('average_label = "4 季度均线"', app_source)
+        self.assertIn("rolling(window=4, min_periods=4)", app_source)
         self.assertIn('if metric_id == "core_cpi_yoy":\n                    continue', app_source)
         self.assertIn('mark_rule(color="#dc2626", strokeWidth=1)', app_source)
         export_block = app_source.split("raw_charts = globals().get", 1)[1]

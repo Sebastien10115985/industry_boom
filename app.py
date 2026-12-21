@@ -1038,7 +1038,7 @@ DEFLATION_RAW_NOTES: dict[str, str] = {
     "core_cpi_yoy": "单位 %。核心 CPI 当月同比（不含食品和能源），来自国家统计局 CPI 发布表。",
     "gdp_deflator": "蓝色柱为 GDP 平减指数（链式定基，首期=100，左轴），红色曲线为 GDP 平减指数同比（%，右轴），同比以名义增速减实际增速派生。",
     "m1_yoy": "单位 %。M1 同比增速，来自央行货币供应量统计。",
-    "capacity_utilization": "单位 %。全国规模以上工业产能利用率，季度发布。",
+    "capacity_utilization": "单位 %。蓝线为当季值，橙线为近 4 个季度移动平均；纵轴固定为 60%–90%。",
     "urban_unemployment_rate": "单位 %。全国城镇调查失业率，月度发布。",
     "pmi_ex_factory_price": "指数点。PMI 出厂价格指数，来自国家统计局采购经理指数表2。",
     "bond_30y": "单位 %。三十年期国债收益率，原始缓存为日度，指数取每周最后交易日；红色横线为 1.8% 参考线。",
@@ -3202,6 +3202,53 @@ def _build_cpi_comparison_chart(cpi: pd.Series, core_cpi: pd.Series) -> alt.Char
     )
 
 
+def _build_capacity_utilization_chart(series: pd.Series) -> alt.Chart:
+    """展示产能利用率当季值与近 4 个季度移动平均。"""
+    actual_label = "当季值"
+    average_label = "4 季度均线"
+    frame = series.rename(actual_label).sort_index().reset_index()
+    frame.columns = ["date", actual_label]
+    frame[average_label] = frame[actual_label].rolling(window=4, min_periods=4).mean()
+    long = frame.melt(id_vars="date", var_name="指标", value_name="数值").dropna()
+    return (
+        alt.Chart(long)
+        .encode(
+            x=alt.X(
+                "date:T",
+                axis=alt.Axis(
+                    format="%Y-%m",
+                    title="季度",
+                    labelAngle=-30,
+                    labelFontSize=11,
+                    titleFontSize=12,
+                    tickCount=8,
+                ),
+            ),
+            y=alt.Y(
+                "数值:Q",
+                title="产能利用率（%）",
+                scale=alt.Scale(domain=[60, 90], nice=False),
+                axis=alt.Axis(labelFontSize=11, titleFontSize=12, tickCount=6),
+            ),
+            color=alt.Color(
+                "指标:N",
+                scale=alt.Scale(
+                    domain=[actual_label, average_label],
+                    range=["#2563eb", "#f59e0b"],
+                ),
+                legend=alt.Legend(title=None, orient="top"),
+            ),
+            tooltip=[
+                alt.Tooltip("date:T", title="季度", format="%Y-%m"),
+                alt.Tooltip("指标:N", title="指标"),
+                alt.Tooltip("数值:Q", title="产能利用率（%）", format=".2f"),
+            ],
+        )
+        .mark_line(strokeWidth=2, clip=True)
+        .properties(height=520, width="container")
+    )
+
+
 def render_liquidity_block(
     series: pd.Series,
     *,
@@ -3864,6 +3911,8 @@ with liquidity_tab:
                         balance_unit="点",
                         monthly=True,
                     )
+                elif metric_id == "capacity_utilization":
+                    metric_chart = _build_capacity_utilization_chart(display_series)
                 elif core_display_series is not None and not core_display_series.empty:
                     metric_chart = _build_cpi_comparison_chart(
                         display_series, core_display_series
