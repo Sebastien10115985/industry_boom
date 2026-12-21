@@ -274,8 +274,7 @@ def compute_liquidity_indices(
     missing = [metric_id for metric_id in METRICS if metric_id not in prepared]
     for metric_id in missing:
         label = str(METRICS[metric_id]["label"])
-        mode = "待手动导入" if metric_id == "social_financing_yoy" else "暂无缓存"
-        notes.append(f"{label}：{mode}，参与合成时其权重已在组内按现有指标归一化。")
+        notes.append(f"{label}：暂无缓存，参与合成时其权重已在组内按现有指标归一化。")
 
     weekly_frames = {
         metric_id: series
