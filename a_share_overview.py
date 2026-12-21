@@ -14,6 +14,7 @@ turnover_rate / retrieved_at``；每次更新覆盖为最新一个交易日快�
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from pathlib import Path
 
@@ -21,6 +22,8 @@ import pandas as pd
 
 DEFAULT_CACHE_PATH = Path(__file__).resolve().parent / "data" / "a_share_turnover.csv"
 COLUMNS = ["date", "amount_yi", "market_cap_yi", "turnover_rate", "retrieved_at"]
+HISTORY_CACHE_PATH = Path(__file__).resolve().parent / "data" / "a_share_turnover_history.csv"
+HISTORY_COLUMNS = ["date", "turnover_rate", "monthly_amount_yi", "market_cap_yi"]
 
 
 class AShareOverviewError(RuntimeError):
@@ -88,3 +91,78 @@ def save_turnover(frame: pd.DataFrame) -> None:
         return
     DEFAULT_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
     frame[COLUMNS].to_csv(DEFAULT_CACHE_PATH, index=False, encoding="utf-8-sig")
+
+
+def fetch_a_share_turnover_history(start_year: int = 2014) -> pd.DataFrame:
+    """抓取沪深两市 2014 年以来「月均日换手率」历史。
+
+    月均日换手率 = 月成交额 ÷ 当月交易日数 ÷ 月末总市值，量级与「当日换手率」一致
+    （约 1%~3%）。月度市值与成交额取自东财宏观月度库（非 push2 快照），交易日数用
+    上证指数日线按月计数（新浪，非东财限流接口）。
+    """
+    try:
+        import akshare as ak
+    except ImportError as exc:  # pragma: no cover - 依赖缺失时由调用方提示
+        raise AShareOverviewError("缺少 akshare，请先安装 requirements.txt") from exc
+
+    monthly = ak.macro_china_stock_market_cap()
+    dates: list[pd.Timestamp] = []
+    for text in monthly["数据日期"]:
+        match = re.match(r"(\d{4})年(\d{1,2})月份", str(text))
+        if not match:
+            dates.append(pd.NaT)
+            continue
+        dates.append(
+            pd.Timestamp(int(match.group(1)), int(match.group(2)), 1) + pd.offsets.MonthEnd(0)
+        )
+    monthly["date"] = dates
+    monthly["amount_yi"] = (
+        pd.to_numeric(monthly["成交金额-上海"], errors="coerce")
+        + pd.to_numeric(monthly["成交金额-深圳"], errors="coerce")
+    )
+    monthly["cap_yi"] = (
+        pd.to_numeric(monthly["市价总值-上海"], errors="coerce")
+        + pd.to_numeric(monthly["市价总值-深圳"], errors="coerce")
+    )
+    monthly = monthly.dropna(subset=["date", "amount_yi", "cap_yi"])
+    monthly = monthly[monthly["date"] >= pd.Timestamp(f"{start_year}-01-01")].copy()
+
+    sse = ak.stock_zh_index_daily(symbol="sh000001")
+    sse_dates = pd.to_datetime(sse["date"])
+    trade_days = sse_dates.groupby(sse_dates.dt.to_period("M")).size()
+
+    records: list[dict] = []
+    for _, row in monthly.iterrows():
+        period = row["date"].to_period("M")
+        days = int(trade_days.get(period, 21))
+        rate = (row["amount_yi"] / days) / row["cap_yi"] * 100
+        records.append(
+            {
+                "date": row["date"].date().isoformat(),
+                "turnover_rate": round(float(rate), 4),
+                "monthly_amount_yi": round(float(row["amount_yi"]), 2),
+                "market_cap_yi": round(float(row["cap_yi"]), 2),
+            }
+        )
+    return pd.DataFrame(records, columns=HISTORY_COLUMNS).sort_values("date").reset_index(drop=True)
+
+
+def load_cached_turnover_history() -> pd.DataFrame:
+    """读历史缓存；无缓存返回空 DataFrame。"""
+    if not HISTORY_CACHE_PATH.exists():
+        return pd.DataFrame(columns=HISTORY_COLUMNS)
+    frame = pd.read_csv(HISTORY_CACHE_PATH, encoding="utf-8-sig")
+    for column in HISTORY_COLUMNS:
+        if column not in frame.columns:
+            frame[column] = pd.NA
+    for column in ("turnover_rate", "monthly_amount_yi", "market_cap_yi"):
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    return frame[HISTORY_COLUMNS].dropna(subset=["date"]).reset_index(drop=True)
+
+
+def save_turnover_history(frame: pd.DataFrame) -> None:
+    """写历史缓存。"""
+    if frame.empty:
+        return
+    HISTORY_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    frame[HISTORY_COLUMNS].to_csv(HISTORY_CACHE_PATH, index=False, encoding="utf-8-sig")

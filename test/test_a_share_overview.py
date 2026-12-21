@@ -77,6 +77,52 @@ class AShareOverviewTests(unittest.TestCase):
         self.assertTrue(loaded.empty)
         self.assertEqual(list(loaded.columns), ao.COLUMNS)
 
+    def test_fetch_history_computes_daily_turnover(self):
+        monthly = pd.DataFrame(
+            {
+                "数据日期": ["2026年11月份", "2026年12月份"],
+                "市价总值-上海": [644901.06, None],
+                "市价总值-深圳": [371225.18, None],
+                "成交金额-上海": [163151.14, None],
+                "成交金额-深圳": [185486.82, None],
+            }
+        )
+        sse = pd.DataFrame(
+            {"date": pd.bdate_range("2026-11-02", periods=21).astype(str)}
+        )
+        with (
+            mock.patch("akshare.macro_china_stock_market_cap", return_value=monthly),
+            mock.patch("akshare.stock_zh_index_daily", return_value=sse),
+        ):
+            frame = ao.fetch_a_share_turnover_history(start_year=2014)
+
+        self.assertEqual(len(frame), 1)  # 12 月为 NaN 被丢弃，仅保留 11 月
+        self.assertEqual(frame["date"].iloc[0], "2026-11-30")
+        amount = 163151.14 + 185486.82
+        cap = 644901.06 + 371225.18
+        expected = (amount / 21) / cap * 100
+        self.assertAlmostEqual(float(frame["turnover_rate"].iloc[0]), expected, places=3)
+
+    def test_history_cache_roundtrip(self):
+        frame = pd.DataFrame(
+            [
+                {
+                    "date": "2026-11-30",
+                    "turnover_rate": 1.6338,
+                    "monthly_amount_yi": 348637.96,
+                    "market_cap_yi": 1016126.24,
+                }
+            ],
+            columns=ao.HISTORY_COLUMNS,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "history.csv"
+            with mock.patch.object(ao, "HISTORY_CACHE_PATH", cache):
+                ao.save_turnover_history(frame)
+                loaded = ao.load_cached_turnover_history()
+            self.assertEqual(len(loaded), 1)
+            self.assertAlmostEqual(float(loaded["turnover_rate"].iloc[0]), 1.6338)
+
 
 if __name__ == "__main__":
     unittest.main()

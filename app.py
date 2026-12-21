@@ -110,7 +110,14 @@ from customs_provider import (
     update_customs_cn_first,
 )
 from cffex_provider import CffexError, load_if_daily, update_if_daily
-from a_share_overview import fetch_a_share_turnover, load_cached_turnover, save_turnover
+from a_share_overview import (
+    fetch_a_share_turnover,
+    fetch_a_share_turnover_history,
+    load_cached_turnover,
+    load_cached_turnover_history,
+    save_turnover,
+    save_turnover_history,
+)
 from macro_risk import (
     DEFAULT_RISK_VALUES,
     add_comment,
@@ -2732,6 +2739,57 @@ with watch_tab:
         turnover_cols[0].metric("换手率", f"{float(latest['turnover_rate']):.2f}%")
         turnover_cols[1].metric("总成交额", f"{float(latest['amount_yi']):,.0f} 亿元")
         turnover_cols[2].metric("A股总市值", f"{float(latest['market_cap_yi']):,.0f} 亿元")
+
+    st.divider()
+    st.markdown("**A股总换手率历史（2014 年至今）**")
+    st.caption(
+        "月均日换手率 = 月成交额 ÷ 当月交易日数 ÷ 月末总市值，量级与当日换手率一致；红色线为 3% 参考线。"
+    )
+    history_button_col, _ = st.columns([3, 2])
+    if history_button_col.button(
+        "更新历史换手率", key="a_share_turnover_history_update", width="stretch"
+    ):
+        try:
+            with st.spinner("正在抓取历史换手率…"):
+                save_turnover_history(fetch_a_share_turnover_history())
+            st.success("历史换手率已更新。")
+        except Exception as exc:
+            st.error(f"历史换手率更新失败：{exc}")
+    history = load_cached_turnover_history()
+    if history.empty:
+        st.info("暂无历史换手率缓存，点击上方按钮更新。")
+    else:
+        history_frame = history.copy()
+        history_frame["date"] = pd.to_datetime(history_frame["date"])
+        history_frame["turnover_rate"] = pd.to_numeric(history_frame["turnover_rate"])
+        history_line = (
+            alt.Chart(history_frame)
+            .mark_line(color="#2563eb", strokeWidth=2)
+            .encode(
+                x=alt.X("date:T", title=None, axis=alt.Axis(labelAngle=-30, tickCount=8)),
+                y=alt.Y(
+                    "turnover_rate:Q",
+                    title="换手率（%）",
+                    axis=alt.Axis(labelFontSize=11, titleFontSize=12, tickCount=6),
+                ),
+                tooltip=[
+                    alt.Tooltip("date:T", title="月份", format="%Y-%m"),
+                    alt.Tooltip("turnover_rate:Q", title="换手率（%）", format=".2f"),
+                ],
+            )
+            .properties(height=420, width="container")
+        )
+        history_rule = (
+            alt.Chart(pd.DataFrame({"value": [3.0]}))
+            .mark_rule(color="#dc2626", strokeWidth=1)
+            .encode(y=alt.Y("value:Q"))
+        )
+        history_label = (
+            alt.Chart(pd.DataFrame({"value": [3.0], "text": ["3%"]}))
+            .mark_text(align="left", dx=6, dy=-5, color="#dc2626", fontSize=12, fontWeight=600)
+            .encode(x=alt.value(0), y=alt.Y("value:Q"), text="text:N")
+        )
+        st.altair_chart(history_line + history_rule + history_label, width="stretch")
 
 with prosperity_tab:
     st.caption(
