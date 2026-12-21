@@ -63,6 +63,34 @@ class ParseTests(unittest.TestCase):
         self.assertAlmostEqual(ds._row_value(rows, "不包括食品和能源", 1), -0.1)
         self.assertAlmostEqual(ds._row_value(rows, "不包括食品和能源", 2), 0.8)
 
+    def test_article_stat_month_handles_quarters_and_year_boundary(self):
+        from unittest import mock
+
+        cases = {
+            "https://www.stats.gov.cn/sj/zxfb/202604/t1.html": (
+                "<title>一季度国民经济运行总体平稳</title>",
+                "2026-03",
+            ),
+            "https://www.stats.gov.cn/sj/zxfb/202607/t2.html": (
+                "<title>上半年国民经济运行总体平稳</title>",
+                "2026-06",
+            ),
+            "https://www.stats.gov.cn/sj/zxfb/202610/t3.html": (
+                "<title>前三季度国民经济运行总体平稳</title>",
+                "2026-09",
+            ),
+            "https://www.stats.gov.cn/sj/zxfb/202701/t4.html": (
+                "<title>12月份国民经济运行总体平稳</title>",
+                "2026-12",
+            ),
+        }
+        with mock.patch.object(
+            ds, "_request_text", side_effect=lambda url: cases[url][0]
+        ):
+            for url, (_, expected) in cases.items():
+                with self.subTest(url=url):
+                    self.assertEqual(ds._article_stat_month(url), expected)
+
     def test_parse_pmi_ex_factory(self):
         html = """
         <table>
@@ -87,28 +115,107 @@ class ParseTests(unittest.TestCase):
     def test_capacity_history_supports_nbs_alias_and_official_fallback(self):
         from unittest import mock
 
+        history_urls = tuple(
+            f"https://www.stats.gov.cn/sj/zxfb/202407/history_{index}.html"
+            for index in range(3)
+        )
+        history_values = {
+            history_urls[0]: ("2024-06-30", 74.9),
+            history_urls[1]: ("2024-09-30", 75.1),
+            history_urls[2]: ("2024-12-31", 76.2),
+        }
         quarters = ("二", "三", "四")
         html_by_url = {
             url: f"<title>2024年{quarter}季度全国规模以上工业产能利用率</title>"
-            for url, quarter in zip(ds.CAPACITY_UTILIZATION_HISTORY_URLS, quarters)
+            for url, quarter in zip(history_urls, quarters)
         }
         rows_by_url = {
-            ds.CAPACITY_UTILIZATION_HISTORY_URLS[0]: [],
-            ds.CAPACITY_UTILIZATION_HISTORY_URLS[1]: [["规模以上工业", "75.1"]],
-            ds.CAPACITY_UTILIZATION_HISTORY_URLS[2]: [["工业：", "76.2"]],
+            history_urls[0]: [],
+            history_urls[1]: [["规模以上工业", "75.1"]],
+            history_urls[2]: [["工业：", "76.2"]],
         }
         with (
-            mock.patch.object(ds, "_nbs_release_links", return_value=[]),
+            mock.patch.object(
+                ds,
+                "_nbs_datastream",
+                return_value=pd.DataFrame(columns=["date", "value", "source_url"]),
+            ),
+            mock.patch.object(ds, "CAPACITY_UTILIZATION_HISTORY_URLS", history_urls),
+            mock.patch.object(ds, "CAPACITY_UTILIZATION_HISTORY_VALUES", history_values),
+            mock.patch.object(ds, "_nbs_release_links") as release_links,
             mock.patch.object(ds, "_request_text", side_effect=html_by_url.__getitem__),
             mock.patch.object(ds, "_table_rows", side_effect=rows_by_url.__getitem__),
         ):
             frame = ds.fetch_capacity_utilization(full_history=True)
 
+        release_links.assert_not_called()
         self.assertEqual(
             list(frame["date"]),
             list(pd.to_datetime(["2024-06-30", "2024-09-30", "2024-12-31"])),
         )
         self.assertEqual(list(frame["value"]), [74.9, 75.1, 76.2])
+
+    def test_nbs_datastream_parses_values_and_filters_pre_2015(self):
+        from unittest import mock
+
+        response = mock.Mock()
+        response.json.return_value = {
+            "data": [
+                {
+                    "code": "201412SS",
+                    "values": [{"_id": "indicator", "value": "99.0"}],
+                },
+                {
+                    "code": "201501SS",
+                    "values": [
+                        {"_id": "indicator", "value": "49.1"},
+                        {"_id": "other", "value": "50.0"},
+                    ],
+                },
+                {"code": "201502SS", "values": [{"_id": "indicator", "value": ""}]},
+                {
+                    "code": "201503SS",
+                    "values": [{"_id": "indicator", "value": "50.2"}],
+                },
+            ]
+        }
+        with mock.patch.object(ds.requests, "post", return_value=response) as post:
+            frame = ds._nbs_datastream(
+                catalog_id="catalog",
+                root_id="root",
+                indicator_id="indicator",
+                period_code="SS",
+                source_url="source",
+            )
+
+        self.assertEqual(
+            list(frame["date"]), list(pd.to_datetime(["2015-03-31", "2015-09-30"]))
+        )
+        self.assertEqual(list(frame["value"]), [49.1, 50.2])
+        self.assertTrue(post.call_args.kwargs["json"]["dts"][0].startswith("201501SS-"))
+        response.raise_for_status.assert_called_once_with()
+
+    def test_history_fetchers_use_official_indicator_ids(self):
+        from unittest import mock
+
+        expected = pd.DataFrame(columns=["date", "value", "source_url"])
+        with mock.patch.object(ds, "_nbs_datastream", return_value=expected) as stream:
+            self.assertIs(ds.fetch_urban_unemployment_rate(), expected)
+            self.assertIs(ds.fetch_pmi_ex_factory_price(), expected)
+            self.assertIs(ds.fetch_capacity_utilization(), expected)
+
+        self.assertEqual(
+            [call.kwargs["indicator_id"] for call in stream.call_args_list],
+            [
+                "3888eac6062945a79c8a27e5f13d4953",
+                "105a73cd48cc47d4a914ebccdedf24ec",
+                "57ae79552303418087eee8f4f35b4368",
+            ],
+        )
+        self.assertEqual(
+            [call.kwargs["period_code"] for call in stream.call_args_list],
+            ["MM", "MM", "SS"],
+        )
 
 
 class RealRateTests(unittest.TestCase):
@@ -191,6 +298,9 @@ class DeflationCacheAndLayoutTests(unittest.TestCase):
         deflation_pos = app_source.index('st.subheader("通缩指数")')
         self.assertLess(raw_pos, deflation_pos)
         self.assertIn('st.subheader("通缩指数原始指标")', app_source)
+        self.assertIn("_build_cpi_comparison_chart(", app_source)
+        self.assertIn('if metric_id == "core_cpi_yoy":\n                    continue', app_source)
+        self.assertIn('mark_rule(color="#dc2626", strokeWidth=1)', app_source)
         export_block = app_source.split("raw_charts = globals().get", 1)[1]
         self.assertLess(
             export_block.index('"原始指标走势"'), export_block.index('"通缩指数"')

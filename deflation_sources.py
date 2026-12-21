@@ -9,9 +9,8 @@
 
 - CPI / PPI / M1 同比：东方财富 datacenter（国家统计局月度数据转载），JSON 稳定；
 - 核心 CPI：国家统计局 CPI 发布页「其中：不包括食品和能源」同比行；
-- 城镇调查失业率：国家统计局「国民经济运行情况」发布表「全国城镇调查失业率」行；
-- PMI 出厂价格：国家统计局「中国采购经理指数运行情况」表2「出厂价格」列；
-- 产能利用率：国家统计局季度「全国规模以上工业产能利用率」发布页「工业」总体行；
+- 城镇调查失业率 / PMI 出厂价格：国家统计局新版「国家数据」月度数据流；
+- 产能利用率：国家统计局新版季度数据流，早期季度由官方发布页补齐；
 - 30 年期国债收益率：中债国债收益率曲线（与 10 年期同源，取「30年」列）。
 """
 
@@ -24,6 +23,7 @@ from pathlib import Path
 from urllib.parse import urljoin
 
 import pandas as pd
+import requests
 
 from liquidity_sources import (
     CHINABOND_PAGE_URL,
@@ -46,6 +46,25 @@ REPORT_PPI = "RPT_ECONOMY_PPI"
 
 NBS_RECENT_RELEASES_URL = NBS_RELEASE_INDEX_URL
 NBS_BASE = "https://www.stats.gov.cn"
+NBS_DATASTREAM_URL = (
+    "https://data.stats.gov.cn/dg/website/publicrelease/web/external/stream/esData"
+)
+NBS_MONTH_DATA_URL = "https://data.stats.gov.cn/dg/website/page.html#/pc/national/monthData"
+NBS_QUARTER_DATA_URL = (
+    "https://data.stats.gov.cn/dg/website/page.html#/pc/national/quarterData"
+)
+NBS_MONTH_ROOT_ID = "fc982599aa684be7969d7b90b1bd0e84"
+NBS_QUARTER_ROOT_ID = "a94b8b7365a94874968cabbe392cf679"
+NBS_DATASTREAM_HEADERS = {
+    "Accept": "application/json, text/plain, */*",
+    "Content-Type": "application/json;charset=UTF-8",
+    "Origin": "https://data.stats.gov.cn",
+    "Referer": NBS_MONTH_DATA_URL,
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
+    ),
+}
 
 # 通缩指数新增指标登记表（并入 liquidity_sources.SOURCE_REGISTRY 展示）
 DEFLATION_SOURCES: dict[str, dict[str, str]] = {
@@ -80,22 +99,22 @@ DEFLATION_SOURCES: dict[str, dict[str, str]] = {
     "urban_unemployment_rate": {
         "label": "全国城镇调查失业率",
         "frequency": "月频",
-        "provider": "国家统计局《国民经济运行情况》发布表",
-        "url": NBS_RECENT_RELEASES_URL,
+        "provider": "国家统计局国家数据月度库",
+        "url": NBS_MONTH_DATA_URL,
         "mode": "自动",
     },
     "pmi_ex_factory_price": {
         "label": "PMI 出厂价格指数",
         "frequency": "月频",
-        "provider": "国家统计局《中国采购经理指数运行情况》表2",
-        "url": NBS_RECENT_RELEASES_URL,
+        "provider": "国家统计局国家数据月度库（制造业采购经理指数）",
+        "url": NBS_MONTH_DATA_URL,
         "mode": "自动",
     },
     "capacity_utilization": {
         "label": "全国规模以上工业产能利用率",
         "frequency": "季频",
-        "provider": "国家统计局《全国规模以上工业产能利用率》季度发布",
-        "url": "https://www.stats.gov.cn/sj/zxfb/",
+        "provider": "国家统计局国家数据季度库及季度发布",
+        "url": NBS_QUARTER_DATA_URL,
         "mode": "自动",
     },
     "bond_30y": {
@@ -161,6 +180,73 @@ def _monthly_frame(rows: list[tuple[str, object]], url: str) -> pd.DataFrame:
     return frame.sort_values("date").reset_index(drop=True)
 
 
+def _nbs_datastream(
+    *,
+    catalog_id: str,
+    root_id: str,
+    indicator_id: str,
+    period_code: str,
+    source_url: str,
+) -> pd.DataFrame:
+    """读取国家统计局新版数据流，返回单个指标的 2015 年以来完整序列。"""
+    end = date.today()
+    end_year, end_month = end.year, end.month
+    if period_code == "SS":
+        completed_quarter = (end.month - 1) // 3
+        if completed_quarter == 0:
+            end_year -= 1
+            end_month = 4
+        else:
+            end_month = completed_quarter
+    headers = {
+        **NBS_DATASTREAM_HEADERS,
+        "Referer": NBS_QUARTER_DATA_URL if period_code == "SS" else NBS_MONTH_DATA_URL,
+    }
+    response = requests.post(
+        NBS_DATASTREAM_URL,
+        headers=headers,
+        json={
+            "cid": catalog_id,
+            "indicatorIds": [indicator_id],
+            "daCatalogId": "",
+            "das": [{"text": "全国", "value": "000000000000"}],
+            "dts": [f"201501{period_code}-{end_year}{end_month:02d}{period_code}"],
+            "showType": "1",
+            "rootId": root_id,
+        },
+        timeout=30,
+    )
+    response.raise_for_status()
+    records: list[dict] = []
+    for period in response.json().get("data") or []:
+        match = re.fullmatch(r"(20\d{2})(\d{2})(MM|SS)", str(period.get("code", "")))
+        if not match:
+            continue
+        period_number = int(match.group(2))
+        if match.group(3) == "SS":
+            if not 1 <= period_number <= 4:
+                continue
+            month = period_number * 3
+        else:
+            if not 1 <= period_number <= 12:
+                continue
+            month = period_number
+        day = pd.Timestamp(
+            year=int(match.group(1)), month=month, day=1
+        ) + pd.offsets.MonthEnd(0)
+        if day < pd.Timestamp("2015-01-01"):
+            continue
+        for item in period.get("values") or []:
+            if item.get("_id") != indicator_id:
+                continue
+            value = pd.to_numeric(item.get("value"), errors="coerce")
+            if pd.isna(value):
+                continue
+            records.append({"date": day, "value": float(value), "source_url": source_url})
+    frame = pd.DataFrame(records, columns=["date", "value", "source_url"]).drop_duplicates("date")
+    return frame.sort_values("date").reset_index(drop=True)
+
+
 def fetch_cpi_yoy() -> pd.DataFrame:
     """CPI 当月同比（%）。"""
     url = DEFLATION_SOURCES["cpi_yoy"]["url"]
@@ -181,19 +267,55 @@ def fetch_ppi_yoy() -> pd.DataFrame:
     return _monthly_frame(rows, url)
 
 
-NBS_INDEX_PAGES = 8  # 「最新发布」逐页回溯（季度产能利用率发布常在第 2 页）；历史随每日刷新累积
-NBS_CAPACITY_HISTORY_PAGES = 70  # 一次性回填 2022 年以来产能利用率所需的最大翻页范围
-# 2024 年部分季度发布在「最新发布」之外的栏目，历史回填时补充这些官方原文链接
-CAPACITY_UTILIZATION_HISTORY_URLS = (
+NBS_INDEX_PAGES = 8  # 日常增量更新只扫描最新发布栏目首页附近
+NBS_HISTORY_PAGES = 260  # 其他指标一次性回填时所需的归档翻页范围
+# 数据流尚未覆盖的早期季度，以及「最新发布」之外栏目的部分季度官方原文
+CAPACITY_UTILIZATION_HISTORY_URLS = tuple(
+    f"https://www.stats.gov.cn/sj/zxfb/202302/t20230203_{article_id}.html"
+    for article_id in (
+        "1899824",
+        "1899908",
+        "1899996",
+        "1900111",
+        "1900206",
+        "1900282",
+        "1900369",
+        "1900478",
+        "1900601",
+        "1900685",
+        "1900787",
+        "1900877",
+        "1900971",
+    )
+) + (
     "https://www.stats.gov.cn/sj/zxfb/202407/t20240715_1955616.html",
     "https://www.stats.gov.cn/zwfwck/sjfb/202410/t20241018_1957036.html",
     "https://www.stats.gov.cn/xxgk/sjfb/zxfb2020/202501/t20250117_1958324.html",
 )
-# 官方发布页给出的 2024 年 Q2/Q3/Q4 当季值；原文访问受限时用于历史回填兜底
+# 官方发布页给出的当季值；原文访问受限时用于历史回填兜底
 CAPACITY_UTILIZATION_HISTORY_VALUES = {
-    CAPACITY_UTILIZATION_HISTORY_URLS[0]: ("2024-06-30", 74.9),
-    CAPACITY_UTILIZATION_HISTORY_URLS[1]: ("2024-09-30", 75.1),
-    CAPACITY_UTILIZATION_HISTORY_URLS[2]: ("2024-12-31", 76.2),
+    url: (day, value)
+    for url, (day, value) in zip(
+        CAPACITY_UTILIZATION_HISTORY_URLS,
+        (
+            ("2017-12-31", 78.0),
+            ("2018-03-31", 76.5),
+            ("2018-06-30", 76.8),
+            ("2018-09-30", 76.5),
+            ("2018-12-31", 76.0),
+            ("2019-03-31", 75.9),
+            ("2019-06-30", 76.4),
+            ("2019-09-30", 76.4),
+            ("2019-12-31", 77.5),
+            ("2020-03-31", 67.3),
+            ("2020-06-30", 74.4),
+            ("2020-09-30", 76.7),
+            ("2020-12-31", 78.0),
+            ("2024-06-30", 74.9),
+            ("2024-09-30", 75.1),
+            ("2024-12-31", 76.2),
+        ),
+    )
 }
 
 
@@ -253,43 +375,70 @@ def _release_month(url: str) -> str | None:
 
 
 def _article_stat_month(url: str) -> str | None:
-    """从文章标题取统计月份（如「11月份经济运行…」→ 结合 URL 年份得 2026-11）。
-
-    标题常只写「11月份」而年份在 URL 路径（/202612/）中；正文里的「2026年12月」
-    多为发布日期，不能当统计月份，因此优先用标题的「N月份」+ URL 年份。
-    """
+    """从文章标题识别统计月份，正确处理季度标题与跨年发布。"""
     html = _request_text(url)
     title_match = re.search(r"<title>(.*?)</title>", html, re.S | re.I)
     title = re.sub(r"<[^>]+>", "", title_match.group(1)) if title_match else ""
-    year_match = re.search(r"/(20\d{2})\d{2}/", url)
-    year = year_match.group(1) if year_match else None
+    release_match = re.search(r"/(20\d{2})(\d{2})/", url)
+    title_year_match = re.search(r"(20\d{2})年", title)
+    year = (
+        int(title_year_match.group(1))
+        if title_year_match
+        else int(release_match.group(1))
+        if release_match
+        else None
+    )
     month_match = re.search(r"(?:^|\D)(\d{1,2})月[份]?", title)
-    if month_match and year:
-        return f"{int(year):04d}-{int(month_match.group(1)):02d}"
-    match = re.search(r"(20\d{2})年(\d{1,2})月", title)
-    if match:
-        return f"{int(match.group(1)):04d}-{int(match.group(2)):02d}"
+    month = int(month_match.group(1)) if month_match else None
+    if month is None:
+        quarter_months = {
+            "一季度": 3,
+            "上半年": 6,
+            "二季度": 6,
+            "前三季度": 9,
+            "三季度": 9,
+            "全年": 12,
+            "四季度": 12,
+        }
+        month = next(
+            (value for keyword, value in quarter_months.items() if keyword in title),
+            None,
+        )
+    if month is not None and year is not None:
+        if not title_year_match and month == 12 and release_match and release_match.group(2) == "01":
+            year -= 1
+        return f"{year:04d}-{month:02d}"
     return _release_month(url)
 
 
-def _nbs_month_metric(keyword: str, row_keyword: str, column: int, metric_id: str) -> pd.DataFrame:
+def _nbs_month_metric(
+    keyword: str,
+    row_keyword: str,
+    column: int,
+    metric_id: str,
+    full_history: bool = False,
+) -> pd.DataFrame:
     """从最新发布里按标题关键字找文章，解析表格行，取指定列同比值。"""
-    url = DEFLATION_SOURCES[metric_id]["url"]
     records: list[dict] = []
-    for article in _nbs_release_links(keyword):
-        month = _article_stat_month(article)
-        if not month:
+    links = _nbs_release_links(
+        keyword,
+        limit=None if full_history else 6,
+        pages=NBS_HISTORY_PAGES if full_history else NBS_INDEX_PAGES,
+    )
+    for article in links:
+        try:
+            month = _article_stat_month(article)
+            if not month:
+                continue
+            value = _row_value(_table_rows(article), row_keyword, column)
+        except Exception:  # noqa: BLE001 - 单篇归档不可访问不影响其余历史
             continue
-        value = _row_value(_table_rows(article), row_keyword, column)
         if value is None:
             continue
-        records.append(
-            {
-                "date": pd.to_datetime(month) + pd.offsets.MonthEnd(0),
-                "value": value,
-                "source_url": article,
-            }
-        )
+        day = pd.to_datetime(month) + pd.offsets.MonthEnd(0)
+        if full_history and day < pd.Timestamp("2015-01-01"):
+            continue
+        records.append({"date": day, "value": value, "source_url": article})
     frame = pd.DataFrame(records, columns=["date", "value", "source_url"]).drop_duplicates("date")
     return frame.sort_values("date").reset_index(drop=True)
 
@@ -299,21 +448,26 @@ def fetch_core_cpi_yoy() -> pd.DataFrame:
     return _nbs_month_metric("居民消费价格", "不包括食品和能源", 2, "core_cpi_yoy")
 
 
-def fetch_urban_unemployment_rate() -> pd.DataFrame:
-    """全国城镇调查失业率（%）：国民经济运行发布表对应行当月列。"""
-    return _nbs_month_metric("经济运行", "城镇调查失业率", 1, "urban_unemployment_rate")
+def fetch_urban_unemployment_rate(full_history: bool = False) -> pd.DataFrame:
+    """全国城镇调查失业率（%），官方月度序列自 2018 年 1 月起发布。"""
+    return _nbs_datastream(
+        catalog_id="ee3b7046b390415b9b7745e3d16f6052",
+        root_id=NBS_MONTH_ROOT_ID,
+        indicator_id="3888eac6062945a79c8a27e5f13d4953",
+        period_code="MM",
+        source_url=NBS_MONTH_DATA_URL,
+    )
 
 
-def fetch_pmi_ex_factory_price() -> pd.DataFrame:
-    """PMI 出厂价格指数：中国采购经理指数发布表2「出厂价格」列的历史序列。
-
-    每期发布的表2 含最近 13 个月，因此从最新一期一次解析完整历史，避免逐篇抓取。
-    """
-    url = DEFLATION_SOURCES["pmi_ex_factory_price"]["url"]
-    articles = _nbs_release_links("采购经理指数", limit=1)
-    if not articles:
-        return pd.DataFrame(columns=["date", "value", "source_url"])
-    return _parse_pmi_ex_factory(articles[0])
+def fetch_pmi_ex_factory_price(full_history: bool = False) -> pd.DataFrame:
+    """制造业 PMI 出厂价格指数，官方分项序列自 2016 年 2 月起发布。"""
+    return _nbs_datastream(
+        catalog_id="93ffbb1aa85740d3aa2618371508b606",
+        root_id=NBS_MONTH_ROOT_ID,
+        indicator_id="105a73cd48cc47d4a914ebccdedf24ec",
+        period_code="MM",
+        source_url=NBS_MONTH_DATA_URL,
+    )
 
 
 def _parse_pmi_ex_factory(url: str) -> pd.DataFrame:
@@ -363,40 +517,60 @@ def _parse_pmi_ex_factory_from_html(html: str, url: str) -> pd.DataFrame:
 
 
 def fetch_capacity_utilization(full_history: bool = False) -> pd.DataFrame:
-    """工业产能利用率（%）：季度发布页「工业」总体行当季值。
-
-    默认只扫最新发布页；``full_history=True`` 时扩展翻页并保留 2022 年以来全部季度。
-    """
-    url = DEFLATION_SOURCES["capacity_utilization"]["url"]
-    records: list[dict] = []
-    links = _nbs_release_links(
-        "产能利用率",
-        limit=None if full_history else 6,
-        pages=NBS_CAPACITY_HISTORY_PAGES if full_history else NBS_INDEX_PAGES,
+    """工业产能利用率（%），官方季度序列自 2017 年四季度起发布。"""
+    stream = _nbs_datastream(
+        catalog_id="56a7def4ab0749d8800eab2415f90b54",
+        root_id=NBS_QUARTER_ROOT_ID,
+        indicator_id="57ae79552303418087eee8f4f35b4368",
+        period_code="SS",
+        source_url=NBS_QUARTER_DATA_URL,
     )
-    if full_history:
-        links.extend(
-            url for url in CAPACITY_UTILIZATION_HISTORY_URLS if url not in links
-        )
+    if not full_history:
+        return stream
+    historical = _fetch_capacity_utilization_releases(full_history=True)
+    if historical.empty:
+        return stream
+    if stream.empty:
+        return historical
+    return (
+        pd.concat([stream, historical], ignore_index=True)
+        .drop_duplicates("date", keep="first")
+        .sort_values("date")
+        .reset_index(drop=True)
+    )
+
+
+def _fetch_capacity_utilization_releases(full_history: bool = False) -> pd.DataFrame:
+    """从季度发布页补充新版数据接口尚未覆盖的早期产能利用率。"""
+    records: list[dict] = []
+    links = (
+        list(CAPACITY_UTILIZATION_HISTORY_URLS)
+        if full_history
+        else _nbs_release_links("产能利用率", limit=6, pages=NBS_INDEX_PAGES)
+    )
     for article in links:
-        match = re.search(r"(20\d{2})年(一|二|三|四)季度", article) or re.search(
-            r"(20\d{2})年(一|二|三|四)季度", _request_text(article)[:2000]
-        )
-        quarter = None
-        if match:
-            qmap = {"一": 1, "二": 2, "三": 3, "四": 4}
-            quarter = (int(match.group(1)), qmap[match.group(2)])
-        else:
-            month = _release_month(article)
-            if month:
-                year, m = int(month[:4]), int(month[5:])
-                quarter = (year, (m - 1) // 3 + 1)
-        if not quarter:
-            continue
-        if full_history and quarter[0] < 2022:
+        try:
+            match = re.search(r"(20\d{2})年(一|二|三|四)季度", article) or re.search(
+                r"(20\d{2})年(一|二|三|四)季度", _request_text(article)[:2000]
+            )
+            quarter = None
+            if match:
+                qmap = {"一": 1, "二": 2, "三": 3, "四": 4}
+                quarter = (int(match.group(1)), qmap[match.group(2)])
+            else:
+                month = _release_month(article)
+                if month:
+                    year, m = int(month[:4]), int(month[5:])
+                    quarter = (year, (m - 1) // 3 + 1)
+            if not quarter:
+                continue
+            if full_history and quarter[0] < 2015:
+                continue
+            rows = _table_rows(article)
+        except Exception:  # noqa: BLE001 - 单篇归档不可访问不影响其余历史
             continue
         value = None
-        for row in _table_rows(article):
+        for row in rows:
             if row and row[0].strip().rstrip("：:") in {"工业", "规模以上工业"}:
                 for cell in row[1:]:
                     candidate = pd.to_numeric(cell, errors="coerce")

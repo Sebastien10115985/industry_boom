@@ -1033,7 +1033,7 @@ DEFLATION_RAW_METRICS: tuple[str, ...] = (
 )
 
 DEFLATION_RAW_NOTES: dict[str, str] = {
-    "cpi_yoy": "单位 %。CPI 当月同比，东方财富转载的国家统计局月度数据。",
+    "cpi_yoy": "单位 %。蓝线为 CPI 当月同比，橙线为核心 CPI 当月同比（不含食品和能源）；分别来自东方财富转载的国家统计局月度数据与国家统计局 CPI 发布表。",
     "ppi_yoy": "单位 %。PPI 当月同比，东方财富转载的国家统计局月度数据。",
     "core_cpi_yoy": "单位 %。核心 CPI 当月同比（不含食品和能源），来自国家统计局 CPI 发布表。",
     "gdp_deflator": "蓝色柱为 GDP 平减指数（链式定基，首期=100，左轴），红色曲线为 GDP 平减指数同比（%，右轴），同比以名义增速减实际增速派生。",
@@ -3148,13 +3148,58 @@ def _add_yield_reference_line(chart: alt.Chart, value: float, label: str) -> alt
     """给收益率曲线叠加一条红色水平参考线。"""
     rule = (
         alt.Chart(pd.DataFrame({"value": [value]}))
-        .mark_rule(color="#dc2626", strokeWidth=2)
+        .mark_rule(color="#dc2626", strokeWidth=1)
         .encode(
             y=alt.Y("value:Q"),
             tooltip=[alt.Tooltip("value:Q", title=label, format=".2f")],
         )
     )
     return chart + rule
+
+
+def _build_cpi_comparison_chart(cpi: pd.Series, core_cpi: pd.Series) -> alt.Chart:
+    """用不同颜色在同一坐标系展示 CPI 与核心 CPI 当月同比。"""
+    cpi_label = "CPI 当月同比"
+    core_label = "核心 CPI 当月同比（不含食品和能源）"
+    frame = pd.concat(
+        [cpi.rename(cpi_label), core_cpi.rename(core_label)], axis=1
+    ).rename_axis("date").reset_index()
+    long = frame.melt(id_vars="date", var_name="指标", value_name="同比").dropna()
+    return (
+        alt.Chart(long)
+        .encode(
+            x=alt.X(
+                "date:T",
+                axis=alt.Axis(
+                    format="%Y-%m",
+                    title="月份",
+                    labelAngle=-30,
+                    labelFontSize=11,
+                    titleFontSize=12,
+                    tickCount=8,
+                ),
+            ),
+            y=alt.Y(
+                "同比:Q",
+                title="当月同比（%）",
+                axis=alt.Axis(labelFontSize=11, titleFontSize=12, tickCount=6),
+            ),
+            color=alt.Color(
+                "指标:N",
+                scale=alt.Scale(
+                    domain=[cpi_label, core_label], range=["#2563eb", "#f59e0b"]
+                ),
+                legend=alt.Legend(title=None, orient="top"),
+            ),
+            tooltip=[
+                alt.Tooltip("date:T", title="月份", format="%Y-%m"),
+                alt.Tooltip("指标:N", title="指标"),
+                alt.Tooltip("同比:Q", title="当月同比（%）", format=".2f"),
+            ],
+        )
+        .mark_line(strokeWidth=2)
+        .properties(height=520, width="container")
+    )
 
 
 def render_liquidity_block(
@@ -3787,8 +3832,19 @@ with liquidity_tab:
             )
             deflation_raw_charts: list[tuple[str, alt.Chart]] = []
             for metric_id in DEFLATION_RAW_METRICS:
+                if metric_id == "core_cpi_yoy":
+                    continue
                 raw_series = liquidity_metrics.get(metric_id)
                 label = DEFLATION_METRIC_LABELS[metric_id]
+                core_display_series = None
+                if metric_id == "cpi_yoy":
+                    core_raw_series = liquidity_metrics.get("core_cpi_yoy")
+                    if core_raw_series is not None and not core_raw_series.empty:
+                        core_display_series = prepare_metric_display_series(
+                            "core_cpi_yoy", core_raw_series
+                        ).dropna()
+                    if core_display_series is not None and not core_display_series.empty:
+                        label = "CPI 与核心 CPI 当月同比"
                 st.markdown(f"**{label}**")
                 if raw_series is None or raw_series.empty:
                     st.info("本地暂无该指标缓存，点上方「从公开数据源更新流动性数据」即可补齐。")
@@ -3807,6 +3863,10 @@ with liquidity_tab:
                         yoy_name="GDP 平减指数同比",
                         balance_unit="点",
                         monthly=True,
+                    )
+                elif core_display_series is not None and not core_display_series.empty:
+                    metric_chart = _build_cpi_comparison_chart(
+                        display_series, core_display_series
                     )
                 else:
                     raw_frame = display_series.rename("数值").reset_index()
