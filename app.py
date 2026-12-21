@@ -63,6 +63,11 @@ from industry_match import (
     industry_options,
     search_industries,
 )
+from deflation import (
+    DEFLATION_INDEX_LABELS,
+    DEFLATION_METRICS,
+    compute_deflation_indices,
+)
 from liquidity import (
     INDEX_LABELS,
     METRICS,
@@ -3515,6 +3520,31 @@ with liquidity_tab:
             st.caption("十年期国债收益率为周频数据，其余四项为月频数据；月度数据按次月 10 日生效。")
 
             st.divider()
+            st.subheader("通缩指数")
+            st.caption(
+                "通缩指数数值越大越通缩，按物价实测、货币信用、需求与产能、利率与预期四维加权合成；"
+                "口径与流动性指数相反，请勿混读。指标同向化后按滚动窗口标准化，组内缺失按现有权重归一化。"
+            )
+            deflation_indices, deflation_components, deflation_notes = compute_deflation_indices(
+                liquidity_metrics
+            )
+            for note in deflation_notes:
+                st.caption(note)
+            if deflation_indices.empty:
+                st.info("通缩指数缓存数据还不足以计算，请先更新数据。")
+            else:
+                render_liquidity_block(
+                    deflation_indices["deflation_index"],
+                    label=DEFLATION_INDEX_LABELS["deflation_index"],
+                    compare_window=52,
+                    monthly=False,
+                )
+                st.dataframe(
+                    deflation_components.drop(columns=["metric"], errors="ignore"),
+                    width="stretch",
+                    hide_index=True,
+                )
+            st.divider()
             st.subheader("原始指标走势")
             st.caption(
                 "各指标的原始值走势（未同向化、未标准化），直接读取本地留存数据，离线可查看；"
@@ -5266,6 +5296,61 @@ def _export_wechat_content() -> dict[str, Any]:
                 .properties(height=320, width=900)
             )
             add_image("流动性三条曲线", prepare_chart(liquidity_chart, width=900))
+
+    # ---- 通缩指数 ----
+    deflation_export = globals().get("deflation_indices")
+    if deflation_export is not None and not getattr(deflation_export, "empty", False):
+        blocks.append({"kind": "heading", "title": "通缩指数", "level": 3})
+        blocks.append(
+            {
+                "kind": "text",
+                "content": (
+                    "通缩指数数值越大越通缩，按物价实测、货币信用、需求与产能、利率与预期四维加权合成，"
+                    "口径与流动性指数相反。指标同向化后按滚动窗口标准化，组内缺失按现有权重归一化。"
+                ),
+            }
+        )
+        dframe = deflation_export.reset_index()
+        ddate_col = "date" if "date" in dframe.columns else str(dframe.columns[0])
+        dvalue_cols = [
+            c
+            for c in ("deflation_index", "price_index", "credit_index", "demand_index", "rates_index")
+            if c in dframe.columns
+        ]
+        if dvalue_cols:
+            dlong = dframe.melt(
+                id_vars=[ddate_col], value_vars=dvalue_cols,
+                var_name="曲线", value_name="分数",
+            )
+            dlong["曲线"] = dlong["曲线"].map(DEFLATION_INDEX_LABELS)
+            dlabels = [DEFLATION_INDEX_LABELS[c] for c in dvalue_cols]
+            dlow, dhigh = float(dlong["分数"].min()), float(dlong["分数"].max())
+            dpad = max((dhigh - dlow) * 0.18, 0.5)
+            dcolor_range = ["#2563eb", "#f97316", "#16a34a", "#9333ea", "#dc2626"][: len(dlabels)]
+            dchart = (
+                alt.Chart(dlong)
+                .mark_line(strokeWidth=2.5)
+                .encode(
+                    x=alt.X(f"{ddate_col}:T", title="日期"),
+                    y=alt.Y(
+                        "分数:Q",
+                        title="通缩指数（Z 分，越大越通缩）",
+                        scale=alt.Scale(domain=[dlow - dpad, dhigh + dpad], zero=False),
+                    ),
+                    color=alt.Color(
+                        "曲线:N", title="指数",
+                        scale=alt.Scale(domain=dlabels, range=dcolor_range),
+                        legend=alt.Legend(orient="right", title="指数"),
+                    ),
+                    tooltip=[
+                        alt.Tooltip(f"{ddate_col}:T", title="日期"),
+                        alt.Tooltip("曲线:N", title="指数"),
+                        alt.Tooltip("分数:Q", title="分数", format=".2f"),
+                    ],
+                )
+                .properties(height=320, width=900)
+            )
+            add_image("通缩指数曲线", prepare_chart(dchart, width=900))
     blocks.append({"kind": "heading", "title": "成分参数及权重", "level": 3})
     blocks.append(
         {"kind": "text", "content": format_weight_note(globals().get("liquidity_weight_table"))}

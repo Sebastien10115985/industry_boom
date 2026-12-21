@@ -65,6 +65,7 @@ PBC_PSL_WORK_INDEX_URL = (
 )
 MOF_FISCAL_INDEX_URL = "https://gks.mof.gov.cn/tongjishuju/"
 DEFAULT_MOF_FISCAL_PAGES = 7  # 覆盖 2022 年以来的《财政收支情况》
+NBS_RELEASE_INDEX_URL = "https://www.stats.gov.cn/sj/zxfb/"  # 统计局「最新发布」栏目，通缩指数抓取用
 
 # 财政部《财政收支情况》「主要税收收入项目」：指标 ID → 正文项目名
 # 证券交易印花税对应股市交易活跃度，契税对应房市交易活跃度
@@ -1131,6 +1132,15 @@ def update_liquidity_cache(progress=None) -> dict[str, int]:
         report(total, total, f"社融数据更新失败：{exc}")
     counts["social_financing_stock"] = len(load_cached_metric("social_financing_stock"))
     counts["social_financing_yoy"] = len(load_cached_metric("social_financing_yoy"))
+
+    # 通缩指数新增指标（独立模块，逐源异常自行消化）
+    report(total, total, "正在更新通缩指数相关指标")
+    try:
+        from deflation_sources import update_deflation_cache
+
+        counts.update(update_deflation_cache(progress=progress))
+    except Exception as exc:  # noqa: BLE001 - 不影响流动性主流程
+        report(total, total, f"通缩指数数据更新失败：{exc}")
 
     report(total, total, "流动性数据更新完成")
     return counts
