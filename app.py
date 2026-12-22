@@ -2339,6 +2339,41 @@ def _scan_bullish_candle_pool(
     )
 
 
+def _run_observation_scans(
+    progress: Any | None = None, as_of: str | None = None
+) -> dict[str, tuple[pd.DataFrame, list[str]]]:
+    """同时扫描底部放量与收阳观察两个标的池，共用同一观察库与日线缓存。
+
+    两次扫描共用一次日线补齐（第一次联网后，第二次命中缓存），并各自写入
+    缓存文件，实现「点任意一个按钮，两个池一起更新」。
+    """
+    scan_date = as_of or date.today().isoformat()
+    bottom_warnings: list[str] = []
+    bullish_warnings: list[str] = []
+    bottom_pool, bottom_failed = _scan_bottom_volume_pool(bottom_warnings, progress)
+    bullish_pool, bullish_failed = _scan_bullish_candle_pool(bullish_warnings, progress)
+    bottom_failures = sorted(set(bottom_failed + bottom_warnings))
+    bullish_failures = sorted(set(bullish_failed + bullish_warnings))
+    save_bottom_volume_cache(
+        bottom_pool,
+        bottom_failures,
+        scanned=len(bottom_volume_source),
+        as_of=scan_date,
+        universe=bottom_volume_source,
+    )
+    save_bullish_candle_cache(
+        bullish_pool,
+        bullish_failures,
+        scanned=len(bottom_volume_source),
+        as_of=scan_date,
+        universe=bottom_volume_source,
+    )
+    return {
+        "bottom": (bottom_pool, bottom_failures),
+        "bullish": (bullish_pool, bullish_failures),
+    }
+
+
 @st.dialog("机器人推送配置")
 def _notify_config_dialog(owner_id: str, is_admin: bool) -> None:
     st.write("配置 Server酱 / 企业微信 / 钉钉机器人 Webhook，获取每日通知。")
@@ -2472,42 +2507,38 @@ with watch_tab:
     )
     scan_col, config_col = st.columns([3, 2], gap="small")
     if scan_col.button("底部放量观察", key="bottom_volume_scan", width="stretch", type="primary"):
-        scan_warnings: list[str] = []
-        with st.spinner("正在扫描全量观察库并补齐个股日线…"):
+        with st.spinner("正在扫描全量观察库（底部放量 + 收阳）…"):
             progress = st.progress(0.0)
 
             def _advance(done: int, total: int) -> None:
                 progress.progress(done / total if total else 1.0)
 
-            pool, failed = _scan_bottom_volume_pool(scan_warnings, _advance)
-        failed = sorted(set(failed + scan_warnings))
+            results = _run_observation_scans(_advance)
+        pool, failed = results["bottom"]
+        bullish_pool, bullish_failed = results["bullish"]
         scan_date = date.today().isoformat()
-        try:
-            save_bottom_volume_cache(
-                pool,
-                failed,
-                scanned=len(bottom_volume_source),
-                as_of=scan_date,
-                universe=bottom_volume_source,
-            )
-            cache_saved = True
-        except Exception as exc:
-            cache_saved = False
-            st.warning(f"结果已显示，但写入缓存失败：{exc}")
+        scan_date_label = scan_date.replace("-", ".")
         st.session_state["bottom_volume_pool"] = pool
         st.session_state["bottom_volume_failures"] = failed
-        st.session_state["bottom_volume_date"] = scan_date.replace("-", ".")
+        st.session_state["bottom_volume_date"] = scan_date_label
         st.session_state["bottom_volume_cache_info"] = (
-            f"本次查询：{scan_date.replace('-', '.')} 生成，扫描 {len(bottom_volume_source)} 只，"
-            + ("已全量替换缓存。" if cache_saved else "缓存未更新。")
+            f"本次查询：{scan_date_label} 生成，扫描 {len(bottom_volume_source)} 只，两个池均已替换缓存。"
         )
-        saved_cache = load_bottom_volume_cache() if cache_saved else None
-        st.session_state["bottom_volume_cache_stamp"] = (
-            bottom_volume_cache_stamp(saved_cache) if saved_cache else ""
+        st.session_state["bottom_volume_cache_stamp"] = bottom_volume_cache_stamp(
+            load_bottom_volume_cache() or {}
+        )
+        st.session_state["bullish_pool"] = bullish_pool
+        st.session_state["bullish_failures"] = bullish_failed
+        st.session_state["bullish_date"] = scan_date_label
+        st.session_state["bullish_cache_info"] = (
+            f"本次查询：{scan_date_label} 生成，扫描 {len(bottom_volume_source)} 只，两个池均已替换缓存。"
+        )
+        st.session_state["bullish_cache_stamp"] = pool_cache_stamp(
+            load_bullish_candle_cache() or {}
         )
         st.success(
-            f"扫描完成：共 {len(bottom_volume_source)} 只，命中 {len(pool)} 只，"
-            f"失败 {len(failed)} 只。"
+            f"扫描完成：共 {len(bottom_volume_source)} 只；底部放量命中 {len(pool)} 只、"
+            f"收阳命中 {len(bullish_pool)} 只，失败 {len(sorted(set(failed + bullish_failed)))} 只。"
         )
     if config_col.button(
         "机器人推送配置", key="notify_config_open", width="stretch", type="primary"
@@ -2569,44 +2600,38 @@ with watch_tab:
             st.session_state["bullish_cache_stamp"] = bullish_stamp
     bullish_scan_col, _ = st.columns([3, 2], gap="small")
     if bullish_scan_col.button("收阳观察", key="bullish_scan", width="stretch", type="primary"):
-        bullish_warnings: list[str] = []
-        with st.spinner("正在扫描全量观察库并补齐个股日线…"):
+        with st.spinner("正在扫描全量观察库（底部放量 + 收阳）…"):
             bullish_progress = st.progress(0.0)
 
             def _advance_bullish(done: int, total: int) -> None:
                 bullish_progress.progress(done / total if total else 1.0)
 
-            bullish_pool, bullish_failed = _scan_bullish_candle_pool(
-                bullish_warnings, _advance_bullish
-            )
-        bullish_failures = sorted(set(bullish_failed + bullish_warnings))
+            results = _run_observation_scans(_advance_bullish)
+        bullish_pool, bullish_failed = results["bullish"]
+        pool, failed = results["bottom"]
         bullish_scan_date = date.today().isoformat()
-        try:
-            save_bullish_candle_cache(
-                bullish_pool,
-                bullish_failures,
-                scanned=len(bottom_volume_source),
-                as_of=bullish_scan_date,
-                universe=bottom_volume_source,
-            )
-            bullish_saved = True
-        except Exception as exc:
-            bullish_saved = False
-            st.warning(f"结果已显示，但写入缓存失败：{exc}")
+        scan_date_label = bullish_scan_date.replace("-", ".")
         st.session_state["bullish_pool"] = bullish_pool
-        st.session_state["bullish_failures"] = bullish_failures
-        st.session_state["bullish_date"] = bullish_scan_date.replace("-", ".")
+        st.session_state["bullish_failures"] = bullish_failed
+        st.session_state["bullish_date"] = scan_date_label
         st.session_state["bullish_cache_info"] = (
-            f"本次查询：{bullish_scan_date.replace('-', '.')} 生成，扫描 {len(bottom_volume_source)} 只，"
-            + ("已全量替换缓存。" if bullish_saved else "缓存未更新。")
+            f"本次查询：{scan_date_label} 生成，扫描 {len(bottom_volume_source)} 只，两个池均已替换缓存。"
         )
-        saved_bullish_cache = load_bullish_candle_cache() if bullish_saved else None
-        st.session_state["bullish_cache_stamp"] = (
-            pool_cache_stamp(saved_bullish_cache) if saved_bullish_cache else ""
+        st.session_state["bullish_cache_stamp"] = pool_cache_stamp(
+            load_bullish_candle_cache() or {}
+        )
+        st.session_state["bottom_volume_pool"] = pool
+        st.session_state["bottom_volume_failures"] = failed
+        st.session_state["bottom_volume_date"] = scan_date_label
+        st.session_state["bottom_volume_cache_info"] = (
+            f"本次查询：{scan_date_label} 生成，扫描 {len(bottom_volume_source)} 只，两个池均已替换缓存。"
+        )
+        st.session_state["bottom_volume_cache_stamp"] = bottom_volume_cache_stamp(
+            load_bottom_volume_cache() or {}
         )
         st.success(
-            f"扫描完成：共 {len(bottom_volume_source)} 只，命中 {len(bullish_pool)} 只，"
-            f"失败 {len(bullish_failures)} 只。"
+            f"扫描完成：共 {len(bottom_volume_source)} 只；收阳命中 {len(bullish_pool)} 只、"
+            f"底部放量命中 {len(pool)} 只，失败 {len(sorted(set(bullish_failed + failed)))} 只。"
         )
     bullish_pool = st.session_state.get("bullish_pool")
     bullish_failures = st.session_state.get("bullish_failures", [])
