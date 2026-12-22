@@ -1511,6 +1511,25 @@ class SWConstituentsScheduleTests(unittest.TestCase):
             stale, _ = last["check"]()
         self.assertTrue(stale)
 
+    def test_build_sources_includes_daily_turnover(self) -> None:
+        import daily_refresh
+
+        sources = daily_refresh._build_sources(date(2026, 12, 22), None)
+        names = [item["name"] for item in sources]
+        turnover = sources[names.index("A股每日换手率")]
+        with patch.object(
+            daily_refresh, "load_cached_daily_turnover",
+            return_value=pd.DataFrame({"date": ["2026-12-22"]}),
+        ):
+            stale, _ = turnover["check"]()
+        self.assertFalse(stale)
+        with patch.object(
+            daily_refresh, "load_cached_daily_turnover",
+            return_value=pd.DataFrame(columns=["date", "turnover_rate", "amount_yi", "market_cap_yi"]),
+        ):
+            stale, _ = turnover["check"]()
+        self.assertTrue(stale)
+
 
 if __name__ == "__main__":
     unittest.main()

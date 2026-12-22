@@ -35,6 +35,13 @@ import requests
 PROJECT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_DIR))
 
+from a_share_overview import (  # noqa: E402
+    fetch_a_share_daily_turnover,
+    fetch_a_share_turnover,
+    load_cached_daily_turnover,
+    save_daily_turnover,
+    save_turnover,
+)
 from cffex_provider import load_if_daily  # noqa: E402
 from cffex_provider import update_if_daily  # noqa: E402
 from catalyst import build_symbol_report, load_config as load_catalyst_config  # noqa: E402
@@ -850,6 +857,17 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
         for item in CATALYST_SYMBOLS:
             build_symbol_report(item, config, force_refresh=True)
 
+    def a_share_turnover_check() -> tuple[bool, str]:
+        daily = load_cached_daily_turnover()
+        latest = daily["date"].max() if not daily.empty else None
+        if not latest or latest < today.isoformat():
+            return True, f"本地截至 {latest or '无缓存'}，应更新至 {today.isoformat()}"
+        return False, f"本地截至 {latest}"
+
+    def refresh_a_share_turnover() -> None:
+        save_daily_turnover(fetch_a_share_daily_turnover(days=30))
+        save_turnover(fetch_a_share_turnover())
+
     return [
         {
             "name": "五宽基指数日线与牛熊估算",
@@ -880,6 +898,11 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
             "name": "消息催化标的日线",
             "check": catalyst_check,
             "update": refresh_catalyst,
+        },
+        {
+            "name": "A股每日换手率",
+            "check": a_share_turnover_check,
+            "update": refresh_a_share_turnover,
         },
         # 先扫描收阳观察，保证后面的合并消息能读到当天的这块结果。
         {

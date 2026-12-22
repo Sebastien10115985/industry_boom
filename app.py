@@ -2746,7 +2746,8 @@ with watch_tab:
     st.divider()
     st.markdown("**A股总换手率历史（2014 年至今）**")
     st.caption(
-        "月均日换手率 = 月成交额 ÷ 当月交易日数 ÷ 月末总市值，量级与当日换手率一致；红色线为 3% 参考线。"
+        "月均日换手率 = 月成交额 ÷ 当月交易日数 ÷ 月末总市值，量级与当日换手率一致；"
+        "红色线为 3% 参考线，红点为历史上五个换手率峰值对应的市场事件。"
     )
     history_button_col, _ = st.columns([3, 2])
     if history_button_col.button(
@@ -2792,7 +2793,39 @@ with watch_tab:
             .mark_text(align="left", dx=6, dy=-5, color="#dc2626", fontSize=12, fontWeight=600)
             .encode(x=alt.value(0), y=alt.Y("value:Q"), text="text:N")
         )
-        st.altair_chart(history_line + history_rule + history_label, width="stretch")
+        # 历史换手率五个最高峰值对应的市场事件标注（按峰值大小排序）
+        history_events = (
+            pd.DataFrame(
+                [
+                    {"date": "2015-06-30", "label": "2015.06 杠杆牛市见顶·随后股灾"},
+                    {"date": "2026-05-31", "label": "2026.05 AI科技牛·创业板创新高"},
+                    {"date": "2026-01-31", "label": "2026.01 开门红·成交额刷新纪录"},
+                    {"date": "2015-04-30", "label": "2015.04 牛市加速·沪指站上4000"},
+                    {"date": "2024-10-31", "label": "2024.10 “924”政策行情"},
+                ]
+            )
+            .assign(date=lambda frame: pd.to_datetime(frame["date"]))
+            .merge(history_frame[["date", "turnover_rate"]], on="date", how="left")
+            .dropna(subset=["turnover_rate"])
+        )
+        history_event_points = (
+            alt.Chart(history_events)
+            .mark_point(color="#dc2626", size=60, filled=True)
+            .encode(x="date:T", y="turnover_rate:Q")
+        )
+        history_event_labels = (
+            alt.Chart(history_events)
+            .mark_text(align="left", dx=7, dy=-11, color="#dc2626", fontSize=11, fontWeight=600)
+            .encode(x="date:T", y="turnover_rate:Q", text="label:N")
+        )
+        st.altair_chart(
+            history_line
+            + history_rule
+            + history_label
+            + history_event_points
+            + history_event_labels,
+            width="stretch",
+        )
 
     st.divider()
     st.markdown("**A股每日换手率（近一个月）**")
