@@ -111,15 +111,14 @@ from customs_provider import (
 )
 from cffex_provider import CffexError, load_if_daily, update_if_daily
 from a_share_overview import (
-    fetch_a_share_daily_turnover,
     fetch_a_share_turnover,
     fetch_a_share_turnover_history,
     load_cached_daily_turnover,
     load_cached_turnover,
     load_cached_turnover_history,
-    save_daily_turnover,
     save_turnover,
     save_turnover_history,
+    update_daily_turnover_cache,
 )
 from macro_risk import (
     DEFAULT_RISK_VALUES,
@@ -2853,15 +2852,15 @@ with watch_tab:
         )
 
     st.divider()
-    st.markdown("**A股每日换手率（近一个月）**")
-    st.caption("每日换手率 = 当日沪深两市总成交额 ÷ A股总市值；数据来自沪深交易所每日概况。")
+    st.markdown("**A股每日换手率**")
+    st.caption("每日换手率 = 当日沪深两市总成交额 ÷ A股总市值；数据来自沪深交易所每日概况，自 2026-06-01 起持续累积。")
     daily_button_col, _ = st.columns([3, 2])
     if daily_button_col.button(
         "更新每日换手率", key="a_share_daily_turnover_update", width="stretch", type="primary"
     ):
         try:
-            with st.spinner("正在抓取近一个月每日换手率…"):
-                save_daily_turnover(fetch_a_share_daily_turnover(days=30))
+            with st.spinner("正在增量更新每日换手率…"):
+                update_daily_turnover_cache()
             st.success("每日换手率已更新。")
         except Exception as exc:
             st.error(f"每日换手率更新失败：{exc}")
@@ -6152,7 +6151,7 @@ def _export_wechat_content() -> dict[str, Any]:
             )
             .properties(height=360)
         )
-        add_image("A股每日换手率（近一月）", prepare_chart(daily_chart, width=900))
+        add_image("A股每日换手率", prepare_chart(daily_chart, width=900))
 
     # ---- 公网地址 ----
     blocks.append({"kind": "heading", "title": "公网地址"})

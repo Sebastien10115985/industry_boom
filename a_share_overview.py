@@ -26,6 +26,8 @@ HISTORY_CACHE_PATH = Path(__file__).resolve().parent / "data" / "a_share_turnove
 HISTORY_COLUMNS = ["date", "turnover_rate", "monthly_amount_yi", "market_cap_yi"]
 DAILY_TURNOVER_CACHE_PATH = Path(__file__).resolve().parent / "data" / "a_share_daily_turnover.csv"
 DAILY_TURNOVER_COLUMNS = ["date", "turnover_rate", "amount_yi", "market_cap_yi"]
+# 日换手率序列的起点；之后每日增量追加，不再截断到近一个月。
+DAILY_TURNOVER_START = "2026-06-01"
 
 
 class AShareOverviewError(RuntimeError):
@@ -63,6 +65,17 @@ def _latest_trade_dates(days: int) -> pd.DatetimeIndex:
     trade_dates = pd.to_datetime(calendar["trade_date"]).sort_values().reset_index(drop=True)
     today = pd.Timestamp(date.today()).normalize()
     return trade_dates[trade_dates <= today].tail(_approx_trading_days(days))
+
+
+def _trade_dates_from(start: str) -> pd.DatetimeIndex:
+    """返回从 ``start``（含）到今日的交易日序列（升序）。"""
+    import akshare as ak
+
+    calendar = ak.tool_trade_date_hist_sina()
+    trade_dates = pd.to_datetime(calendar["trade_date"]).sort_values().reset_index(drop=True)
+    today = pd.Timestamp(date.today()).normalize()
+    start_ts = pd.Timestamp(start).normalize()
+    return trade_dates[(trade_dates >= start_ts) & (trade_dates <= today)]
 
 
 def fetch_a_share_turnover() -> pd.DataFrame:
@@ -196,8 +209,8 @@ def _approx_trading_days(days: int) -> int:
     return max(5, round(days * 5 / 7))
 
 
-def fetch_a_share_daily_turnover(days: int = 30) -> pd.DataFrame:
-    """抓取最近约一个月的每日换手率 = 当日沪深两市总成交额 ÷ 总市值。
+def fetch_a_share_daily_turnover(start: str = DAILY_TURNOVER_START) -> pd.DataFrame:
+    """抓取自 ``start``（含）以来每个交易日的换手率 = 当日沪深两市总成交额 ÷ 总市值。
 
     沪市取上交所每日成交概况（``stock_sse_deal_daily``，成交金额、市价总值），
     深市取深交所每日概况（``stock_szse_summary``，成交金额、总市值），两者均支持
@@ -209,7 +222,7 @@ def fetch_a_share_daily_turnover(days: int = 30) -> pd.DataFrame:
     except ImportError as exc:  # pragma: no cover - 依赖缺失时由调用方提示
         raise AShareOverviewError("缺少 akshare，请先安装 requirements.txt") from exc
 
-    trade_dates = _latest_trade_dates(days)
+    trade_dates = _trade_dates_from(start)
 
     records: list[dict[str, float | str]] = []
     for day in trade_dates:
@@ -242,10 +255,32 @@ def load_cached_daily_turnover() -> pd.DataFrame:
 
 
 def save_daily_turnover(frame: pd.DataFrame) -> None:
-    """写日换手率缓存。"""
-    if frame.empty:
+    """把日换手率合并进缓存（按日期去重、新值覆盖旧值、持续追加）。"""
+    if frame is None or getattr(frame, "empty", True):
         return
+    incoming = frame[DAILY_TURNOVER_COLUMNS].copy()
+    existing = load_cached_daily_turnover()
+    merged = (
+        pd.concat([existing, incoming], ignore_index=True)
+        .drop_duplicates(subset=["date"], keep="last")
+        .sort_values("date")
+        .reset_index(drop=True)
+    )
     DAILY_TURNOVER_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    frame[DAILY_TURNOVER_COLUMNS].to_csv(
+    merged[DAILY_TURNOVER_COLUMNS].to_csv(
         DAILY_TURNOVER_CACHE_PATH, index=False, encoding="utf-8-sig"
     )
+
+
+def update_daily_turnover_cache(start: str = DAILY_TURNOVER_START) -> pd.DataFrame:
+    """增量更新日换手率：从缓存最后一日之后（首次为 ``start``）拉到今日并合并。"""
+    existing = load_cached_daily_turnover()
+    if existing.empty:
+        fetch_start = start
+    else:
+        last = pd.to_datetime(existing["date"]).max()
+        fetch_start = (last + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    frame = fetch_a_share_daily_turnover(start=fetch_start)
+    if not frame.empty:
+        save_daily_turnover(frame)
+    return load_cached_daily_turnover()

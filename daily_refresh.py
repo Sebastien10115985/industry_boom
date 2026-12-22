@@ -36,11 +36,10 @@ PROJECT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_DIR))
 
 from a_share_overview import (  # noqa: E402
-    fetch_a_share_daily_turnover,
     fetch_a_share_turnover,
     load_cached_daily_turnover,
-    save_daily_turnover,
     save_turnover,
+    update_daily_turnover_cache,
 )
 from cffex_provider import load_if_daily  # noqa: E402
 from cffex_provider import update_if_daily  # noqa: E402
@@ -865,7 +864,7 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
         return False, f"本地截至 {latest}"
 
     def refresh_a_share_turnover() -> None:
-        save_daily_turnover(fetch_a_share_daily_turnover(days=30))
+        update_daily_turnover_cache()
         save_turnover(fetch_a_share_turnover())
 
     return [

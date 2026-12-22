@@ -152,7 +152,7 @@ class AShareOverviewTests(unittest.TestCase):
             mock.patch("akshare.stock_sse_deal_daily", side_effect=sse),
             mock.patch("akshare.stock_szse_summary", side_effect=szse),
         ):
-            frame = ao.fetch_a_share_daily_turnover(days=30)
+            frame = ao.fetch_a_share_daily_turnover(start="2026-12-01")
 
         self.assertEqual(list(frame["date"]), ["2026-12-18", "2026-12-21"])
         amount = 6759.46 + 4927.46
@@ -183,6 +183,51 @@ class AShareOverviewTests(unittest.TestCase):
             self.assertEqual(len(loaded), 1)
             self.assertAlmostEqual(float(loaded["turnover_rate"].iloc[0]), 1.4835)
             self.assertEqual(list(loaded.columns), ao.DAILY_TURNOVER_COLUMNS)
+
+    def test_daily_turnover_save_merges_and_dedupes(self):
+        first = pd.DataFrame(
+            [
+                {"date": "2026-12-18", "turnover_rate": 1.0, "amount_yi": 100.0, "market_cap_yi": 1000.0},
+                {"date": "2026-12-19", "turnover_rate": 1.1, "amount_yi": 110.0, "market_cap_yi": 1000.0},
+            ],
+            columns=ao.DAILY_TURNOVER_COLUMNS,
+        )
+        second = pd.DataFrame(
+            [
+                {"date": "2026-12-19", "turnover_rate": 9.9, "amount_yi": 999.0, "market_cap_yi": 1000.0},
+                {"date": "2026-12-20", "turnover_rate": 1.2, "amount_yi": 120.0, "market_cap_yi": 1000.0},
+            ],
+            columns=ao.DAILY_TURNOVER_COLUMNS,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "daily.csv"
+            with mock.patch.object(ao, "DAILY_TURNOVER_CACHE_PATH", cache):
+                ao.save_daily_turnover(first)
+                ao.save_daily_turnover(second)
+                loaded = ao.load_cached_daily_turnover()
+        self.assertEqual(list(loaded["date"]), ["2026-12-18", "2026-12-19", "2026-12-20"])
+        self.assertAlmostEqual(
+            float(loaded[loaded["date"] == "2026-12-19"]["turnover_rate"].iloc[0]), 9.9
+        )
+
+    def test_update_daily_turnover_cache_fetches_from_last_day(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "daily.csv"
+            cache.write_text(
+                "date,turnover_rate,amount_yi,market_cap_yi\n"
+                "2026-12-20,1.2,120.0,1000.0\n",
+                encoding="utf-8-sig",
+            )
+            new = pd.DataFrame(
+                [{"date": "2026-12-21", "turnover_rate": 1.3, "amount_yi": 130.0, "market_cap_yi": 1000.0}],
+                columns=ao.DAILY_TURNOVER_COLUMNS,
+            )
+            with mock.patch.object(ao, "DAILY_TURNOVER_CACHE_PATH", cache), mock.patch.object(
+                ao, "fetch_a_share_daily_turnover", return_value=new
+            ) as fetch:
+                result = ao.update_daily_turnover_cache()
+        fetch.assert_called_once_with(start="2026-12-21")
+        self.assertEqual(list(result["date"]), ["2026-12-20", "2026-12-21"])
 
 
 if __name__ == "__main__":
