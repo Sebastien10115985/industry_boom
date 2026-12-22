@@ -6072,6 +6072,88 @@ def _export_wechat_content() -> dict[str, Any]:
     else:
         add_table("收阳观察标的池", bullish_frame, max_rows=len(bullish_frame), level=3)
 
+    # ---- A股换手率（总换手率历史 + 最近日换手率）----
+    turnover_history = load_cached_turnover_history()
+    if turnover_history is not None and not getattr(turnover_history, "empty", False):
+        history_frame = turnover_history.copy()
+        history_frame["date"] = pd.to_datetime(history_frame["date"])
+        history_frame["turnover_rate"] = pd.to_numeric(
+            history_frame["turnover_rate"], errors="coerce"
+        )
+        history_line = (
+            alt.Chart(history_frame)
+            .mark_line(color="#2563eb", strokeWidth=2)
+            .encode(
+                x=alt.X("date:T", title="日期", axis=alt.Axis(labelAngle=-30, tickCount=8)),
+                y=alt.Y("turnover_rate:Q", title="换手率（%）", axis=alt.Axis(tickCount=6)),
+            )
+            .properties(height=360)
+        )
+        history_rule = (
+            alt.Chart(pd.DataFrame({"value": [3.0]}))
+            .mark_rule(color="#dc2626", strokeWidth=1)
+            .encode(y=alt.Y("value:Q"))
+        )
+        history_label = (
+            alt.Chart(pd.DataFrame({"value": [3.0], "text": ["3%"]}))
+            .mark_text(align="left", dx=6, dy=-5, color="#dc2626", fontSize=12, fontWeight=600)
+            .encode(x=alt.value(0), y=alt.Y("value:Q"), text="text:N")
+        )
+        history_events = (
+            pd.DataFrame(
+                [
+                    {"date": "2015-06-30", "label": "2015.06 杠杆牛市见顶·随后股灾"},
+                    {"date": "2026-05-31", "label": "2026.05 AI科技牛·创业板创新高"},
+                    {"date": "2026-01-31", "label": "2026.01 开门红·成交额刷新纪录"},
+                    {"date": "2015-04-30", "label": "2015.04 牛市加速·沪指站上4000"},
+                    {"date": "2024-10-31", "label": "2024.10 “924”政策行情"},
+                ]
+            )
+            .assign(date=lambda frame: pd.to_datetime(frame["date"]))
+            .merge(history_frame[["date", "turnover_rate"]], on="date", how="left")
+            .dropna(subset=["turnover_rate"])
+        )
+        history_event_points = (
+            alt.Chart(history_events)
+            .mark_point(color="#dc2626", size=60, filled=True)
+            .encode(x="date:T", y="turnover_rate:Q")
+        )
+        history_event_labels = (
+            alt.Chart(history_events)
+            .mark_text(align="left", dx=7, dy=-11, color="#dc2626", fontSize=11, fontWeight=600)
+            .encode(x="date:T", y="turnover_rate:Q", text="label:N")
+        )
+        add_image(
+            "A股总换手率历史",
+            prepare_chart(
+                history_line + history_rule + history_label + history_event_points + history_event_labels,
+                width=900,
+            ),
+        )
+
+    daily_turnover = load_cached_daily_turnover()
+    if daily_turnover is not None and not getattr(daily_turnover, "empty", False):
+        daily_frame = daily_turnover.copy()
+        daily_frame["date"] = pd.to_datetime(daily_frame["date"])
+        for column in ("turnover_rate", "amount_yi", "market_cap_yi"):
+            daily_frame[column] = pd.to_numeric(daily_frame[column], errors="coerce")
+        daily_chart = (
+            alt.Chart(daily_frame)
+            .mark_line(color="#2563eb", strokeWidth=1.5, point=True)
+            .encode(
+                x=alt.X("date:T", title="日期", axis=alt.Axis(labelAngle=-30, tickCount=8)),
+                y=alt.Y("turnover_rate:Q", title="换手率（%）", axis=alt.Axis(tickCount=6)),
+                tooltip=[
+                    alt.Tooltip("date:T", title="日期"),
+                    alt.Tooltip("turnover_rate:Q", title="换手率（%）", format=".3f"),
+                    alt.Tooltip("amount_yi:Q", title="总成交额（亿元）", format=",.0f"),
+                    alt.Tooltip("market_cap_yi:Q", title="总市值（亿元）", format=",.0f"),
+                ],
+            )
+            .properties(height=360)
+        )
+        add_image("A股每日换手率（近一月）", prepare_chart(daily_chart, width=900))
+
     # ---- 公网地址 ----
     blocks.append({"kind": "heading", "title": "公网地址"})
     blocks.append({"kind": "text", "content": PUBLIC_URL_TEXT.replace("\n", "  \n")})
