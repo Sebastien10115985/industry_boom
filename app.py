@@ -2775,7 +2775,7 @@ with watch_tab:
     )
     history_button_col, _ = st.columns([3, 2])
     if history_button_col.button(
-        "更新历史换手率", key="a_share_turnover_history_update", width="stretch"
+        "更新历史换手率", key="a_share_turnover_history_update", width="stretch", type="primary"
     ):
         try:
             with st.spinner("正在抓取历史换手率…"):
@@ -6072,8 +6072,19 @@ def _export_wechat_content() -> dict[str, Any]:
         add_table("收阳观察标的池", bullish_frame, max_rows=len(bullish_frame), level=3)
 
     # ---- A股换手率（总换手率历史 + 最近日换手率）----
+    blocks.append({"kind": "heading", "title": "A股换手率", "level": 3})
     turnover_history = load_cached_turnover_history()
     if turnover_history is not None and not getattr(turnover_history, "empty", False):
+        blocks.append(
+            {
+                "kind": "text",
+                "content": (
+                    "总换手率历史：月均日换手率 = 月成交额 ÷ 当月交易日数 ÷ 月末总市值，"
+                    "量级与当日换手率一致；红色虚线为 3% 参考线，红点标注历史上五个换手率峰值"
+                    "（2015 年股灾、2024 年“924”行情等）。"
+                ),
+            }
+        )
         history_frame = turnover_history.copy()
         history_frame["date"] = pd.to_datetime(history_frame["date"])
         history_frame["turnover_rate"] = pd.to_numeric(
@@ -6132,6 +6143,15 @@ def _export_wechat_content() -> dict[str, Any]:
 
     daily_turnover = load_cached_daily_turnover()
     if daily_turnover is not None and not getattr(daily_turnover, "empty", False):
+        blocks.append(
+            {
+                "kind": "text",
+                "content": (
+                    "每日换手率：自 2026 年 6 月起每个交易日的换手率"
+                    "（当日沪深两市总成交额 ÷ A股总市值），反映近期市场活跃度。"
+                ),
+            }
+        )
         daily_frame = daily_turnover.copy()
         daily_frame["date"] = pd.to_datetime(daily_frame["date"])
         for column in ("turnover_rate", "amount_yi", "market_cap_yi"):
