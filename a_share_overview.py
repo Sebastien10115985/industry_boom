@@ -24,53 +24,74 @@ DEFAULT_CACHE_PATH = Path(__file__).resolve().parent / "data" / "a_share_turnove
 COLUMNS = ["date", "amount_yi", "market_cap_yi", "turnover_rate", "retrieved_at"]
 HISTORY_CACHE_PATH = Path(__file__).resolve().parent / "data" / "a_share_turnover_history.csv"
 HISTORY_COLUMNS = ["date", "turnover_rate", "monthly_amount_yi", "market_cap_yi"]
-DAILY_AMOUNT_CACHE_PATH = Path(__file__).resolve().parent / "data" / "a_share_daily_amount.csv"
-DAILY_AMOUNT_COLUMNS = ["date", "amount_yi"]
+DAILY_TURNOVER_CACHE_PATH = Path(__file__).resolve().parent / "data" / "a_share_daily_turnover.csv"
+DAILY_TURNOVER_COLUMNS = ["date", "turnover_rate", "amount_yi", "market_cap_yi"]
 
 
 class AShareOverviewError(RuntimeError):
     """A股换手率取数失败。"""
 
 
+def _exchange_day_summary(ak: object, day: pd.Timestamp) -> tuple[float, float] | None:
+    """取某交易日的沪深合计（总成交额亿元, 总市值亿元）；失败或未发布返回 None。"""
+    day_code = day.strftime("%Y%m%d")
+    try:
+        sse = ak.stock_sse_deal_daily(date=day_code).set_index("单日情况")["股票"]
+        sh_amount = float(sse["成交金额"])  # 亿元
+        sh_cap = float(sse["市价总值"])  # 亿元
+        szse = ak.stock_szse_summary(date=day_code)
+        stock_rows = szse[szse["证券类别"] == "股票"]
+        if stock_rows.empty:
+            return None
+        row = stock_rows.iloc[0]
+        sz_amount = float(row["成交金额"]) / 1e8  # 元 -> 亿元
+        sz_cap = float(row["总市值"]) / 1e8  # 元 -> 亿元
+    except Exception:
+        return None
+    amount = sh_amount + sz_amount
+    cap = sh_cap + sz_cap
+    if cap <= 0:
+        return None
+    return amount, cap
+
+
+def _latest_trade_dates(days: int) -> pd.DatetimeIndex:
+    """返回截至今日最近约 ``days`` 个自然日对应的交易日序列（升序）。"""
+    import akshare as ak
+
+    calendar = ak.tool_trade_date_hist_sina()
+    trade_dates = pd.to_datetime(calendar["trade_date"]).sort_values().reset_index(drop=True)
+    today = pd.Timestamp(date.today()).normalize()
+    return trade_dates[trade_dates <= today].tail(_approx_trading_days(days))
+
+
 def fetch_a_share_turnover() -> pd.DataFrame:
-    """抓取沪深两市当日总成交额与总市值，返回单行 DataFrame。"""
+    """抓取沪深两市最近一个交易日总成交额与总市值，返回单行 DataFrame。"""
     try:
         import akshare as ak
     except ImportError as exc:  # pragma: no cover - 依赖缺失时由调用方提示
         raise AShareOverviewError("缺少 akshare，请先安装 requirements.txt") from exc
 
-    # 沪市：成交金额、市价总值（亿元）
-    sse = ak.stock_sse_deal_daily().set_index("单日情况")["股票"]
-    sh_amount = float(sse["成交金额"])
-    sh_cap = float(sse["市价总值"])
-
-    # 深市：证券类别为「股票」的合计行（成交金额、总市值单位元 → 亿元）
-    sz = ak.stock_szse_summary()
-    stock_rows = sz[sz["证券类别"] == "股票"]
-    if stock_rows.empty:
-        raise AShareOverviewError("深交所概况未返回「股票」合计行")
-    stock_row = stock_rows.iloc[0]
-    sz_amount = float(stock_row["成交金额"]) / 1e8
-    sz_cap = float(stock_row["总市值"]) / 1e8
-
-    amount = sh_amount + sz_amount
-    cap = sh_cap + sz_cap
-    if cap <= 0:
-        raise AShareOverviewError("A股总市值为 0，无法计算换手率")
-    rate = amount / cap * 100
-    today = date.today().isoformat()
-    return pd.DataFrame(
-        [
-            {
-                "date": today,
-                "amount_yi": round(amount, 2),
-                "market_cap_yi": round(cap, 2),
-                "turnover_rate": round(rate, 4),
-                "retrieved_at": today,
-            }
-        ],
-        columns=COLUMNS,
-    )
+    for day in reversed(_latest_trade_dates(7).to_list()):
+        summary = _exchange_day_summary(ak, day)
+        if summary is None:
+            continue
+        amount, cap = summary
+        day_text = day.strftime("%Y-%m-%d")
+        retrieved = date.today().isoformat()
+        return pd.DataFrame(
+            [
+                {
+                    "date": day_text,
+                    "amount_yi": round(amount, 2),
+                    "market_cap_yi": round(cap, 2),
+                    "turnover_rate": round(amount / cap * 100, 4),
+                    "retrieved_at": retrieved,
+                }
+            ],
+            columns=COLUMNS,
+        )
+    raise AShareOverviewError("未能取到沪深交易所最近交易日的成交概况")
 
 
 def load_cached_turnover() -> pd.DataFrame:
@@ -170,50 +191,61 @@ def save_turnover_history(frame: pd.DataFrame) -> None:
     frame[HISTORY_COLUMNS].to_csv(HISTORY_CACHE_PATH, index=False, encoding="utf-8-sig")
 
 
-def fetch_a_share_daily_amount(years: int = 1) -> pd.DataFrame:
-    """抓取沪深两市每日成交额（上证综指 + 深证综指成交额之和，亿元）。
+def _approx_trading_days(days: int) -> int:
+    """约 ``days`` 个自然日对应的交易日数（5/7 折算，下限 5）。"""
+    return max(5, round(days * 5 / 7))
 
-    数据源为东方财富指数历史行情（``stock_zh_index_daily_em``），返回最近 ``years`` 年
-    的日频成交额序列。
+
+def fetch_a_share_daily_turnover(days: int = 30) -> pd.DataFrame:
+    """抓取最近约一个月的每日换手率 = 当日沪深两市总成交额 ÷ 总市值。
+
+    沪市取上交所每日成交概况（``stock_sse_deal_daily``，成交金额、市价总值），
+    深市取深交所每日概况（``stock_szse_summary``，成交金额、总市值），两者均支持
+    历史日期，属交易所官方数据。交易日由新浪交易日历 ``tool_trade_date_hist_sina``
+    给出；单个交易日取数失败时跳过，不影响整体。
     """
     try:
         import akshare as ak
     except ImportError as exc:  # pragma: no cover - 依赖缺失时由调用方提示
         raise AShareOverviewError("缺少 akshare，请先安装 requirements.txt") from exc
 
-    sh = ak.stock_zh_index_daily_em(symbol="sh000001")
-    sz = ak.stock_zh_index_daily_em(symbol="sz399106")
-    sh = sh[["date", "amount"]].rename(columns={"amount": "sh_amount"})
-    sz = sz[["date", "amount"]].rename(columns={"amount": "sz_amount"})
-    merged = pd.merge(sh, sz, on="date", how="inner")
-    merged["date"] = pd.to_datetime(merged["date"])
-    merged["amount_yi"] = (
-        pd.to_numeric(merged["sh_amount"], errors="coerce")
-        + pd.to_numeric(merged["sz_amount"], errors="coerce")
-    ) / 1e8
-    cutoff = pd.Timestamp(date.today()) - pd.DateOffset(years=years)
-    merged = merged[merged["date"] >= cutoff]
-    result = merged[["date", "amount_yi"]].sort_values("date").reset_index(drop=True)
-    result["date"] = result["date"].dt.strftime("%Y-%m-%d")
-    result["amount_yi"] = result["amount_yi"].round(2)
-    return result
+    trade_dates = _latest_trade_dates(days)
+
+    records: list[dict[str, float | str]] = []
+    for day in trade_dates:
+        summary = _exchange_day_summary(ak, day)
+        if summary is None:
+            continue
+        amount, cap = summary
+        records.append(
+            {
+                "date": day.strftime("%Y-%m-%d"),
+                "turnover_rate": round(amount / cap * 100, 4),
+                "amount_yi": round(amount, 2),
+                "market_cap_yi": round(cap, 2),
+            }
+        )
+    return pd.DataFrame(records, columns=DAILY_TURNOVER_COLUMNS)
 
 
-def load_cached_daily_amount() -> pd.DataFrame:
-    """读日成交额缓存；无缓存返回空 DataFrame。"""
-    if not DAILY_AMOUNT_CACHE_PATH.exists():
-        return pd.DataFrame(columns=DAILY_AMOUNT_COLUMNS)
-    frame = pd.read_csv(DAILY_AMOUNT_CACHE_PATH, encoding="utf-8-sig")
-    for column in DAILY_AMOUNT_COLUMNS:
+def load_cached_daily_turnover() -> pd.DataFrame:
+    """读日换手率缓存；无缓存返回空 DataFrame。"""
+    if not DAILY_TURNOVER_CACHE_PATH.exists():
+        return pd.DataFrame(columns=DAILY_TURNOVER_COLUMNS)
+    frame = pd.read_csv(DAILY_TURNOVER_CACHE_PATH, encoding="utf-8-sig")
+    for column in DAILY_TURNOVER_COLUMNS:
         if column not in frame.columns:
             frame[column] = pd.NA
-    frame["amount_yi"] = pd.to_numeric(frame["amount_yi"], errors="coerce")
-    return frame[DAILY_AMOUNT_COLUMNS].dropna(subset=["date"]).reset_index(drop=True)
+    for column in ("turnover_rate", "amount_yi", "market_cap_yi"):
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    return frame[DAILY_TURNOVER_COLUMNS].dropna(subset=["date"]).reset_index(drop=True)
 
 
-def save_daily_amount(frame: pd.DataFrame) -> None:
-    """写日成交额缓存。"""
+def save_daily_turnover(frame: pd.DataFrame) -> None:
+    """写日换手率缓存。"""
     if frame.empty:
         return
-    DAILY_AMOUNT_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    frame[DAILY_AMOUNT_COLUMNS].to_csv(DAILY_AMOUNT_CACHE_PATH, index=False, encoding="utf-8-sig")
+    DAILY_TURNOVER_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    frame[DAILY_TURNOVER_COLUMNS].to_csv(
+        DAILY_TURNOVER_CACHE_PATH, index=False, encoding="utf-8-sig"
+    )

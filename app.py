@@ -111,13 +111,13 @@ from customs_provider import (
 )
 from cffex_provider import CffexError, load_if_daily, update_if_daily
 from a_share_overview import (
-    fetch_a_share_daily_amount,
+    fetch_a_share_daily_turnover,
     fetch_a_share_turnover,
     fetch_a_share_turnover_history,
-    load_cached_daily_amount,
+    load_cached_daily_turnover,
     load_cached_turnover,
     load_cached_turnover_history,
-    save_daily_amount,
+    save_daily_turnover,
     save_turnover,
     save_turnover_history,
 )
@@ -2795,43 +2795,51 @@ with watch_tab:
         st.altair_chart(history_line + history_rule + history_label, width="stretch")
 
     st.divider()
-    st.markdown("**A股每日成交额（近一年）**")
-    st.caption("沪深两市每日成交额之和（上证综指 + 深证综指，亿元）。")
+    st.markdown("**A股每日换手率（近一个月）**")
+    st.caption("每日换手率 = 当日沪深两市总成交额 ÷ A股总市值；数据来自沪深交易所每日概况。")
     daily_button_col, _ = st.columns([3, 2])
     if daily_button_col.button(
-        "更新日成交额", key="a_share_daily_amount_update", width="stretch"
+        "更新每日换手率", key="a_share_daily_turnover_update", width="stretch", type="primary"
     ):
         try:
-            with st.spinner("正在抓取日成交额…"):
-                save_daily_amount(fetch_a_share_daily_amount())
-            st.success("日成交额已更新。")
+            with st.spinner("正在抓取近一个月每日换手率…"):
+                save_daily_turnover(fetch_a_share_daily_turnover(days=30))
+            st.success("每日换手率已更新。")
         except Exception as exc:
-            st.error(f"日成交额更新失败：{exc}")
-    daily = load_cached_daily_amount()
+            st.error(f"每日换手率更新失败：{exc}")
+    daily = load_cached_daily_turnover()
     if daily.empty:
-        st.info("暂无日成交额缓存，点击上方按钮更新。")
+        st.info("暂无每日换手率缓存，点击上方按钮更新。")
     else:
         daily_frame = daily.copy()
         daily_frame["date"] = pd.to_datetime(daily_frame["date"])
-        daily_frame["amount_yi"] = pd.to_numeric(daily_frame["amount_yi"])
+        for column in ("turnover_rate", "amount_yi", "market_cap_yi"):
+            daily_frame[column] = pd.to_numeric(daily_frame[column], errors="coerce")
         daily_chart = (
             alt.Chart(daily_frame)
-            .mark_line(color="#2563eb", strokeWidth=1.5)
+            .mark_line(color="#2563eb", strokeWidth=1.5, point=True)
             .encode(
                 x=alt.X("date:T", title=None, axis=alt.Axis(labelAngle=-30, tickCount=8)),
                 y=alt.Y(
-                    "amount_yi:Q",
-                    title="成交额（亿元）",
+                    "turnover_rate:Q",
+                    title="换手率（%）",
                     axis=alt.Axis(labelFontSize=11, titleFontSize=12, tickCount=6),
                 ),
                 tooltip=[
                     alt.Tooltip("date:T", title="日期"),
-                    alt.Tooltip("amount_yi:Q", title="成交额（亿元）", format=",.0f"),
+                    alt.Tooltip("turnover_rate:Q", title="换手率（%）", format=".3f"),
+                    alt.Tooltip("amount_yi:Q", title="总成交额（亿元）", format=",.0f"),
+                    alt.Tooltip("market_cap_yi:Q", title="总市值（亿元）", format=",.0f"),
                 ],
             )
             .properties(height=360, width="container")
         )
         st.altair_chart(daily_chart, width="stretch")
+        latest = daily_frame.iloc[-1]
+        metric_cols = st.columns(3)
+        metric_cols[0].metric("最新换手率", f"{latest['turnover_rate']:.3f}%")
+        metric_cols[1].metric("当日总成交额", f"{latest['amount_yi']:,.0f} 亿元")
+        metric_cols[2].metric("A股总市值", f"{latest['market_cap_yi']:,.0f} 亿元")
 
 with prosperity_tab:
     st.caption(

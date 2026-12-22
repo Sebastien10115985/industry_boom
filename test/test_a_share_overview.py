@@ -18,6 +18,7 @@ import a_share_overview as ao
 
 class AShareOverviewTests(unittest.TestCase):
     def test_fetch_computes_turnover(self):
+        calendar = pd.DataFrame({"trade_date": pd.to_datetime(["2026-12-18", "2026-12-21"])})
         sse = pd.DataFrame(
             {
                 "单日情况": ["市价总值", "成交金额"],
@@ -34,6 +35,7 @@ class AShareOverviewTests(unittest.TestCase):
             }
         )
         with (
+            mock.patch("akshare.tool_trade_date_hist_sina", return_value=calendar),
             mock.patch("akshare.stock_sse_deal_daily", return_value=sse),
             mock.patch("akshare.stock_szse_summary", return_value=szse),
         ):
@@ -123,22 +125,64 @@ class AShareOverviewTests(unittest.TestCase):
             self.assertEqual(len(loaded), 1)
             self.assertAlmostEqual(float(loaded["turnover_rate"].iloc[0]), 1.6338)
 
-    def test_fetch_daily_amount_sums_both_markets(self):
-        def em(symbol):
-            if symbol == "sh000001":
-                return pd.DataFrame(
-                    {"date": ["2026-12-18", "2026-12-21"], "amount": [6.0e11, 6.16e11]}
-                )
+    def test_fetch_daily_turnover_sums_both_markets(self):
+        calendar = pd.DataFrame({"trade_date": pd.to_datetime(["2026-12-18", "2026-12-21"])})
+
+        def sse(date):
             return pd.DataFrame(
-                {"date": ["2026-12-18", "2026-12-21"], "amount": [5.0e11, 5.5e11]}
+                {
+                    "单日情况": ["市价总值", "成交金额"],
+                    "股票": [529411.2, 6759.46],
+                }
             )
 
-        with mock.patch("akshare.stock_zh_index_daily_em", side_effect=em):
-            frame = ao.fetch_a_share_daily_amount(years=1)
+        def szse(date):
+            return pd.DataFrame(
+                {
+                    "证券类别": ["股票", "主板A股"],
+                    "数量": [2941, 1493],
+                    "成交金额": [4.92746e11, 3.0e11],
+                    "总市值": [2.5837665e13, 1.5e13],
+                    "流通市值": [2.2e13, 1.3e13],
+                }
+            )
+
+        with (
+            mock.patch("akshare.tool_trade_date_hist_sina", return_value=calendar),
+            mock.patch("akshare.stock_sse_deal_daily", side_effect=sse),
+            mock.patch("akshare.stock_szse_summary", side_effect=szse),
+        ):
+            frame = ao.fetch_a_share_daily_turnover(days=30)
 
         self.assertEqual(list(frame["date"]), ["2026-12-18", "2026-12-21"])
-        self.assertAlmostEqual(float(frame["amount_yi"].iloc[0]), (6.0e11 + 5.0e11) / 1e8, places=2)
-        self.assertAlmostEqual(float(frame["amount_yi"].iloc[1]), (6.16e11 + 5.5e11) / 1e8, places=2)
+        amount = 6759.46 + 4927.46
+        cap = 529411.2 + 258376.65
+        self.assertAlmostEqual(float(frame["amount_yi"].iloc[0]), amount, places=1)
+        self.assertAlmostEqual(float(frame["market_cap_yi"].iloc[0]), cap, places=1)
+        self.assertAlmostEqual(
+            float(frame["turnover_rate"].iloc[0]), amount / cap * 100, places=3
+        )
+
+    def test_daily_turnover_cache_roundtrip(self):
+        frame = pd.DataFrame(
+            [
+                {
+                    "date": "2026-12-21",
+                    "turnover_rate": 1.4835,
+                    "amount_yi": 11686.92,
+                    "market_cap_yi": 787787.85,
+                }
+            ],
+            columns=ao.DAILY_TURNOVER_COLUMNS,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "daily_turnover.csv"
+            with mock.patch.object(ao, "DAILY_TURNOVER_CACHE_PATH", cache):
+                ao.save_daily_turnover(frame)
+                loaded = ao.load_cached_daily_turnover()
+            self.assertEqual(len(loaded), 1)
+            self.assertAlmostEqual(float(loaded["turnover_rate"].iloc[0]), 1.4835)
+            self.assertEqual(list(loaded.columns), ao.DAILY_TURNOVER_COLUMNS)
 
 
 if __name__ == "__main__":
