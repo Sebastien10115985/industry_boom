@@ -6220,7 +6220,9 @@ with st.sidebar:
                     st.success(
                         f"已生成 {export_result['markdown']}，图片 {len(export_result['images'])} 张；"
                         f"自包含 HTML：{export_result['html']}（浏览器打开后可整页复制到公众号后台）；"
-                        f"WordPress 版：{export_result['wordpress_html']}（文本模式粘贴即可，图片已按批次命名并带媒体库地址；同名图上传不会冲突）。"
+                        f"WordPress 国内版：{export_result['wordpress_html']}；"
+                        f"海外版：{export_result['wordpress_html_oversea']}"
+                        f"（文本模式粘贴即可，图片已转英文名并带媒体库地址，同名图上传不会冲突）。"
                     )
                 except Exception as exc:
                     st.error(f"导出失败：{exc}")

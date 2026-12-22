@@ -32,12 +32,19 @@ MARKDOWN_PREFIX = "A股牛熊-行业景气度-重点出口商品-流动性分析
 # WordPress 站点媒体库地址：导出 .wp.html 时默认给图片加上完整 URL，
 # 直接粘贴即可显示，无需再手动替换文件名。年月按导出日期动态生成。
 WORDPRESS_SITE_URL = "https://yunchengsoft.cn"
+WORDPRESS_OVERSEA_SITE_URL = "https://oversea.yunchengsoft.cn"
 
 
 def wordpress_url_prefix_for(day: date | None = None) -> str:
     """按日期返回媒体库上传目录的完整 URL 前缀（年/月动态生成）。"""
     day = day or date.today()
     return f"{WORDPRESS_SITE_URL}/wp-content/uploads/{day.year}/{day.month:02d}"
+
+
+def oversea_wordpress_url_prefix_for(day: date | None = None) -> str:
+    """海外站媒体库上传目录的完整 URL 前缀。"""
+    day = day or date.today()
+    return f"{WORDPRESS_OVERSEA_SITE_URL}/wp-content/uploads/{day.year}/{day.month:02d}"
 
 # 公众号大宗商品分值曲线：顺序与用户口径一致，图形直接复用项目页面。
 COMMODITY_SCORE_SERIES = (
@@ -357,9 +364,20 @@ def refresh_stale_sources(
 
 
 def safe_filename(name: str) -> str:
-    """清洗文件名，保留中文，替换 Windows/URL 非法字符。"""
-    cleaned = re.sub(r'[\\/:*?"<>|\r\n\t]+', "_", str(name)).strip().strip("_")
-    return cleaned or "未命名"
+    """清洗文件名为 ASCII：中文转拼音、去特殊字符、连字符连接。
+
+    WordPress 上传时会把中文文件名去掉/改写，导致文章 src 里的中文名对不上
+    媒体库实际地址。这里统一转 ASCII（拼音 + 保留英文数字），避免被改写。
+    """
+    text = str(name)
+    try:
+        from pypinyin import lazy_pinyin
+
+        text = "".join(lazy_pinyin(text))
+    except ImportError:  # 无 pypinyin 时退化为去除非 ASCII
+        text = re.sub(r"[^\x00-\x7F]", "", text)
+    slug = re.sub(r"[^a-zA-Z0-9]+", "-", text).strip("-").lower()
+    return slug or "image"
 
 
 def _dataframe_values(frame: pd.DataFrame) -> dict[str, list[dict[str, Any]]]:
@@ -699,11 +717,8 @@ def export_blocks(
     wp_html_parts: list[str] = []
 
     def wp_image_tag(filename: str, name: str) -> str:
-        if wordpress_url_prefix:
-            src = f"{wordpress_url_prefix.rstrip('/')}/{quote(filename)}"
-        else:
-            src = quote(filename)
-        return f'<img src="{src}" alt="{html_escape(name)}" style="{_HTML_IMG_STYLE}">'
+        # 用占位符延迟到写文件阶段再替换成各站点前缀，一次导出生成国内/海外两版
+        return f'<img src="@@WP_PREFIX@@{quote(filename)}" alt="{html_escape(name)}" style="{_HTML_IMG_STYLE}">'
 
     def tagged_filename(name: str) -> str:
         """按批次标识生成图片文件名，避免同月多次导出重名。"""
@@ -793,12 +808,22 @@ def export_blocks(
     markdown_path.write_text("\n".join(lines), encoding="utf-8")
     html_path = target / f"{title}.html"
     html_path.write_text("\n".join(html_parts), encoding="utf-8")
+
+    # WordPress 版：一次导出生成国内站 + 海外站两版，仅图片 URL 前缀不同。
+    wp_body = "\n".join(wp_html_parts).strip()
+    primary_slash = (wordpress_url_prefix.rstrip("/") + "/") if wordpress_url_prefix else ""
+    oversea_slash = oversea_wordpress_url_prefix_for().rstrip("/") + "/"
     wp_html_path = target / f"{title}.wp.html"
-    wp_html_path.write_text("\n".join(wp_html_parts).strip(), encoding="utf-8")
+    wp_html_path.write_text(wp_body.replace("@@WP_PREFIX@@", primary_slash), encoding="utf-8")
+    wp_oversea_path = target / f"{title}.oversea.wp.html"
+    wp_oversea_path.write_text(
+        wp_body.replace("@@WP_PREFIX@@", oversea_slash), encoding="utf-8"
+    )
     return {
         "markdown": str(markdown_path),
         "html": str(html_path),
         "wordpress_html": str(wp_html_path),
+        "wordpress_html_oversea": str(wp_oversea_path),
         "images": images,
         "blocks": len(blocks),
     }

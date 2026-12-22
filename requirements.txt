@@ -17,3 +17,5 @@ xlrd==2.0.2
 akshare==1.20.25
 # Altair 图表导出 PNG（管理员「输出公众号内容」）
 vl-convert-python==1.9.0.post1
+# 公众号导出图片文件名中文转拼音（避免 WordPress 上传时改写中文名）
+pypinyin==0.56.0
