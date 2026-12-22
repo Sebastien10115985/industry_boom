@@ -190,7 +190,6 @@ from daily_refresh import (
     list_webhook_configs,
     mask_webhook,
     runtime_webhook_configs,
-    webhook_store_persistent,
 )
 from wechat_export import (
     BOTTOM_VOLUME_NOTE,
@@ -2343,16 +2342,11 @@ def _scan_bullish_candle_pool(
 @st.dialog("机器人推送配置")
 def _notify_config_dialog(owner_id: str, is_admin: bool) -> None:
     st.write("配置 Server酱 / 企业微信 / 钉钉机器人 Webhook，获取每日通知。")
-    if webhook_store_persistent():
-        st.success(
-            "网页新增的配置已加密回写部署源仓库，应用重启或重新部署后仍会保留。"
-        )
-    else:
-        st.warning(
-            "网页新增的配置保存在当前运行实例的本地文件，应用重启或重新部署会丢失。"
-            "在两个平台 Secrets 中配置 `PERSIST_GITHUB_TOKEN`（仓库 contents 读写令牌）"
-            "即可启用加密持久化；也可改用 `DINGTALK_WEBHOOKS` / `WECOM_WEBHOOKS`。"
-        )
+    st.warning(
+        "网页新增的配置保存在当前运行实例的本地文件，应用重启或重新部署会丢失。"
+        "请优先在两个平台的 Secrets 或环境变量中配置 `DINGTALK_WEBHOOKS` / "
+        "`WECOM_WEBHOOKS`；这类配置重启后仍保留。"
+    )
     runtime_configs = runtime_webhook_configs()
     if runtime_configs:
         st.caption("环境变量 / Secrets 配置（只读，重启后保留）")

@@ -1487,9 +1487,7 @@ class SWConstituentsScheduleTests(unittest.TestCase):
     def test_refresh_runs_freeze_then_research_merge(self) -> None:
         import daily_refresh
 
-        with patch.object(daily_refresh.subprocess, "run") as run, patch.object(
-            daily_refresh.remote_store, "configured", return_value=False
-        ):
+        with patch.object(daily_refresh.subprocess, "run") as run:
             daily_refresh.refresh_sw_constituents()
         self.assertEqual(run.call_count, 2)
         first = run.call_args_list[0].args[0]
@@ -1501,28 +1499,6 @@ class SWConstituentsScheduleTests(unittest.TestCase):
             run.call_args_list[0].kwargs["timeout"],
             daily_refresh.SW_CONSTITUENTS_TIMEOUT_SECONDS,
         )
-
-    def test_refresh_persists_snapshot_files_when_configured(self) -> None:
-        import daily_refresh
-
-        with patch.object(daily_refresh.subprocess, "run"), patch.object(
-            daily_refresh.remote_store, "configured", return_value=True
-        ), patch.object(daily_refresh.remote_store, "write_text", return_value=True) as write:
-            daily_refresh.refresh_sw_constituents()
-        self.assertEqual(write.call_count, len(daily_refresh.SW_CONSTITUENTS_FILES))
-        self.assertEqual(
-            [call.args[0] for call in write.call_args_list],
-            list(daily_refresh.SW_CONSTITUENTS_FILES),
-        )
-
-    def test_refresh_reports_remote_write_failure(self) -> None:
-        import daily_refresh
-
-        with patch.object(daily_refresh.subprocess, "run"), patch.object(
-            daily_refresh.remote_store, "configured", return_value=True
-        ), patch.object(daily_refresh.remote_store, "write_text", return_value=False):
-            with self.assertRaises(RuntimeError):
-                daily_refresh.refresh_sw_constituents()
 
     def test_build_sources_runs_constituents_last(self) -> None:
         import daily_refresh

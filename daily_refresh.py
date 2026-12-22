@@ -9,7 +9,7 @@
 
 默认跳过周六、周日；法定节假日由各数据源更新函数按“无新数据”处理。
 逐源校验缓存是否已到应有周期，只对陈旧数据调用既有更新函数；单个源失败不影响其它源。
-申万三级行业成份股每日固化一次，生成的快照与加密的 Webhook 配置回写部署源仓库以跨重启持久化。
+申万三级行业成份股每日固化一次，结果写入 catalog/ 并随本地提交分发。
 结果写入 data/daily_refresh_status.json，便于页面或人工核对。
 若配置 DINGTALK_WEBHOOKS 或 WECOM_WEBHOOKS，底部放量命中时向已配置的钉钉群和企业微信群各推送一条消息。
 """
@@ -60,7 +60,6 @@ from liquidity_sources import (  # noqa: E402
 from nbs_provider import load_history, update_history  # noqa: E402
 from ranking import prepare_growth_metrics, score_snapshot, select_snapshot  # noqa: E402
 from regime_provider import compute_or_cached_report, load_cached_report  # noqa: E402
-import remote_store  # noqa: E402
 from wechat_export import (  # noqa: E402
     customs_cache_status,
     daily_cache_status,
@@ -75,7 +74,6 @@ SW_CONSTITUENTS_MODULE = PROJECT_DIR / "sw_constituents.py"
 # 全量固化 335 个三级行业，单次限制 8 分钟，避免拖垮整轮日刷新
 SW_CONSTITUENTS_TIMEOUT_SECONDS = 480
 SW_CONSTITUENTS_SLEEP = 0.3
-SW_CONSTITUENTS_FILES = ("catalog/sw_l3_constituents.csv", "sw_constituents.py")
 WEBHOOK_CONFIG_PATH = PROJECT_DIR / "data" / "notify_webhooks.json"
 FORCE_NONCE_PATH = PROJECT_DIR / "data" / "daily_refresh_force_nonces.json"
 FORCE_NONCE_CLAIM_DIR = PROJECT_DIR / "data" / "daily_refresh_force_nonce_claims"
@@ -345,14 +343,12 @@ def mask_webhook(url: str) -> str:
 
 
 def _load_webhook_store() -> dict[str, Any]:
-    payload: Any = remote_store.read_webhook_store()
-    if payload is None:
-        if not WEBHOOK_CONFIG_PATH.exists():
-            return {"version": 1, "configs": []}
-        try:
-            payload = json.loads(WEBHOOK_CONFIG_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            return {"version": 1, "configs": []}
+    if not WEBHOOK_CONFIG_PATH.exists():
+        return {"version": 1, "configs": []}
+    try:
+        payload = json.loads(WEBHOOK_CONFIG_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {"version": 1, "configs": []}
     raw_configs = payload.get("configs") if isinstance(payload, dict) else None
     if not isinstance(raw_configs, list):
         return {"version": 1, "configs": []}
@@ -384,13 +380,6 @@ def _save_webhook_store(store: dict[str, Any]) -> None:
     WEBHOOK_CONFIG_PATH.write_text(
         json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    if remote_store.configured() and not remote_store.write_webhook_store(store):
-        print("警告：Webhook 配置回写远端仓库失败，本次仅保存在运行实例本地文件。")
-
-
-def webhook_store_persistent() -> bool:
-    """页面提示用：网页新增的 Webhook 配置是否会跨重启保留。"""
-    return remote_store.configured()
 
 
 def list_webhook_configs(owner: str | None = None, *, is_admin: bool = False) -> list[dict[str, Any]]:
@@ -776,7 +765,11 @@ def sw_constituents_check(*, today: date) -> tuple[bool, str]:
 
 
 def refresh_sw_constituents() -> None:
-    """全量固化申万三级行业成份股，再并回申万研究官网的补充归属。"""
+    """全量固化申万三级行业成份股，再并回申万研究官网的补充归属。
+
+    结果写入 `catalog/sw_l3_constituents.csv` 与 `sw_constituents.py`，随本地提交分发；
+    云端实例重置后以部署仓库为准，此处不回写远端。
+    """
     for tool, args in (
         (SW_CONSTITUENTS_TOOL, ["--all", "--sleep", str(SW_CONSTITUENTS_SLEEP)]),
         (SW_RESEARCH_TOOL, ["--snapshot", date.today().isoformat()]),
@@ -787,13 +780,6 @@ def refresh_sw_constituents() -> None:
             check=True,
             timeout=SW_CONSTITUENTS_TIMEOUT_SECONDS,
         )
-    if remote_store.configured():
-        message = f"chore: 每日固化申万三级行业成份股（{date.today().isoformat()}）"
-        for relative in SW_CONSTITUENTS_FILES:
-            encoding = "utf-8-sig" if relative.endswith(".csv") else "utf-8"
-            text = (PROJECT_DIR / relative).read_text(encoding=encoding)
-            if not remote_store.write_text(relative, text, message):
-                raise RuntimeError(f"申万成份快照回写远端仓库失败：{relative}")
 
 
 def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
