@@ -9,7 +9,7 @@
 
 默认跳过周六、周日；法定节假日由各数据源更新函数按“无新数据”处理。
 逐源校验缓存是否已到应有周期，只对陈旧数据调用既有更新函数；单个源失败不影响其它源。
-申万三级行业成份股按月中（15 日）与月末两个检查点各固化一次，检查点落在周末时下个工作日补跑。
+申万三级行业成份股每日固化一次，生成的快照与加密的 Webhook 配置回写部署源仓库以跨重启持久化。
 结果写入 data/daily_refresh_status.json，便于页面或人工核对。
 若配置 DINGTALK_WEBHOOKS 或 WECOM_WEBHOOKS，底部放量命中时向已配置的钉钉群和企业微信群各推送一条消息。
 """
@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import argparse
-import calendar
 import hashlib
 import json
 import os
@@ -61,6 +60,7 @@ from liquidity_sources import (  # noqa: E402
 from nbs_provider import load_history, update_history  # noqa: E402
 from ranking import prepare_growth_metrics, score_snapshot, select_snapshot  # noqa: E402
 from regime_provider import compute_or_cached_report, load_cached_report  # noqa: E402
+import remote_store  # noqa: E402
 from wechat_export import (  # noqa: E402
     customs_cache_status,
     daily_cache_status,
@@ -72,9 +72,10 @@ STATUS_PATH = PROJECT_DIR / "data" / "daily_refresh_status.json"
 SW_CONSTITUENTS_TOOL = PROJECT_DIR / "tools" / "freeze_sw_constituents.py"
 SW_RESEARCH_TOOL = PROJECT_DIR / "tools" / "merge_swresearch_constituents.py"
 SW_CONSTITUENTS_MODULE = PROJECT_DIR / "sw_constituents.py"
-# 全量固化 335 个三级行业，单次限制 15 分钟，避免拖垮整轮日刷新
-SW_CONSTITUENTS_TIMEOUT_SECONDS = 900
-SW_CONSTITUENTS_SLEEP = 1.0
+# 全量固化 335 个三级行业，单次限制 8 分钟，避免拖垮整轮日刷新
+SW_CONSTITUENTS_TIMEOUT_SECONDS = 480
+SW_CONSTITUENTS_SLEEP = 0.3
+SW_CONSTITUENTS_FILES = ("catalog/sw_l3_constituents.csv", "sw_constituents.py")
 WEBHOOK_CONFIG_PATH = PROJECT_DIR / "data" / "notify_webhooks.json"
 FORCE_NONCE_PATH = PROJECT_DIR / "data" / "daily_refresh_force_nonces.json"
 FORCE_NONCE_CLAIM_DIR = PROJECT_DIR / "data" / "daily_refresh_force_nonce_claims"
@@ -344,12 +345,14 @@ def mask_webhook(url: str) -> str:
 
 
 def _load_webhook_store() -> dict[str, Any]:
-    if not WEBHOOK_CONFIG_PATH.exists():
-        return {"version": 1, "configs": []}
-    try:
-        payload = json.loads(WEBHOOK_CONFIG_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        return {"version": 1, "configs": []}
+    payload: Any = remote_store.read_webhook_store()
+    if payload is None:
+        if not WEBHOOK_CONFIG_PATH.exists():
+            return {"version": 1, "configs": []}
+        try:
+            payload = json.loads(WEBHOOK_CONFIG_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            return {"version": 1, "configs": []}
     raw_configs = payload.get("configs") if isinstance(payload, dict) else None
     if not isinstance(raw_configs, list):
         return {"version": 1, "configs": []}
@@ -381,6 +384,13 @@ def _save_webhook_store(store: dict[str, Any]) -> None:
     WEBHOOK_CONFIG_PATH.write_text(
         json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+    if remote_store.configured() and not remote_store.write_webhook_store(store):
+        print("警告：Webhook 配置回写远端仓库失败，本次仅保存在运行实例本地文件。")
+
+
+def webhook_store_persistent() -> bool:
+    """页面提示用：网页新增的 Webhook 配置是否会跨重启保留。"""
+    return remote_store.configured()
 
 
 def list_webhook_configs(owner: str | None = None, *, is_admin: bool = False) -> list[dict[str, Any]]:
@@ -747,20 +757,6 @@ def refresh_bullish_candles(today: date) -> None:
     )
 
 
-def sw_constituents_checkpoint(day: date) -> date:
-    """截至当日最近一个应完成固化的检查点：每月 15 日（月中）与月末。
-
-    上月末也作为候选，使检查点落在周末、日任务跳过时可在下个工作日补跑。
-    """
-    month_end = date(day.year, day.month, calendar.monthrange(day.year, day.month)[1])
-    candidates = (
-        date(day.year, day.month, 1) - timedelta(days=1),
-        date(day.year, day.month, 15),
-        month_end,
-    )
-    return max(item for item in candidates if item <= day)
-
-
 def _sw_snapshot_date() -> str:
     """读固化模块文件取快照日期；文件被重写后 sys.modules 中的旧值不可信。"""
     try:
@@ -772,12 +768,11 @@ def _sw_snapshot_date() -> str:
 
 
 def sw_constituents_check(*, today: date) -> tuple[bool, str]:
-    """月中（15 日）与月末各固化一次；失败时下个工作日自动补跑。"""
-    checkpoint = sw_constituents_checkpoint(today)
+    """每日固化一次：快照日期早于当日即需更新，同日重跑不会重复抓取。"""
     snapshot = _sw_snapshot_date()
-    if not snapshot or snapshot < checkpoint.isoformat():
-        return True, f"快照 {snapshot or '缺失'}，应至少至 {checkpoint.isoformat()}"
-    return False, f"快照 {snapshot}，已覆盖 {checkpoint.isoformat()} 检查点"
+    if snapshot < today.isoformat():
+        return True, f"快照 {snapshot or '缺失'}，当日 {today.isoformat()} 尚未固化"
+    return False, f"快照 {snapshot}，当日已固化"
 
 
 def refresh_sw_constituents() -> None:
@@ -792,6 +787,13 @@ def refresh_sw_constituents() -> None:
             check=True,
             timeout=SW_CONSTITUENTS_TIMEOUT_SECONDS,
         )
+    if remote_store.configured():
+        message = f"chore: 每日固化申万三级行业成份股（{date.today().isoformat()}）"
+        for relative in SW_CONSTITUENTS_FILES:
+            encoding = "utf-8-sig" if relative.endswith(".csv") else "utf-8"
+            text = (PROJECT_DIR / relative).read_text(encoding=encoding)
+            if not remote_store.write_text(relative, text, message):
+                raise RuntimeError(f"申万成份快照回写远端仓库失败：{relative}")
 
 
 def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
@@ -906,7 +908,7 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
         },
         # 放在最后：全量固化耗时较长，失败或超时不影响前面的常规数据源。
         {
-            "name": "申万三级行业成份股（月中/月末）",
+            "name": "申万三级行业成份股（每日）",
             "check": lambda: sw_constituents_check(today=today),
             "update": refresh_sw_constituents,
         },

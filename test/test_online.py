@@ -540,7 +540,7 @@ class OnlinePipelineTests(unittest.TestCase):
         self.assertNotIn("个股市值行情", names)
         self.assertFalse(any("财报" in name for name in names))
         self.assertIn("收阳观察扫描", names)
-        self.assertIn("申万三级行业成份股（月中/月末）", names)
+        self.assertIn("申万三级行业成份股（每日）", names)
         self.assertEqual(len(names), 9)
 
     def test_force_does_not_refresh_all_sources_by_default(self) -> None:

@@ -57,6 +57,21 @@ Set-ExecutionPolicy RemoteSigned -Scope CurrentUser
 
 首次启动时本地可能没有财报缓存。可在「行业详情」页选定三级行业后点「拉取近一年财报」，或用下方命令拉取。
 
+### 云端持久化（可选）
+
+Streamlit Cloud / ModelScope 实例重启会丢失运行时写入的文件。在应用的环境变量或
+Streamlit Secrets 中配置以下变量，即可把数据回写到部署源仓库 `Sebastien10115985/industry_boom`：
+
+| 变量 | 说明 |
+| --- | --- |
+| `PERSIST_GITHUB_TOKEN` | 必填，该仓库 contents 读写权限的 fine-grained PAT |
+| `PERSIST_GITHUB_REPO` | 可选，默认 `Sebastien10115985/industry_boom` |
+| `PERSIST_GITHUB_BRANCH` | 可选，默认 `master` |
+
+启用后：日任务生成的 `catalog/sw_l3_constituents.csv` 与 `sw_constituents.py` 以纯文本回写；
+网页新增的机器人 Webhook 配置用令牌派生的密钥加密后写入 `config/webhook_store.enc.json`，
+公开仓库里只有密文。未配置时自动降级为运行实例本地文件。令牌属于密钥，不要写入源码或提交。
+
 ## 简单示例
 
 同步并排名某个三级行业：

@@ -1467,36 +1467,29 @@ class DailyRefreshTriggerTests(unittest.TestCase):
 
 
 class SWConstituentsScheduleTests(unittest.TestCase):
-    def test_checkpoints_cover_mid_month_month_end_and_weekend_catchup(self) -> None:
+    def test_check_runs_once_per_day(self) -> None:
         import daily_refresh
 
-        cases = (
-            (date(2026, 12, 1), date(2026, 11, 30)),  # 上月末检查点
-            (date(2026, 12, 14), date(2026, 11, 30)),
-            (date(2026, 12, 15), date(2026, 12, 15)),  # 月中
-            (date(2026, 12, 30), date(2026, 12, 15)),
-            (date(2026, 12, 31), date(2026, 12, 31)),  # 月末
-            (date(2024, 2, 29), date(2024, 2, 29)),  # 闰年
-        )
-        for day, expected in cases:
-            self.assertEqual(daily_refresh.sw_constituents_checkpoint(day), expected)
-
-    def test_check_uses_snapshot_date_against_checkpoint(self) -> None:
-        import daily_refresh
-
+        today = date(2026, 12, 22)
         with patch.object(daily_refresh, "_sw_snapshot_date", return_value="2026-11-12"):
-            stale, _ = daily_refresh.sw_constituents_check(today=date(2026, 12, 15))
+            stale, _ = daily_refresh.sw_constituents_check(today=today)
             self.assertTrue(stale)
-        with patch.object(daily_refresh, "_sw_snapshot_date", return_value="2026-12-15"):
-            stale, _ = daily_refresh.sw_constituents_check(today=date(2026, 12, 20))
-            self.assertFalse(stale)
-            stale, _ = daily_refresh.sw_constituents_check(today=date(2026, 12, 31))
+        with patch.object(daily_refresh, "_sw_snapshot_date", return_value=""):
+            stale, _ = daily_refresh.sw_constituents_check(today=today)
+            self.assertTrue(stale)
+        with patch.object(daily_refresh, "_sw_snapshot_date", return_value="2026-12-22"):
+            stale, _ = daily_refresh.sw_constituents_check(today=today)
+            self.assertFalse(stale)  # 同日重跑不重复抓取
+        with patch.object(daily_refresh, "_sw_snapshot_date", return_value="2026-12-21"):
+            stale, _ = daily_refresh.sw_constituents_check(today=today)
             self.assertTrue(stale)
 
     def test_refresh_runs_freeze_then_research_merge(self) -> None:
         import daily_refresh
 
-        with patch.object(daily_refresh.subprocess, "run") as run:
+        with patch.object(daily_refresh.subprocess, "run") as run, patch.object(
+            daily_refresh.remote_store, "configured", return_value=False
+        ):
             daily_refresh.refresh_sw_constituents()
         self.assertEqual(run.call_count, 2)
         first = run.call_args_list[0].args[0]
@@ -1509,12 +1502,34 @@ class SWConstituentsScheduleTests(unittest.TestCase):
             daily_refresh.SW_CONSTITUENTS_TIMEOUT_SECONDS,
         )
 
+    def test_refresh_persists_snapshot_files_when_configured(self) -> None:
+        import daily_refresh
+
+        with patch.object(daily_refresh.subprocess, "run"), patch.object(
+            daily_refresh.remote_store, "configured", return_value=True
+        ), patch.object(daily_refresh.remote_store, "write_text", return_value=True) as write:
+            daily_refresh.refresh_sw_constituents()
+        self.assertEqual(write.call_count, len(daily_refresh.SW_CONSTITUENTS_FILES))
+        self.assertEqual(
+            [call.args[0] for call in write.call_args_list],
+            list(daily_refresh.SW_CONSTITUENTS_FILES),
+        )
+
+    def test_refresh_reports_remote_write_failure(self) -> None:
+        import daily_refresh
+
+        with patch.object(daily_refresh.subprocess, "run"), patch.object(
+            daily_refresh.remote_store, "configured", return_value=True
+        ), patch.object(daily_refresh.remote_store, "write_text", return_value=False):
+            with self.assertRaises(RuntimeError):
+                daily_refresh.refresh_sw_constituents()
+
     def test_build_sources_runs_constituents_last(self) -> None:
         import daily_refresh
 
         sources = daily_refresh._build_sources(date(2026, 12, 15), None)
         last = sources[-1]
-        self.assertEqual(last["name"], "申万三级行业成份股（月中/月末）")
+        self.assertEqual(last["name"], "申万三级行业成份股（每日）")
         self.assertEqual(last["update"], daily_refresh.refresh_sw_constituents)
         with patch.object(daily_refresh, "_sw_snapshot_date", return_value="2026-11-12"):
             stale, _ = last["check"]()
