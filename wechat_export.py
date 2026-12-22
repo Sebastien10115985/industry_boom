@@ -363,19 +363,83 @@ def refresh_stale_sources(
     return results
 
 
+# 中文图片名 -> 简洁英文（按最长优先替换；未覆盖的中文会被剥离为 ASCII 空串）
+_IMAGE_EN_NAMES = {
+    # 前缀 / 后缀
+    "原始指标走势": "indicator",
+    "通缩指数原始指标": "deflation",
+    "累计金额与同比": "cumulative-yoy",
+    "累计金额同比曲线": "yoy",
+    "分值曲线": "score",
+    "曲线": "curve",
+    # 静态图名
+    "开发者微信二维码": "wechat-qr",
+    "牛熊游标卡尺": "regime-gauge",
+    "历史综合分曲线": "history-score",
+    "沪深300期货指数IF主力K线与成交量": "if-futures",
+    "流动性三条曲线": "liquidity-index",
+    "通缩指数曲线": "deflation-index",
+    "单行业景气趋势": "industry-trend",
+    "海关重点出口商品累计金额同比曲线": "customs-export-yoy",
+    "A股总换手率历史": "a-share-turnover-history",
+    "A股每日换手率": "a-share-daily-turnover",
+    # 流动性指标
+    "银行间存款7天回购利率DR007": "dr007",
+    "十年期国债收益率": "bond-10y",
+    "三十年期国债收益率": "bond-30y",
+    "两融余额与同比": "margin-balance-yoy",
+    "两融余额同比": "margin-balance-yoy",
+    "两融余额": "margin-balance",
+    "M1-M2同比剪刀差": "m1-m2-gap",
+    "M1-M2 同比剪刀差": "m1-m2-gap",
+    "M2余额与同比增速": "m2-balance-yoy",
+    "M2余额": "m2-balance",
+    "M2同比增速": "m2-yoy",
+    "社会融资规模存量与同比": "social-financing",
+    "社会融资规模存量": "social-financing-stock",
+    "社融存量同比": "social-financing-yoy",
+    "PSL余额与同比": "psl-balance-yoy",
+    "PSL余额同比": "psl-balance-yoy",
+    "PSL抵押补充贷款余额": "psl-balance",
+    "PSL净新增/净偿还": "psl-net",
+    # 通缩指标
+    "CPI 与核心 CPI 当月同比": "cpi-yoy",
+    "PPI 当月同比": "ppi-yoy",
+    "PMI 出厂价格指数": "pmi-ex-factory-price",
+    "M1 同比增速": "m1-yoy",
+    "M1同比增速": "m1-yoy",
+    "GDP 平减指数同比": "gdp-deflator",
+    "实际利率": "real-rate",
+    "工业产能利用率": "capacity-utilization",
+    "城镇调查失业率": "urban-unemployment-rate",
+    # 税种
+    "国内增值税": "vat",
+    "企业所得税": "cit",
+    "国内消费税": "consumption-tax",
+    "个人所得税": "iit",
+    "证券交易印花税": "stock-stamp-duty",
+    "契税": "deed-tax",
+    # 商品
+    "原油": "crude-oil",
+    "碳酸锂": "lithium-carbonate",
+    "黄金": "gold",
+    "白银": "silver",
+    "铜": "copper",
+}
+
+_EN_NAMES_BY_LENGTH = sorted(_IMAGE_EN_NAMES.items(), key=lambda item: -len(item[0]))
+
+
 def safe_filename(name: str) -> str:
-    """清洗文件名为 ASCII：中文转拼音、去特殊字符、连字符连接。
+    """把中文图片名转成简洁英文、去特殊字符、连字符连接。
 
     WordPress 上传时会把中文文件名去掉/改写，导致文章 src 里的中文名对不上
-    媒体库实际地址。这里统一转 ASCII（拼音 + 保留英文数字），避免被改写。
+    媒体库实际地址。这里用内置的中英对照表翻译，未覆盖的中文直接剥离，
+    最终得到纯 ASCII 文件名，避免被改写。
     """
     text = str(name)
-    try:
-        from pypinyin import lazy_pinyin
-
-        text = "".join(lazy_pinyin(text))
-    except ImportError:  # 无 pypinyin 时退化为去除非 ASCII
-        text = re.sub(r"[^\x00-\x7F]", "", text)
+    for chinese, english in _EN_NAMES_BY_LENGTH:
+        text = text.replace(chinese, f" {english} ")
     slug = re.sub(r"[^a-zA-Z0-9]+", "-", text).strip("-").lower()
     return slug or "image"
 

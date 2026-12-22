@@ -24,11 +24,17 @@ class WechatExportTests(unittest.TestCase):
         self.assertIn("已排除 ST", wechat_export.BOTTOM_VOLUME_NOTE)
         self.assertNotIn("综合得分大于 60", wechat_export.BOTTOM_VOLUME_NOTE)
 
-    def test_safe_filename_transliterates_chinese_to_ascii(self):
+    def test_safe_filename_translates_chinese_to_english(self):
+        self.assertEqual(wechat_export.safe_filename("牛熊游标卡尺"), "regime-gauge")
         self.assertEqual(
-            wechat_export.safe_filename('牛熊/曲线:2026?'), "niuxiong-quxian-2026"
+            wechat_export.safe_filename("原始指标走势-M1-M2同比剪刀差"),
+            "indicator-m1-m2-gap",
         )
-        self.assertEqual(wechat_export.safe_filename("CPI 与核心 CPI"), "cpi-yuhexin-cpi")
+        self.assertEqual(
+            wechat_export.safe_filename("通缩指数原始指标-全国规模以上工业产能利用率"),
+            "deflation-capacity-utilization",
+        )
+        self.assertEqual(wechat_export.safe_filename("原油分值曲线"), "crude-oil-score")
         self.assertEqual(wechat_export.safe_filename(""), "image")
 
     def test_dated_names_use_yyyymmdd(self):
@@ -405,8 +411,8 @@ class WechatExportTests(unittest.TestCase):
             result = wechat_export.export_blocks(blocks, output_dir=directory)
             markdown_path = Path(result["markdown"])
             content = markdown_path.read_text(encoding="utf-8")
-            self.assertTrue((Path(directory) / "lishizonghefenquxian.png").exists())
-            self.assertIn("![历史综合分曲线](lishizonghefenquxian.png)", content)
+            self.assertTrue((Path(directory) / "history-score.png").exists())
+            self.assertIn("![历史综合分曲线](history-score.png)", content)
             self.assertIn("说明文字", content)
             self.assertIn("| 指标 | 值 |", content)
             self.assertEqual(len(result["images"]), 1)
@@ -437,7 +443,7 @@ class WechatExportTests(unittest.TestCase):
             self.assertNotIn("data-colwidth", wp_html)
             expected_src = (
                 f'{wechat_export.wordpress_url_prefix_for()}/'
-                'lishizonghefenquxian.png'
+                'history-score.png'
             )
             self.assertIn(f'src="{expected_src}"', wp_html)
 
@@ -464,7 +470,7 @@ class WechatExportTests(unittest.TestCase):
                 wordpress_url_prefix="",
             )
             wp_html = Path(result["wordpress_html"]).read_text(encoding="utf-8")
-            self.assertIn('src="quxian.png"', wp_html)
+            self.assertIn('src="curve.png"', wp_html)
 
     def test_export_blocks_wordpress_url_prefix(self):
         chart = (
@@ -480,7 +486,7 @@ class WechatExportTests(unittest.TestCase):
             )
             wp_html = Path(result["wordpress_html"]).read_text(encoding="utf-8")
             self.assertIn(
-                'src="https://example.cn/uploads/2026/12/quxian.png"',
+                'src="https://example.cn/uploads/2026/12/curve.png"',
                 wp_html,
             )
 
@@ -501,7 +507,7 @@ class WechatExportTests(unittest.TestCase):
             self.assertIn(
                 'src="https://oversea.yunchengsoft.cn/wp-content/uploads/', oversea_html
             )
-            self.assertIn('/quxian.png"', oversea_html)
+            self.assertIn('/curve.png"', oversea_html)
             # 国内版不受影响
             wp_html = Path(result["wordpress_html"]).read_text(encoding="utf-8")
             self.assertIn('src="https://yunchengsoft.cn/wp-content/uploads/', wp_html)
@@ -527,10 +533,10 @@ class WechatExportTests(unittest.TestCase):
             )
             content = Path(result["markdown"]).read_text(encoding="utf-8")
             html = Path(result["html"]).read_text(encoding="utf-8")
-            self.assertTrue((Path(directory) / "kaifazheweixinerweima.png").exists())
-            self.assertIn("![开发者微信二维码](kaifazheweixinerweima.png)", content)
+            self.assertTrue((Path(directory) / "wechat-qr.png").exists())
+            self.assertIn("![开发者微信二维码](wechat-qr.png)", content)
             self.assertIn('alt="开发者微信二维码"', html)
-            self.assertEqual(result["images"], ["kaifazheweixinerweima.png"])
+            self.assertEqual(result["images"], ["wechat-qr.png"])
 
     def test_export_blocks_batch_tag_avoids_duplicate_names(self):
         chart = (
@@ -545,12 +551,12 @@ class WechatExportTests(unittest.TestCase):
                 batch_tag="20261218_0905",
                 wordpress_url_prefix="https://example.cn/uploads/2026/12",
             )
-            self.assertTrue((Path(directory) / "quxian_20261218_0905.png").exists())
-            self.assertEqual(result["images"], ["quxian_20261218_0905.png"])
+            self.assertTrue((Path(directory) / "curve_20261218_0905.png").exists())
+            self.assertEqual(result["images"], ["curve_20261218_0905.png"])
             wp_html = Path(result["wordpress_html"]).read_text(encoding="utf-8")
             self.assertIn(
                 "src=\"https://example.cn/uploads/2026/12/"
-                "quxian_20261218_0905.png\"",
+                "curve_20261218_0905.png\"",
                 wp_html,
             )
 
@@ -623,7 +629,7 @@ class WechatExportTests(unittest.TestCase):
             self.assertEqual(
                 Path(result["html"]), target / f"{Path(markdown_name).stem}.html"
             )
-            self.assertTrue((target / "quxian.png").exists())
+            self.assertTrue((target / "curve.png").exists())
             content = (target / markdown_name).read_text(encoding="utf-8")
             self.assertTrue(content.startswith(f"# {Path(markdown_name).stem}"))
 
