@@ -93,10 +93,10 @@ BULLISH_CANDLE_RESULT_COLUMNS = (
 # 底部放量观察不纳入风险警示标的：不扫描、不展示、不写入/推送消息。
 ST_NAME_PREFIXES = ("ST", "*ST", "S*ST", "SST")
 
-# 观察库「次新观察池」口径：申万三级成份股、上市两年内、近 20 个交易日日均成交额 > 5000 万元。
+# 观察库「次新观察池」口径：申万三级成份股、上市两年内、近 20 个交易日日均成交额 > 10 亿元。
 RECENT_LISTING_YEARS = 2
 RECENT_AMOUNT_LOOKBACK_DAYS = 20
-RECENT_MIN_AVG_AMOUNT = 5e7
+RECENT_MIN_AVG_AMOUNT = 1e9
 RECENT_LISTING_CATALOG_PATH = PROJECT_DIR / "catalog" / "sw_l3_constituents.csv"
 RECENT_LISTING_FINANCING_PATH = PROJECT_DIR / "data" / "financing_dividend.csv"
 RECENT_LISTING_SOURCE_COLUMNS = (

@@ -2645,7 +2645,7 @@ with watch_tab:
     else:
         st.caption(
             "筛选口径：申万三级成份股中上市日期距今天不超过 2 年，近 20 个交易日"
-            "日均成交额代理值（收盘价×成交量）> 5000 万元；上市日期来自融资分红缓存。"
+            "日均成交额代理值（收盘价×成交量）> 10 亿元；上市日期来自融资分红缓存。"
         )
         recent_scan_col, _ = st.columns([3, 2])
         recent_scan_clicked = recent_scan_col.button(

@@ -819,13 +819,13 @@ class RecentListingTests(unittest.TestCase):
         self.assertEqual(result.iloc[0]["上市日期"], "2025-01-01")
         self.assertEqual(list(result.columns), list(catalyst.RECENT_LISTING_SOURCE_COLUMNS))
 
-    def test_recent_listing_amount_signal_applies_50m_threshold(self):
+    def test_recent_listing_amount_signal_applies_1b_threshold(self):
         liquid = make_volume_daily(
-            [10.0] * 20, [9.0] * 20, [10_000_000.0] * 20
+            [10.0] * 20, [9.0] * 20, [200_000_000.0] * 20
         )
         signal = catalyst.recent_listing_amount_signal(liquid)
         self.assertIsNotNone(signal)
-        self.assertAlmostEqual(signal["近20日日均成交额(亿元)"], 1.0)
+        self.assertAlmostEqual(signal["近20日日均成交额(亿元)"], 20.0)
         self.assertEqual(signal["数据日期"], "2026-01-20")
 
         illiquid = make_volume_daily([10.0] * 20, [9.0] * 20, [1_000.0] * 20)
@@ -841,7 +841,7 @@ class RecentListingTests(unittest.TestCase):
                 "上市日期": ["2025-01-01", "2025-02-01", "2025-03-01"],
             }
         )
-        liquid = make_volume_daily([10.0] * 20, [9.0] * 20, [10_000_000.0] * 20)
+        liquid = make_volume_daily([10.0] * 20, [9.0] * 20, [200_000_000.0] * 20)
 
         def loader(code: str) -> pd.DataFrame:
             if code == "600001.SH":
