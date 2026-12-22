@@ -9,6 +9,7 @@
 
 默认跳过周六、周日；法定节假日由各数据源更新函数按“无新数据”处理。
 逐源校验缓存是否已到应有周期，只对陈旧数据调用既有更新函数；单个源失败不影响其它源。
+申万三级行业成份股按月中（15 日）与月末两个检查点各固化一次，检查点落在周末时下个工作日补跑。
 结果写入 data/daily_refresh_status.json，便于页面或人工核对。
 若配置 DINGTALK_WEBHOOKS 或 WECOM_WEBHOOKS，底部放量命中时向已配置的钉钉群和企业微信群各推送一条消息。
 """
@@ -16,9 +17,12 @@
 from __future__ import annotations
 
 import argparse
+import calendar
 import hashlib
 import json
 import os
+import re
+import subprocess
 import sys
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -65,6 +69,12 @@ from wechat_export import (  # noqa: E402
 )
 
 STATUS_PATH = PROJECT_DIR / "data" / "daily_refresh_status.json"
+SW_CONSTITUENTS_TOOL = PROJECT_DIR / "tools" / "freeze_sw_constituents.py"
+SW_RESEARCH_TOOL = PROJECT_DIR / "tools" / "merge_swresearch_constituents.py"
+SW_CONSTITUENTS_MODULE = PROJECT_DIR / "sw_constituents.py"
+# 全量固化 335 个三级行业，单次限制 15 分钟，避免拖垮整轮日刷新
+SW_CONSTITUENTS_TIMEOUT_SECONDS = 900
+SW_CONSTITUENTS_SLEEP = 1.0
 WEBHOOK_CONFIG_PATH = PROJECT_DIR / "data" / "notify_webhooks.json"
 FORCE_NONCE_PATH = PROJECT_DIR / "data" / "daily_refresh_force_nonces.json"
 FORCE_NONCE_CLAIM_DIR = PROJECT_DIR / "data" / "daily_refresh_force_nonce_claims"
@@ -737,6 +747,53 @@ def refresh_bullish_candles(today: date) -> None:
     )
 
 
+def sw_constituents_checkpoint(day: date) -> date:
+    """截至当日最近一个应完成固化的检查点：每月 15 日（月中）与月末。
+
+    上月末也作为候选，使检查点落在周末、日任务跳过时可在下个工作日补跑。
+    """
+    month_end = date(day.year, day.month, calendar.monthrange(day.year, day.month)[1])
+    candidates = (
+        date(day.year, day.month, 1) - timedelta(days=1),
+        date(day.year, day.month, 15),
+        month_end,
+    )
+    return max(item for item in candidates if item <= day)
+
+
+def _sw_snapshot_date() -> str:
+    """读固化模块文件取快照日期；文件被重写后 sys.modules 中的旧值不可信。"""
+    try:
+        text = SW_CONSTITUENTS_MODULE.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    match = re.search(r'^SNAPSHOT_DATE\s*=\s*"(\d{4}-\d{2}-\d{2})"', text, re.M)
+    return match.group(1) if match else ""
+
+
+def sw_constituents_check(*, today: date) -> tuple[bool, str]:
+    """月中（15 日）与月末各固化一次；失败时下个工作日自动补跑。"""
+    checkpoint = sw_constituents_checkpoint(today)
+    snapshot = _sw_snapshot_date()
+    if not snapshot or snapshot < checkpoint.isoformat():
+        return True, f"快照 {snapshot or '缺失'}，应至少至 {checkpoint.isoformat()}"
+    return False, f"快照 {snapshot}，已覆盖 {checkpoint.isoformat()} 检查点"
+
+
+def refresh_sw_constituents() -> None:
+    """全量固化申万三级行业成份股，再并回申万研究官网的补充归属。"""
+    for tool, args in (
+        (SW_CONSTITUENTS_TOOL, ["--all", "--sleep", str(SW_CONSTITUENTS_SLEEP)]),
+        (SW_RESEARCH_TOOL, ["--snapshot", date.today().isoformat()]),
+    ):
+        subprocess.run(
+            [sys.executable, str(tool), *args],
+            cwd=PROJECT_DIR,
+            check=True,
+            timeout=SW_CONSTITUENTS_TIMEOUT_SECONDS,
+        )
+
+
 def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
     def regime_check() -> tuple[bool, str]:
         report = load_cached_report() or {}
@@ -846,6 +903,12 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
             "name": "底部放量观察扫描",
             "check": bottom_volume_check,
             "update": lambda: refresh_bottom_volume(today),
+        },
+        # 放在最后：全量固化耗时较长，失败或超时不影响前面的常规数据源。
+        {
+            "name": "申万三级行业成份股（月中/月末）",
+            "check": lambda: sw_constituents_check(today=today),
+            "update": refresh_sw_constituents,
         },
     ]
 

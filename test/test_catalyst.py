@@ -447,6 +447,35 @@ class DailyFetchTests(unittest.TestCase):
         self.assertFalse(result.empty)
 
 
+class V8WarmupTests(unittest.TestCase):
+    def test_warmup_initializes_v8_once(self):
+        fake = Mock()
+        with patch.dict("sys.modules", {"py_mini_racer": fake}), patch.object(
+            catalyst, "_V8_WARMUP_DONE", False
+        ):
+            catalyst._ensure_v8_ready()
+            catalyst._ensure_v8_ready()
+        fake.MiniRacer.assert_called_once_with()
+
+    def test_parallel_scans_warm_up_before_thread_pool(self):
+        watchlist = pd.DataFrame(
+            [{"company_id": "600000.SH", "company_name": "浦发银行", "weighted_score": 1.0}]
+        )
+        with patch.object(catalyst, "_ensure_v8_ready") as warm, patch.object(
+            catalyst, "bullish_candle_signal", return_value=None
+        ), patch.object(catalyst, "bottom_volume_signal", return_value=None):
+            catalyst.screen_bullish_candles(
+                watchlist, daily_loader=lambda code: pd.DataFrame(), max_workers=4
+            )
+            catalyst.screen_bottom_volume(
+                watchlist, daily_loader=lambda code: pd.DataFrame(), max_workers=4
+            )
+            catalyst.screen_bullish_candles(
+                watchlist, daily_loader=lambda code: pd.DataFrame(), max_workers=1
+            )
+        self.assertEqual(warm.call_count, 2)
+
+
 class BottomVolumeTests(unittest.TestCase):
     @staticmethod
     def candidate_daily() -> pd.DataFrame:
@@ -1435,6 +1464,61 @@ class DailyRefreshTriggerTests(unittest.TestCase):
         self.assertFalse(daily_refresh.daily_refresh_completed_on(today))
         self.status_path.write_text("not json", encoding="utf-8")
         self.assertFalse(daily_refresh.daily_refresh_completed_on(today))
+
+
+class SWConstituentsScheduleTests(unittest.TestCase):
+    def test_checkpoints_cover_mid_month_month_end_and_weekend_catchup(self) -> None:
+        import daily_refresh
+
+        cases = (
+            (date(2026, 12, 1), date(2026, 11, 30)),  # 上月末检查点
+            (date(2026, 12, 14), date(2026, 11, 30)),
+            (date(2026, 12, 15), date(2026, 12, 15)),  # 月中
+            (date(2026, 12, 30), date(2026, 12, 15)),
+            (date(2026, 12, 31), date(2026, 12, 31)),  # 月末
+            (date(2024, 2, 29), date(2024, 2, 29)),  # 闰年
+        )
+        for day, expected in cases:
+            self.assertEqual(daily_refresh.sw_constituents_checkpoint(day), expected)
+
+    def test_check_uses_snapshot_date_against_checkpoint(self) -> None:
+        import daily_refresh
+
+        with patch.object(daily_refresh, "_sw_snapshot_date", return_value="2026-11-12"):
+            stale, _ = daily_refresh.sw_constituents_check(today=date(2026, 12, 15))
+            self.assertTrue(stale)
+        with patch.object(daily_refresh, "_sw_snapshot_date", return_value="2026-12-15"):
+            stale, _ = daily_refresh.sw_constituents_check(today=date(2026, 12, 20))
+            self.assertFalse(stale)
+            stale, _ = daily_refresh.sw_constituents_check(today=date(2026, 12, 31))
+            self.assertTrue(stale)
+
+    def test_refresh_runs_freeze_then_research_merge(self) -> None:
+        import daily_refresh
+
+        with patch.object(daily_refresh.subprocess, "run") as run:
+            daily_refresh.refresh_sw_constituents()
+        self.assertEqual(run.call_count, 2)
+        first = run.call_args_list[0].args[0]
+        second = run.call_args_list[1].args[0]
+        self.assertIn("--all", first)
+        self.assertIn("--sleep", first)
+        self.assertIn("--snapshot", second)
+        self.assertEqual(
+            run.call_args_list[0].kwargs["timeout"],
+            daily_refresh.SW_CONSTITUENTS_TIMEOUT_SECONDS,
+        )
+
+    def test_build_sources_runs_constituents_last(self) -> None:
+        import daily_refresh
+
+        sources = daily_refresh._build_sources(date(2026, 12, 15), None)
+        last = sources[-1]
+        self.assertEqual(last["name"], "申万三级行业成份股（月中/月末）")
+        self.assertEqual(last["update"], daily_refresh.refresh_sw_constituents)
+        with patch.object(daily_refresh, "_sw_snapshot_date", return_value="2026-11-12"):
+            stale, _ = last["check"]()
+        self.assertTrue(stale)
 
 
 if __name__ == "__main__":

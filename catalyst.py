@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
+from threading import Lock
 from typing import Any, Callable
 
 import pandas as pd
@@ -294,6 +295,34 @@ def fetch_daily(source_symbol: str, code: str) -> pd.DataFrame:
     return _normalise_daily(raw, code)
 
 
+_V8_WARMUP_LOCK = Lock()
+_V8_WARMUP_DONE = False
+
+
+def _ensure_v8_ready() -> None:
+    """启动并发扫描前先串行初始化一次 V8，避免原生层竞态崩溃。
+
+    akshare 的新浪个股日线（``stock_zh_a_daily``）每次调用都会创建
+    ``py_mini_racer.MiniRacer()`` 执行 JS 解密。多个线程同时首次初始化
+    V8 时，PartitionAlloc 的 ``Check failed: !IsConfigurablePoolInitialized()``
+    会直接终止整个进程（无 Python traceback）。预热一次后并发创建上下文即安全。
+    """
+    global _V8_WARMUP_DONE
+    with _V8_WARMUP_LOCK:
+        if _V8_WARMUP_DONE:
+            return
+        _V8_WARMUP_DONE = True
+        try:
+            import py_mini_racer
+        except ImportError:
+            return
+        try:
+            py_mini_racer.MiniRacer()
+        except Exception:
+            # 缺 DLL 或原生初始化失败时按原有路径走，由取数函数报错。
+            pass
+
+
 def fetch_stock_daily(symbol: str, code: str) -> pd.DataFrame:
     """拉取 A 股前复权日线；补齐期货标准列后复用同一套缓存格式。"""
     try:
@@ -533,6 +562,8 @@ def _screen_watchlist(
         }, ""
 
     workers = max(1, int(max_workers or 1))
+    if workers > 1:
+        _ensure_v8_ready()
     if workers == 1:
         for index, row in enumerate(rows, start=1):
             record, error = scan(row)
@@ -755,6 +786,8 @@ def screen_recent_listings(
         return record, ""
 
     workers = max(1, int(max_workers or 1))
+    if workers > 1:
+        _ensure_v8_ready()
     if workers == 1:
         for index, row in enumerate(rows, start=1):
             record, error = scan(row)

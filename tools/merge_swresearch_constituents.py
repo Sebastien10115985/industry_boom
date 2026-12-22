@@ -6,6 +6,7 @@
 
 用法：
     python tools/merge_swresearch_constituents.py
+    python tools/merge_swresearch_constituents.py --snapshot 2026-12-31
 
 读取 data/swresearch/*三级归属.csv（由东财细分行业板块归类生成），
 对东财未细分（或口径不同）的公司按主营业务手工兜底，
@@ -14,6 +15,7 @@
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -127,6 +129,11 @@ def load_company_names() -> dict[str, str]:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="并回申万官网分类表的成份股归属")
+    parser.add_argument(
+        "--snapshot", default="2026-11-09", help="重建 sw_constituents.py 时写入的快照日期"
+    )
+    args = parser.parse_args()
     parts = [load_frame(name) for name in
              ("有色金属三级归属.csv", "国防军工三级归属.csv", "机械设备三级归属.csv",
               "医药生物三级归属.csv")]
@@ -165,7 +172,7 @@ def main() -> None:
         .sort_values(["industry_l3_id", "company_id"])
         .reset_index(drop=True)
     )
-    write_outputs(combined, "2026-11-09", int(combined["industry_l3_id"].nunique()))
+    write_outputs(combined, args.snapshot, int(combined["industry_l3_id"].nunique()))
     print(f"补录 {len(manual_frame)} 条 MANUAL；归属 CSV {len(csv_new)} 条"
           f"（覆盖 {csv_new['industry_l3_id'].nunique()} 个三级行业）；"
           f"catalog 现有 {len(combined)} 条 / {combined['industry_l3_id'].nunique()} 个三级行业")
