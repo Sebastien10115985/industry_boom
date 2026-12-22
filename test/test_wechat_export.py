@@ -37,6 +37,43 @@ class WechatExportTests(unittest.TestCase):
         self.assertEqual(wechat_export.safe_filename("原油分值曲线"), "crude-oil-score")
         self.assertEqual(wechat_export.safe_filename(""), "image")
 
+    def test_filter_brief_blocks_removes_low_frequency_sections(self):
+        blocks = [
+            {"kind": "heading", "title": "风险预警"},
+            {"kind": "image", "name": "牛熊游标卡尺"},
+            {"kind": "heading", "title": "当日五指数明细", "level": 3},
+            {"kind": "table", "frame": pd.DataFrame({"a": [1]})},
+            {"kind": "image", "name": "沪深300期货指数IF主力K线与成交量"},
+            {"kind": "heading", "title": "流动性分析"},
+            {"kind": "heading", "title": "原始指标走势", "level": 3},
+            {"kind": "image", "name": "原始指标走势-银行间存款7天回购利率DR007"},
+            {"kind": "image", "name": "原始指标走势-两融余额与同比"},
+            {"kind": "heading", "title": "通缩指数", "level": 3},
+            {"kind": "image", "name": "通缩指数曲线"},
+            {"kind": "heading", "title": "行业景气与详情"},
+            {"kind": "heading", "title": "海关数据"},
+            {"kind": "heading", "title": "国税数据"},
+            {"kind": "heading", "title": "大宗商品价格"},
+            {"kind": "image", "name": "原油分值曲线"},
+            {"kind": "heading", "title": "观察库"},
+            {"kind": "heading", "title": "A股换手率", "level": 3},
+            {"kind": "image", "name": "A股总换手率历史"},
+            {"kind": "heading", "title": "公网地址"},
+            {"kind": "heading", "title": "免责声明"},
+        ]
+        result = wechat_export.filter_brief_blocks(blocks)
+        titles = [str(block.get("title") or block.get("name") or "") for block in result]
+        self.assertNotIn("当日五指数明细", titles)
+        self.assertIn("原始指标走势-两融余额与同比", titles)
+        self.assertNotIn("原始指标走势-银行间存款7天回购利率DR007", titles)
+        self.assertNotIn("通缩指数", titles)
+        self.assertNotIn("行业景气与详情", titles)
+        self.assertNotIn("海关数据", titles)
+        self.assertNotIn("国税数据", titles)
+        self.assertNotIn("A股换手率", titles)
+        self.assertIn("大宗商品价格", titles)
+        self.assertIn("公网地址", titles)
+
     def test_dated_names_use_yyyymmdd(self):
         day = date(2026, 12, 3)
         self.assertEqual(wechat_export.dated_folder_name(day), "gzh20261203")

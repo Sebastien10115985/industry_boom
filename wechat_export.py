@@ -729,6 +729,64 @@ def frame_to_html(frame: pd.DataFrame | None, max_rows: int = 50) -> str:
     return html
 
 
+def filter_brief_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """股票快讯版本块过滤：剔除低频/长篇章节，只保留高频快讯内容。
+
+    剔除：当日五指数明细表、通缩指数整节、行业景气与详情、海关数据、国税数据、
+    A股换手率小节；原始指标走势仅保留「两融余额」一张图。
+    """
+    # 1. 原始指标走势：仅保留「两融余额」图，没有则连同小节标题一并删除
+    has_margin = any(
+        block.get("kind") == "image"
+        and str(block.get("name") or "").startswith("原始指标走势")
+        and "两融余额" in str(block.get("name") or "")
+        for block in blocks
+    )
+    filtered: list[dict[str, Any]] = []
+    for block in blocks:
+        kind = block.get("kind")
+        name = str(block.get("name") or "")
+        title = str(block.get("title") or "")
+        if kind == "image" and name.startswith("原始指标走势") and "两融余额" not in name:
+            continue
+        if kind == "heading" and title == "原始指标走势" and not has_margin:
+            continue
+        filtered.append(block)
+    blocks = filtered
+
+    # 2. 按标题整段跳过
+    skip_until: str | None = None
+    skip_next_table = False
+    kept: list[dict[str, Any]] = []
+    for block in blocks:
+        kind = block.get("kind")
+        title = str(block.get("title") or "")
+
+        if skip_until is not None:
+            if kind == "heading" and title == skip_until:
+                skip_until = None
+                kept.append(block)
+            continue
+
+        if skip_next_table:
+            skip_next_table = False
+            continue
+
+        if kind == "heading":
+            if title == "当日五指数明细":
+                skip_next_table = True
+                continue
+            if title in ("通缩指数", "通缩指数原始指标"):
+                skip_until = "大宗商品价格"
+                continue
+            if title == "A股换手率":
+                skip_until = "公网地址"
+                continue
+
+        kept.append(block)
+    return kept
+
+
 def export_blocks(
     blocks: list[dict[str, Any]],
     output_dir: str | Path = DEFAULT_OUTPUT_DIR,

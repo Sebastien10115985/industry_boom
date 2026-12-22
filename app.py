@@ -202,6 +202,7 @@ from wechat_export import (
     dated_folder_name,
     dated_markdown_name,
     export_blocks as export_wechat_blocks,
+    filter_brief_blocks,
     format_bottom_volume_frame,
     format_bullish_candle_frame,
     format_weight_note,
@@ -5646,8 +5647,11 @@ def _export_preflight_sources() -> list[dict[str, str]]:
     return refresh_stale_sources(sources)
 
 
-def _export_wechat_content() -> dict[str, Any]:
-    """把已选定的内容按日期归档导出到 data/export/wechat/gzhYYYYMMDD/。"""
+def _export_wechat_content(version: str = "full") -> dict[str, Any]:
+    """把已选定的内容按日期归档导出到 data/export/wechat/gzhYYYYMMDD/。
+
+    ``version`` 为 ``"full"``（全面数据版本）或 ``"brief"``（股票快讯版本）。
+    """
     blocks: list[dict[str, Any]] = []
 
     def add_image(name: str, chart: Any) -> None:
@@ -6186,10 +6190,15 @@ def _export_wechat_content() -> dict[str, Any]:
     export_day = date.today()
     # 批次标识精确到分钟：同一天多次导出也不重名，避免 WordPress 追加 -1/-2/-3。
     batch_tag = datetime.now().strftime("%Y%m%d_%H%M")
+    if version == "brief":
+        blocks = filter_brief_blocks(blocks)
+        markdown_name = f"A股观察-{export_day.strftime('%Y%m%d')}.md"
+    else:
+        markdown_name = dated_markdown_name(export_day)
     return export_wechat_blocks(
         blocks,
         subdir=dated_folder_name(export_day),
-        markdown_name=dated_markdown_name(export_day),
+        markdown_name=markdown_name,
         batch_tag=batch_tag,
     )
 
@@ -6197,6 +6206,12 @@ def _export_wechat_content() -> dict[str, Any]:
 with st.sidebar:
     if st.session_state.get("is_admin", False):
         st.divider()
+        export_version = st.radio(
+            "导出版本",
+            options=("全面数据版本", "股票快讯版本"),
+            horizontal=True,
+            key="wechat_export_version",
+        )
         if st.button("输出公众号内容", key="wechat_export_button", width="stretch", type="primary"):
             with st.spinner("正在核对并补齐导出数据…"):
                 st.session_state["wechat_export_preflight"] = _export_preflight_sources()
@@ -6216,7 +6231,9 @@ with st.sidebar:
                     st.caption(f"[{label}] {item['name']}：{item['detail']}")
             with st.spinner("正在生成 Markdown、图片与自包含 HTML…"):
                 try:
-                    export_result = _export_wechat_content()
+                    export_result = _export_wechat_content(
+                        "brief" if export_version == "股票快讯版本" else "full"
+                    )
                     st.success(
                         f"已生成 {export_result['markdown']}，图片 {len(export_result['images'])} 张；"
                         f"自包含 HTML：{export_result['html']}（浏览器打开后可整页复制到公众号后台）；"
