@@ -6222,13 +6222,19 @@ def _export_wechat_content(version: str = "full") -> dict[str, Any]:
 with st.sidebar:
     if st.session_state.get("is_admin", False):
         st.divider()
-        export_version = st.radio(
-            "导出版本",
-            options=("全面数据版本", "股票快讯版本"),
-            horizontal=True,
-            key="wechat_export_version",
-        )
-        if st.button("输出公众号内容", key="wechat_export_button", width="stretch", type="primary"):
+        # 表单内控件变动不会触发整页重跑：切换导出版本是即时的，
+        # 只有点击提交按钮才执行预热校验与导出（页面本身大量计算无缓存）。
+        with st.form("wechat_export_form"):
+            export_version = st.radio(
+                "导出版本",
+                options=("全面数据版本", "股票快讯版本"),
+                horizontal=True,
+                key="wechat_export_version",
+            )
+            export_submitted = st.form_submit_button(
+                "输出公众号内容", width="stretch", type="primary"
+            )
+        if export_submitted:
             with st.spinner("正在核对并补齐导出数据…"):
                 st.session_state["wechat_export_preflight"] = _export_preflight_sources()
             st.rerun()

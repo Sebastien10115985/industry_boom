@@ -108,6 +108,26 @@ class WechatExportTests(unittest.TestCase):
             'blocks.append({"kind": "heading", "title": "观察库"})', export_block
         )
 
+    def test_export_controls_live_in_form_to_avoid_full_rerun(self):
+        app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(
+            encoding="utf-8"
+        )
+        sidebar = app_source.split("\nwith st.sidebar:", 2)[-1]
+        self.assertIn('with st.form("wechat_export_form"):', sidebar)
+        self.assertIn('st.radio(', sidebar)
+        self.assertIn('key="wechat_export_version"', sidebar)
+        self.assertIn('st.form_submit_button(', sidebar)
+        self.assertIn("if export_submitted:", sidebar)
+        self.assertNotIn('st.button("输出公众号内容"', sidebar)
+        self.assertLess(
+            sidebar.index('with st.form("wechat_export_form"):'),
+            sidebar.index('st.form_submit_button('),
+        )
+        self.assertLess(
+            sidebar.index('key="wechat_export_version"'),
+            sidebar.index('st.form_submit_button('),
+        )
+
     def test_liquidity_balance_yoy_chart_uses_bars_lines_and_dual_axes(self):
         index = pd.date_range("2026-01-31", periods=3, freq="ME")
         balance = pd.Series([300.0, 310.0, 320.0], index=index)
