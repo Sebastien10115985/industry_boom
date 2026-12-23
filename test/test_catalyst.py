@@ -487,6 +487,41 @@ class DailyFetchTests(unittest.TestCase):
         fresh, _ = catalyst.observation_pool_cache_status("2026-12-22", now=after_close)
         self.assertFalse(fresh)
 
+    def test_pool_cache_as_of_uses_actual_data_date(self):
+        """扫描日与数据日不一致时，缓存 as_of 取「数据日期」最大值而非扫描日。"""
+        from datetime import datetime, timezone as dt_timezone
+
+        pool = pd.DataFrame(
+            [
+                {"证券代码": "600001.SH", "数据日期": "2026-12-21"},
+                {"证券代码": "600002.SH", "数据日期": "2026-12-22"},
+            ]
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bullish_candle_pool.json"
+            catalyst.save_bullish_candle_cache(
+                pool, [], scanned=2, as_of="2026-12-23", path=path
+            )
+            cached = catalyst.load_bullish_candle_cache(path)
+        self.assertEqual(cached["as_of"], "2026-12-22")
+        # 12-23 盘后应覆盖 12-23，缓存实际只到 12-22，判为陈旧以触发补扫
+        after_close = datetime(2026, 12, 23, 8, 17, tzinfo=dt_timezone.utc)
+        stale, detail = catalyst.observation_pool_cache_status(
+            cached["as_of"], now=after_close
+        )
+        self.assertTrue(stale)
+        self.assertIn("应至少至 2026-12-23", detail)
+
+    def test_pool_cache_as_of_falls_back_to_scan_date_when_empty(self):
+        empty = pd.DataFrame(columns=list(catalyst.BULLISH_CANDLE_RESULT_COLUMNS))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bullish_candle_pool.json"
+            catalyst.save_bullish_candle_cache(
+                empty, [], scanned=2, as_of="2026-12-23", path=path
+            )
+            cached = catalyst.load_bullish_candle_cache(path)
+        self.assertEqual(cached["as_of"], "2026-12-23")
+
 
 class V8WarmupTests(unittest.TestCase):
     def test_warmup_initializes_v8_once(self):

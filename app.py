@@ -2360,6 +2360,16 @@ def _scan_bullish_candle_pool(
     )
 
 
+def _observation_result_date(pool: pd.DataFrame, cache_loader) -> str:
+    """取本次扫描实际覆盖的 K 线日期；空池时回退到缓存 as_of 或当日。"""
+    if pool is not None and not getattr(pool, "empty", False) and "数据日期" in pool.columns:
+        dates = pd.to_datetime(pool["数据日期"], errors="coerce").dropna()
+        if not dates.empty:
+            return dates.max().date().isoformat()
+    cached = cache_loader() or {}
+    return str(cached.get("as_of") or date.today().isoformat())
+
+
 def _run_observation_scans(
     progress: Any | None = None, as_of: str | None = None
 ) -> dict[str, tuple[pd.DataFrame, list[str]]]:
@@ -2537,7 +2547,7 @@ with watch_tab:
             results = _run_observation_scans(_advance)
         pool, failed = results["bottom"]
         bullish_pool, bullish_failed = results["bullish"]
-        scan_date = date.today().isoformat()
+        scan_date = _observation_result_date(pool, load_bottom_volume_cache)
         scan_date_label = scan_date.replace("-", ".")
         st.session_state["bottom_volume_pool"] = pool
         st.session_state["bottom_volume_failures"] = failed
@@ -2630,7 +2640,7 @@ with watch_tab:
             results = _run_observation_scans(_advance_bullish)
         bullish_pool, bullish_failed = results["bullish"]
         pool, failed = results["bottom"]
-        bullish_scan_date = date.today().isoformat()
+        bullish_scan_date = _observation_result_date(bullish_pool, load_bullish_candle_cache)
         scan_date_label = bullish_scan_date.replace("-", ".")
         st.session_state["bullish_pool"] = bullish_pool
         st.session_state["bullish_failures"] = bullish_failed

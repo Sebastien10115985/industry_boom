@@ -859,6 +859,16 @@ def screen_recent_listings(
     )
 
 
+def _pool_data_date(pool: pd.DataFrame) -> str:
+    """从标的池「数据日期」列取最新实际数据日期；空池或缺列返回空串。"""
+    if pool is None or getattr(pool, "empty", False) or "数据日期" not in pool.columns:
+        return ""
+    dates = pd.to_datetime(pool["数据日期"], errors="coerce").dropna()
+    if dates.empty:
+        return ""
+    return dates.max().date().isoformat()
+
+
 def _save_pool_cache(
     target: Path,
     pool: pd.DataFrame,
@@ -870,7 +880,12 @@ def _save_pool_cache(
     universe: pd.DataFrame | None,
     universe_columns: tuple[str, ...],
 ) -> Path:
-    """把日任务扫描结果与候选池清单写入缓存；页面与公众号导出直接读回。"""
+    """把日任务扫描结果与候选池清单写入缓存；页面与公众号导出直接读回。
+
+    ``as_of`` 以标的池实际覆盖的 K 线日期（「数据日期」最大值）为准，仅在空池
+    或无该列时回退到调用方传入的扫描日期，避免「扫描日写成当日、实际数据却滞后」
+    导致新鲜度校验误判为最新、漏补数据。
+    """
     target.parent.mkdir(parents=True, exist_ok=True)
     column_list = list(columns)
     universe_column_list = list(universe_columns)
@@ -879,7 +894,7 @@ def _save_pool_cache(
     )
     payload = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "as_of": str(as_of),
+        "as_of": _pool_data_date(pool) or str(as_of),
         "scanned": int(scanned),
         "matched": int(len(pool)),
         "columns": column_list,
