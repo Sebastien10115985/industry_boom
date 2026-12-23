@@ -101,6 +101,16 @@ from liquidity_sources import (
     update_liquidity_cache,
 )
 from nbs_provider import DEFAULT_HISTORY_PATH, load_history, update_history
+from open_market_ops import (
+    MLF_FILE,
+    MLF_NOTE,
+    MLF_URL,
+    OMO_7D_FILE,
+    OMO_7D_NOTE,
+    OMO_7D_URL,
+    build_open_market_chart,
+    load_open_market_metric,
+)
 from customs_provider import (
     CUSTOMS_GROUPS,
     CustomsError,
@@ -4043,6 +4053,32 @@ with liquidity_tab:
                 if metric_id == "psl_net":
                     st.caption("蓝色柱为净投放，红色柱为净偿还。")
 
+            # ---- 其它参考项：央行公开市场操作（7天期逆回购 / MLF），仅页面展示，不导出公众号 ----
+            st.divider()
+            st.markdown("**其它参考项：公开市场操作**")
+            st.caption(
+                "7 天期逆回购操作利率是主要政策利率，MLF 等工具的政策利率属性已淡化；"
+                "两项操作仅作页面参考，不参与流动性指数合成，也不导出到公众号文章。"
+            )
+            omo_7d_frame = load_open_market_metric(OMO_7D_FILE)
+            omo_7d_chart = build_open_market_chart(
+                omo_7d_frame, title="7天期逆回购操作（利率与金额）", amount_name="7天期逆回购中标量"
+            )
+            if omo_7d_chart is not None:
+                st.markdown("**7天期逆回购操作（利率与金额）**")
+                st.altair_chart(omo_7d_chart, width="stretch")
+            st.caption(OMO_7D_NOTE)
+            st.caption(f"原始来源：[中国人民银行公开市场业务交易公告]({OMO_7D_URL})")
+            mlf_frame = load_open_market_metric(MLF_FILE)
+            mlf_chart = build_open_market_chart(
+                mlf_frame, title="MLF操作（利率与金额）", amount_name="MLF操作量"
+            )
+            if mlf_chart is not None:
+                st.markdown("**MLF操作（利率与金额）**")
+                st.altair_chart(mlf_chart, width="stretch")
+            st.caption(MLF_NOTE)
+            st.caption(f"原始来源：[中国人民银行中期借贷便利工作信息]({MLF_URL})")
+
             st.divider()
             st.subheader("通缩指数")
             st.caption(
@@ -5828,71 +5864,7 @@ def _export_wechat_content(version: str = "full") -> dict[str, Any]:
         for label, prepared in raw_export_items:
             add_image(f"原始指标走势-{label}", prepared, title=label)
 
-    # ---- 通缩指数 ----
-    deflation_export = globals().get("deflation_indices")
-    if deflation_export is not None and not getattr(deflation_export, "empty", False):
-        blocks.append({"kind": "heading", "title": "通缩指数", "level": 3})
-        blocks.append(
-            {
-                "kind": "text",
-                "content": (
-                    "通缩指数数值越大越通缩，按物价实测、货币信用、需求与产能、长期利率四维加权合成，"
-                    "口径与流动性指数相反。指标同向化后按滚动窗口标准化，组内缺失按现有权重归一化。"
-                ),
-            }
-        )
-        dframe = deflation_export.reset_index()
-        ddate_col = "date" if "date" in dframe.columns else str(dframe.columns[0])
-        dvalue_cols = [
-            c
-            for c in ("deflation_index", "price_index", "credit_index", "demand_index", "rates_index")
-            if c in dframe.columns
-        ]
-        if dvalue_cols:
-            dlong = dframe.melt(
-                id_vars=[ddate_col], value_vars=dvalue_cols,
-                var_name="曲线", value_name="分数",
-            )
-            dlong["曲线"] = dlong["曲线"].map(DEFLATION_INDEX_LABELS)
-            dlabels = [DEFLATION_INDEX_LABELS[c] for c in dvalue_cols]
-            dlow, dhigh = float(dlong["分数"].min()), float(dlong["分数"].max())
-            dpad = max((dhigh - dlow) * 0.18, 0.5)
-            dcolor_range = ["#2563eb", "#f97316", "#16a34a", "#9333ea", "#dc2626"][: len(dlabels)]
-            dchart = (
-                alt.Chart(dlong)
-                .mark_line(strokeWidth=2.5)
-                .encode(
-                    x=alt.X(f"{ddate_col}:T", title="日期"),
-                    y=alt.Y(
-                        "分数:Q",
-                        title="通缩指数（Z 分，越大越通缩）",
-                        scale=alt.Scale(domain=[dlow - dpad, dhigh + dpad], zero=False),
-                    ),
-                    color=alt.Color(
-                        "曲线:N", title="指数",
-                        scale=alt.Scale(domain=dlabels, range=dcolor_range),
-                        legend=alt.Legend(orient="right", title="指数"),
-                    ),
-                    tooltip=[
-                        alt.Tooltip(f"{ddate_col}:T", title="日期"),
-                        alt.Tooltip("曲线:N", title="指数"),
-                        alt.Tooltip("分数:Q", title="分数", format=".2f"),
-                    ],
-                )
-                .properties(height=320, width=900)
-            )
-            add_image("通缩指数曲线", prepare_chart(dchart, width=900), title="通缩指数曲线")
-
-    deflation_raw_charts = globals().get("deflation_raw_charts") or []
-    deflation_raw_export_items = [
-        (label, prepared)
-        for label, chart in deflation_raw_charts
-        if (prepared := prepare_chart(chart, width=900)) is not None
-    ]
-    if deflation_raw_export_items:
-        blocks.append({"kind": "heading", "title": "通缩指数原始指标", "level": 3})
-        for label, prepared in deflation_raw_export_items:
-            add_image(f"通缩指数原始指标-{label}", prepared, title=label)
+    # 通缩指数整块（含通缩原始指标）仅页面展示，不导出公众号文章，避免文件过大。
 
     # ---- 行业景气/详情 ----
     blocks.append({"kind": "heading", "title": "行业景气与详情"})

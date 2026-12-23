@@ -346,10 +346,11 @@ class DeflationCacheAndLayoutTests(unittest.TestCase):
         self.assertIn('mark_rule(color="#dc2626", strokeWidth=1)', app_source)
         self.assertIn('mark_text(align="left", dx=6, dy=-5, color="#dc2626"', app_source)
         export_block = app_source.split("raw_charts = globals().get", 1)[1]
-        self.assertLess(
-            export_block.index('"原始指标走势"'), export_block.index('"通缩指数"')
-        )
-        self.assertIn('"通缩指数原始指标"', export_block)
+        self.assertIn('"原始指标走势"', export_block)
+        self.assertNotIn('"title": "通缩指数"', export_block)
+        self.assertNotIn('add_image(f"通缩指数原始指标-', export_block)
+        self.assertNotIn("build_open_market_chart(", export_block)
+        self.assertIn('st.markdown("**其它参考项：公开市场操作**")', app_source)
 
 
 if __name__ == "__main__":

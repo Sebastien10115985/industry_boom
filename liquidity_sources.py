@@ -1142,6 +1142,15 @@ def update_liquidity_cache(progress=None) -> dict[str, int]:
     except Exception as exc:  # noqa: BLE001 - 不影响流动性主流程
         report(total, total, f"通缩指数数据更新失败：{exc}")
 
+    # 央行公开市场操作（7天期逆回购 / MLF，仅页面参考，不参与指数合成）
+    report(total, total, "正在更新公开市场操作（7天期逆回购 / MLF）")
+    try:
+        from open_market_ops import update_open_market_cache
+
+        counts.update(update_open_market_cache(progress=progress))
+    except Exception as exc:  # noqa: BLE001 - 不影响流动性主流程
+        report(total, total, f"公开市场操作数据更新失败：{exc}")
+
     report(total, total, "流动性数据更新完成")
     return counts
 

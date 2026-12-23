@@ -686,7 +686,7 @@ class WechatExportTests(unittest.TestCase):
         )[0]
         self.assertIn('title=label)', export_block)
         self.assertIn('add_image(f"原始指标走势-{label}", prepared, title=label)', export_block)
-        self.assertIn('add_image(f"通缩指数原始指标-{label}", prepared, title=label)', export_block)
+        self.assertNotIn('add_image(f"通缩指数原始指标-', export_block)
         self.assertIn('"level": 4', export_block)
         public_url = app_source.split("PUBLIC_URL_TEXT = (", 1)[1].split("\n)", 1)[0]
         self.assertIn("更多信息请访问官网：https://oversea.yunchengsoft.cn/", public_url)
