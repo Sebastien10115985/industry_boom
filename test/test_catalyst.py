@@ -446,6 +446,47 @@ class DailyFetchTests(unittest.TestCase):
         self.assertTrue(save.called)
         self.assertFalse(result.empty)
 
+    def test_expected_watch_daily_date_uses_same_day_after_close(self):
+        from datetime import datetime, timezone as dt_timezone
+
+        # 北京时间 12-22 周二 16:17（UTC 08:17）盘后：应覆盖当日
+        after_close = datetime(2026, 12, 22, 8, 17, tzinfo=dt_timezone.utc)
+        self.assertEqual(catalyst.expected_watch_daily_date(after_close), date(2026, 12, 22))
+        # 北京时间 12-22 10:00（UTC 02:00）盘中：按上一工作日
+        intraday = datetime(2026, 12, 22, 2, 0, tzinfo=dt_timezone.utc)
+        self.assertEqual(catalyst.expected_watch_daily_date(intraday), date(2026, 12, 21))
+        # 周一盘前：回退到上周五
+        monday_morning = datetime(2026, 12, 21, 1, 0, tzinfo=dt_timezone.utc)
+        self.assertEqual(catalyst.expected_watch_daily_date(monday_morning), date(2026, 12, 18))
+
+    def test_load_watch_daily_refreshes_to_same_day_after_close(self):
+        from datetime import datetime, timezone as dt_timezone
+
+        cached = make_daily([10.0, 11.0]).set_index("date")
+        # 缓存截至 12-21，盘后需要覆盖 12-22，应触发联网刷新
+        fresh = cached.copy()
+        fresh.index = pd.DatetimeIndex(["2026-12-21", "2026-12-22"])
+        after_close = datetime(2026, 12, 22, 8, 17, tzinfo=dt_timezone.utc)
+        with patch.object(catalyst, "load_daily", return_value=cached), patch.object(
+            catalyst,
+            "load_or_fetch_daily",
+            side_effect=[(cached, "cache", ""), (fresh, "akshare", "")],
+        ) as fetch, patch.object(catalyst, "expected_watch_daily_date", return_value=date(2026, 12, 22)):
+            result = catalyst.load_watch_daily("601857.SH")
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(fetch.call_args.kwargs.get("force_refresh"), True)
+        self.assertEqual(result.index[-1].date(), date(2026, 12, 22))
+
+    def test_observation_pool_cache_status_tracks_expected_day(self):
+        from datetime import datetime, timezone as dt_timezone
+
+        after_close = datetime(2026, 12, 22, 8, 17, tzinfo=dt_timezone.utc)
+        stale, detail = catalyst.observation_pool_cache_status("2026-12-21", now=after_close)
+        self.assertTrue(stale)
+        self.assertIn("应至少至 2026-12-22", detail)
+        fresh, _ = catalyst.observation_pool_cache_status("2026-12-22", now=after_close)
+        self.assertFalse(fresh)
+
 
 class V8WarmupTests(unittest.TestCase):
     def test_warmup_initializes_v8_once(self):

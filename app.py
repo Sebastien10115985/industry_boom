@@ -149,6 +149,7 @@ from catalyst import (
     load_bullish_candle_cache,
     load_config as load_catalyst_config,
     load_daily,
+    observation_pool_cache_status,
     load_or_fetch_daily,
     load_watch_daily,
     save_bottom_volume_cache,
@@ -5544,11 +5545,11 @@ def _export_preflight_sources() -> list[dict[str, str]]:
         return customs_cache_status(load_customs(), release_day=18, today=today)
 
     def pool_check(loader) -> tuple[bool, str]:
-        """观察池扫描缓存：按扫描日期(as_of)判断是否覆盖上一工作日。"""
+        """观察池扫描缓存：盘后按扫描日期(as_of)判断是否覆盖当日，否则上一工作日。"""
         cache = loader()
         if cache is None:
-            return daily_cache_status(None, today=today)
-        return daily_cache_status(cache.get("as_of"), today=today)
+            return observation_pool_cache_status(None)
+        return observation_pool_cache_status(cache.get("as_of"))
 
     def bottom_volume_check() -> tuple[bool, str]:
         return pool_check(load_bottom_volume_cache)

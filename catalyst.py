@@ -18,7 +18,7 @@ import os
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Any, Callable
@@ -650,8 +650,49 @@ def screen_bullish_candles(
     )
 
 
+BEIJING_TZ = timezone(timedelta(hours=8))
+
+
+def expected_watch_daily_date(now: datetime | None = None) -> date:
+    """观察库个股日线应覆盖的目标日期（北京时间口径）。
+
+    收盘后（交易日 15:00 起）新浪日线已含当日 K 线，应要求覆盖当日；
+    盘前/盘中与周末按上一工作日，避免把未收盘的实时价写进缓存或空跑联网。
+    定时任务在北京时间 16:17 触发，因此盘后扫描能拿到当日日线，
+    不会再出现「12 月 22 日扫描、数据日期却停在 12 月 21 日」的滞后。
+    """
+    beijing = (now or datetime.now(timezone.utc)).astimezone(BEIJING_TZ)
+    day = beijing.date()
+    if day.weekday() < 5 and beijing.hour >= 15:
+        return day
+    cursor = day - timedelta(days=1)
+    while cursor.weekday() >= 5:
+        cursor -= timedelta(days=1)
+    return cursor
+
+
+def observation_pool_cache_status(
+    latest: object, *, now: datetime | None = None
+) -> tuple[bool, str]:
+    """观察池扫描缓存新鲜度：盘后须覆盖当日，盘前/周末按上一工作日。
+
+    与 ``load_watch_daily`` 共用 ``expected_watch_daily_date``，避免
+    「日线已更新到当日、但扫描缓存 as_of 仍按上一工作日判为最新」而漏扫。
+    """
+    expected = expected_watch_daily_date(now).isoformat()
+    try:
+        current = "" if latest is None or pd.isna(latest) else pd.Timestamp(latest).date().isoformat()
+    except (TypeError, ValueError):
+        current = str(latest or "")[:10]
+    if not current:
+        return True, f"本地无缓存，应至少至 {expected}"
+    if current < expected:
+        return True, f"本地截至 {current}，应至少至 {expected}"
+    return False, f"本地截至 {current}"
+
+
 def load_watch_daily(company_id: str, warnings: list[str] | None = None) -> pd.DataFrame:
-    """观察库个股日线：缓存优先，缓存早于上一工作日时联网补齐。"""
+    """观察库个股日线：缓存优先，缓存早于应覆盖的目标交易日时联网补齐。"""
     code = str(company_id).strip().upper()
     item = {
         "code": code.split(".")[0],
@@ -661,7 +702,7 @@ def load_watch_daily(company_id: str, warnings: list[str] | None = None) -> pd.D
     frame, _, warning = load_or_fetch_daily(item, force_refresh=False)
     if warning and warnings is not None:
         warnings.append(warning)
-    expected = pd.Timestamp.today().normalize() - pd.offsets.BDay(1)
+    expected = pd.Timestamp(expected_watch_daily_date())
     latest = pd.Timestamp(frame.index[-1]).normalize() if len(frame.index) else pd.NaT
     if pd.isna(latest) or latest < expected:
         frame, _, warning = load_or_fetch_daily(item, force_refresh=True)

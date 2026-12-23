@@ -48,6 +48,7 @@ from catalyst import load_bottom_volume_cache, load_daily, load_watch_daily  # n
 from catalyst import load_bullish_candle_cache  # noqa: E402
 from catalyst import (  # noqa: E402
     exclude_st_stocks,
+    observation_pool_cache_status,
     save_bottom_volume_cache,
     save_bullish_candle_cache,
     screen_bottom_volume,
@@ -844,13 +845,13 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
         cached = load_bottom_volume_cache()
         if cached is None:
             return True, "本地无底部放量扫描缓存"
-        return daily_cache_status(cached.get("as_of"), today=today)
+        return observation_pool_cache_status(cached.get("as_of"))
 
     def bullish_candle_check() -> tuple[bool, str]:
         cached = load_bullish_candle_cache()
         if cached is None:
             return True, "本地无收阳观察扫描缓存"
-        return daily_cache_status(cached.get("as_of"), today=today)
+        return observation_pool_cache_status(cached.get("as_of"))
 
     def refresh_catalyst() -> None:
         for item in CATALYST_SYMBOLS:
