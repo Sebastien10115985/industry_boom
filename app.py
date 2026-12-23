@@ -589,7 +589,8 @@ DISCLAIMER_TEXT = (
 PUBLIC_URL_TEXT = (
     "本项目数据来源于自研小程序。小程序已经总署在云服务平台， 可以直接公网访问。"
     "https://industryboom-and-liquidityanalysis-of-china.streamlit.app/  国外的访问有点慢。\n"
-    "https://sebastienkwg-industryboom-and-liquidityanalysis-of.ms.show 国内的。"
+    "https://sebastienkwg-industryboom-and-liquidityanalysis-of.ms.show 国内的。\n"
+    "更多信息请访问官网：https://oversea.yunchengsoft.cn/"
 )
 
 RISK_BANNER_HTML = (
@@ -2127,21 +2128,29 @@ with risk_tab:
         window = risk_frame
         # vconcat 合并为单一图表组件，zoom 参数在 K 线与成交量之间真正联动
         zoom = alt.selection_interval(encodings=["x"], bind="scales", name="时间轴平移缩放")
+        # 普通炒股软件配色：红涨绿跌，影线、实体与成交量柱同色（收阳红、收阴绿）
+        IF_UP_COLOR = "#ff0000"
+        IF_DOWN_COLOR = "#00a000"
+
+        def if_candle_color():
+            return alt.condition(
+                alt.datum.close >= alt.datum.open,
+                alt.value(IF_UP_COLOR),
+                alt.value(IF_DOWN_COLOR),
+            )
+
         candle_base = alt.Chart(window).encode(
             x=alt.X("date:T", title=None, axis=alt.Axis(labels=False, ticks=False, domain=False))
         )
-        candle_range = candle_base.mark_bar(size=1.5).encode(
+        candle_range = candle_base.mark_bar(size=1).encode(
             y=alt.Y("low:Q", title=None, scale=alt.Scale(zero=False)),
             y2="high:Q",
+            color=if_candle_color(),
         )
-        candle_body = candle_base.mark_bar(size=1).encode(
+        candle_body = candle_base.mark_bar(size=3).encode(
             y=alt.Y("open:Q", scale=alt.Scale(zero=False)),
             y2="close:Q",
-            color=alt.condition(
-                alt.datum.close >= alt.datum.open,
-                alt.value("#e05a4e"),
-                alt.value("#3d9c5f"),
-            ),
+            color=if_candle_color(),
         )
         ema60_line = candle_base.mark_line(color="#c98a1c", size=2).encode(
             y=alt.Y("ema60:Q", scale=alt.Scale(zero=False)),
@@ -2164,8 +2173,9 @@ with risk_tab:
             .properties(width="container", height=280)
         )
         volume_base = alt.Chart(window).encode(x=alt.X("date:T", title=None))
-        volume_chart = volume_base.mark_bar(color="#9fb3c8").encode(
+        volume_chart = volume_base.mark_bar().encode(
             y=alt.Y("volume:Q", title="成交量(手)"),
+            color=if_candle_color(),
             tooltip=[
                 alt.Tooltip("date:T", title="日期"),
                 alt.Tooltip("contract:N", title="主力合约"),
@@ -2184,7 +2194,7 @@ with risk_tab:
         st.altair_chart(if_chart, width="stretch")
         st.caption(
             f"共 {len(window)} 个交易日（{window['date'].min():%Y-%m-%d} ~ {window['date'].max():%Y-%m-%d}），"
-            "红涨绿跌，黄色实线为60日EMA（指数移动平均，用于观察大趋势）；"
+            "红涨绿跌，影线、实体与成交量柱同色（收阳红、收阴绿），黄色实线为60日EMA（指数移动平均，用于观察大趋势）；"
             "鼠标在图上左右拖拽可平移时间轴、滚轮缩放（K线与成交量联动）。"
             "成交额按日汇总该主力合约。数据源：中金所官网历史数据包。"
         )
@@ -5654,8 +5664,10 @@ def _export_wechat_content(version: str = "full") -> dict[str, Any]:
     """
     blocks: list[dict[str, Any]] = []
 
-    def add_image(name: str, chart: Any) -> None:
+    def add_image(name: str, chart: Any, *, title: str | None = None) -> None:
         if chart is not None:
+            if title:
+                blocks.append({"kind": "heading", "title": title, "level": 4})
             blocks.append({"kind": "image", "name": name, "chart": chart})
 
     def add_table(title: str, frame: Any, *, max_rows: int = 60, level: int = 2) -> None:
@@ -5793,7 +5805,11 @@ def _export_wechat_content(version: str = "full") -> dict[str, Any]:
                 )
                 .properties(height=320, width=900)
             )
-            add_image("流动性三条曲线", prepare_chart(liquidity_chart, width=900))
+            add_image(
+                "流动性三条曲线",
+                prepare_chart(liquidity_chart, width=900),
+                title="流动性三条曲线",
+            )
 
     blocks.append({"kind": "heading", "title": "成分参数及权重", "level": 3})
     blocks.append(
@@ -5809,7 +5825,7 @@ def _export_wechat_content(version: str = "full") -> dict[str, Any]:
     if raw_export_items:
         blocks.append({"kind": "heading", "title": "原始指标走势", "level": 3})
         for label, prepared in raw_export_items:
-            add_image(f"原始指标走势-{label}", prepared)
+            add_image(f"原始指标走势-{label}", prepared, title=label)
 
     # ---- 通缩指数 ----
     deflation_export = globals().get("deflation_indices")
@@ -5864,7 +5880,7 @@ def _export_wechat_content(version: str = "full") -> dict[str, Any]:
                 )
                 .properties(height=320, width=900)
             )
-            add_image("通缩指数曲线", prepare_chart(dchart, width=900))
+            add_image("通缩指数曲线", prepare_chart(dchart, width=900), title="通缩指数曲线")
 
     deflation_raw_charts = globals().get("deflation_raw_charts") or []
     deflation_raw_export_items = [
@@ -5875,7 +5891,7 @@ def _export_wechat_content(version: str = "full") -> dict[str, Any]:
     if deflation_raw_export_items:
         blocks.append({"kind": "heading", "title": "通缩指数原始指标", "level": 3})
         for label, prepared in deflation_raw_export_items:
-            add_image(f"通缩指数原始指标-{label}", prepared)
+            add_image(f"通缩指数原始指标-{label}", prepared, title=label)
 
     # ---- 行业景气/详情 ----
     blocks.append({"kind": "heading", "title": "行业景气与详情"})

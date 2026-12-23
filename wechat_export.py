@@ -69,7 +69,7 @@ CUSTOMS_EXPORT_NOTE = "海关总署月度公报出口商品数据，9种重点�
 IF_EXPORT_NOTE = (
     "图注：沪深300股指期货（IF）主力连续日K线与成交量。"
     "来自中金所官网历史数据包，按每日成交量最大的 IF 合约作为主力；"
-    "上方K线红涨绿跌，黄色实线为60日EMA，下方为成交量。"
+    "上方K线红涨绿跌，影线、实体与下方成交量柱同色（收阳红、收阴绿），黄色实线为60日EMA。"
     "成交额按日汇总该主力合约。"
 )
 
@@ -628,6 +628,11 @@ _HTML_H3_STYLE = (
     "font-size:17px;line-height:1.4;margin:20px 0 8px;padding-left:8px;"
     "border-left:3px solid #60a5fa;color:#1f2937;"
 )
+# 图标题：对应页面每张原始指标图上方的加粗小标题。
+_HTML_H4_STYLE = (
+    "font-size:15px;font-weight:700;line-height:1.5;margin:16px 0 4px;"
+    "color:#1f2937;"
+)
 _HTML_P_STYLE = "margin:10px 0;font-size:15px;word-break:break-word;"
 # 公众号粘贴会改写 <div> 并丢弃其内联样式；改用 section 容器 + span 文字高亮，
 # 即使容器样式被剥掉，黄底高亮仍能随文字保留。
@@ -735,7 +740,7 @@ def filter_brief_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     剔除：当日五指数明细表、通缩指数整节、行业景气与详情、海关数据、国税数据、
     A股换手率小节；原始指标走势仅保留「两融余额」一张图。
     """
-    # 1. 原始指标走势：仅保留「两融余额」图，没有则连同小节标题一并删除
+    # 1. 原始指标走势：仅保留「两融余额」图及其图标题，没有则连同小节标题一并删除
     has_margin = any(
         block.get("kind") == "image"
         and str(block.get("name") or "").startswith("原始指标走势")
@@ -748,8 +753,20 @@ def filter_brief_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
         name = str(block.get("name") or "")
         title = str(block.get("title") or "")
         if kind == "image" and name.startswith("原始指标走势") and "两融余额" not in name:
+            # 图标题紧跟在图片之前，图片被过滤时一并删除，避免留下孤立标题
+            if (
+                filtered
+                and filtered[-1].get("kind") == "heading"
+                and int(filtered[-1].get("level", 2)) >= 4
+            ):
+                filtered.pop()
             continue
-        if kind == "heading" and title == "原始指标走势" and not has_margin:
+        if (
+            kind == "heading"
+            and title == "原始指标走势"
+            and int(block.get("level", 2)) <= 3
+            and not has_margin
+        ):
             continue
         filtered.append(block)
     blocks = filtered
@@ -763,7 +780,12 @@ def filter_brief_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
         title = str(block.get("title") or "")
 
         if skip_until is not None:
-            if kind == "heading" and title == skip_until:
+            # 图标题（level 4）不参与章节边界判断
+            if (
+                kind == "heading"
+                and title == skip_until
+                and int(block.get("level", 2)) <= 3
+            ):
                 skip_until = None
                 kept.append(block)
             continue
@@ -798,7 +820,7 @@ def export_blocks(
     """按块导出 Markdown、PNG、自包含 HTML 与可直接粘贴到 WordPress 的 HTML。
 
     block.kind 支持：heading / text / disclaimer / image / raw_image / table。
-    heading 块可用 ``level`` 指定层级（2 为章节，3 为子章节，默认 2）。
+    heading 块可用 ``level`` 指定层级（2 为章节，3 为子章节，4 为图标题，默认 2）。
     image 块需提供 ``name`` 与 ``chart``，raw_image 块需提供 ``name`` 与本地 PNG ``path``，
     table 块需提供 ``frame``。
     ``subdir`` 用于按日期归档；Markdown、PNG 与 HTML 均写入该子目录。
@@ -857,7 +879,12 @@ def export_blocks(
             if kind == "heading":
                 heading = str(block.get("title", ""))
                 level = int(block.get("level", 2))
-                if level >= 3:
+                if level >= 4:
+                    lines.append(f"#### {heading}")
+                    tag = f'<h4 style="{_HTML_H4_STYLE}">{html_escape(heading)}</h4>'
+                    html_parts.append(tag)
+                    wp_html_parts.append(tag)
+                elif level >= 3:
                     lines.append(f"### {heading}")
                     tag = f'<h3 style="{_HTML_H3_STYLE}">{html_escape(heading)}</h3>'
                     html_parts.append(tag)

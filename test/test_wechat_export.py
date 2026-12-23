@@ -46,7 +46,9 @@ class WechatExportTests(unittest.TestCase):
             {"kind": "image", "name": "沪深300期货指数IF主力K线与成交量"},
             {"kind": "heading", "title": "流动性分析"},
             {"kind": "heading", "title": "原始指标走势", "level": 3},
+            {"kind": "heading", "title": "银行间存款7天回购利率DR007", "level": 4},
             {"kind": "image", "name": "原始指标走势-银行间存款7天回购利率DR007"},
+            {"kind": "heading", "title": "两融余额与同比", "level": 4},
             {"kind": "image", "name": "原始指标走势-两融余额与同比"},
             {"kind": "heading", "title": "通缩指数", "level": 3},
             {"kind": "image", "name": "通缩指数曲线"},
@@ -65,7 +67,9 @@ class WechatExportTests(unittest.TestCase):
         titles = [str(block.get("title") or block.get("name") or "") for block in result]
         self.assertNotIn("当日五指数明细", titles)
         self.assertIn("原始指标走势-两融余额与同比", titles)
+        self.assertIn("两融余额与同比", titles)
         self.assertNotIn("原始指标走势-银行间存款7天回购利率DR007", titles)
+        self.assertNotIn("银行间存款7天回购利率DR007", titles)
         self.assertNotIn("通缩指数", titles)
         self.assertNotIn("行业景气与详情", titles)
         self.assertNotIn("海关数据", titles)
@@ -612,6 +616,73 @@ class WechatExportTests(unittest.TestCase):
             html = Path(result["html"]).read_text(encoding="utf-8")
             self.assertIn("流动性分析</h2>", html)
             self.assertIn("成分参数及权重</h3>", html)
+
+    def test_export_blocks_renders_chart_titles_before_images(self):
+        chart = (
+            alt.Chart(pd.DataFrame({"x": [1, 2], "y": [2, 1]}))
+            .mark_line()
+            .encode(x="x:Q", y="y:Q")
+        )
+        blocks = [
+            {"kind": "heading", "title": "原始指标走势", "level": 3},
+            {"kind": "heading", "title": "银行间存款7天回购利率DR007", "level": 4},
+            {
+                "kind": "image",
+                "name": "原始指标走势-银行间存款7天回购利率DR007",
+                "chart": chart,
+            },
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            result = wechat_export.export_blocks(
+                blocks, output_dir=directory, markdown_name="chart-title.md"
+            )
+            content = Path(result["markdown"]).read_text(encoding="utf-8")
+            self.assertIn("### 原始指标走势", content)
+            self.assertIn("#### 银行间存款7天回购利率DR007", content)
+            self.assertLess(
+                content.index("#### 银行间存款7天回购利率DR007"),
+                content.index("![原始指标走势-银行间存款7天回购利率DR007]"),
+            )
+            html = Path(result["html"]).read_text(encoding="utf-8")
+            self.assertIn("银行间存款7天回购利率DR007</h4>", html)
+            self.assertLess(
+                html.index("银行间存款7天回购利率DR007</h4>"),
+                html.index('alt="原始指标走势-银行间存款7天回购利率DR007"'),
+            )
+            for key in ("wordpress_html", "wordpress_html_oversea"):
+                output = Path(result[key]).read_text(encoding="utf-8")
+                self.assertIn("银行间存款7天回购利率DR007</h4>", output)
+                self.assertLess(
+                    output.index("银行间存款7天回购利率DR007</h4>"),
+                    output.index("indicator-dr007.png"),
+                )
+
+    def test_app_export_adds_titles_to_liquidity_images(self):
+        app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(
+            encoding="utf-8"
+        )
+        export_block = app_source.split("def _export_wechat_content", 1)[1].split(
+            "\nwith st.sidebar:", 1
+        )[0]
+        self.assertIn('title=label)', export_block)
+        self.assertIn('add_image(f"原始指标走势-{label}", prepared, title=label)', export_block)
+        self.assertIn('add_image(f"通缩指数原始指标-{label}", prepared, title=label)', export_block)
+        self.assertIn('"level": 4', export_block)
+        public_url = app_source.split("PUBLIC_URL_TEXT = (", 1)[1].split("\n)", 1)[0]
+        self.assertIn("更多信息请访问官网：https://oversea.yunchengsoft.cn/", public_url)
+
+    def test_if_chart_uses_stock_app_red_green_for_candles_and_volume(self):
+        app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(
+            encoding="utf-8"
+        )
+        chart_block = app_source.split('IF_UP_COLOR = "#ff0000"', 1)[1].split(
+            "if_chart = alt.vconcat", 1
+        )[0]
+        self.assertIn('IF_DOWN_COLOR = "#00a000"', chart_block)
+        self.assertEqual(chart_block.count("color=if_candle_color()"), 3)
+        self.assertIn("alt.datum.close >= alt.datum.open", chart_block)
+        self.assertNotIn('mark_bar(color="#9fb3c8")', chart_block)
+        self.assertNotIn('alt.value("#e05a4e")', chart_block)
 
     def test_export_blocks_styles_disclaimer(self):
         with tempfile.TemporaryDirectory() as directory:
