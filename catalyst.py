@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -691,8 +692,80 @@ def observation_pool_cache_status(
     return False, f"本地截至 {current}"
 
 
+# 新浪个股日线盘后分批发布，单只标的偶发滞后时需要有限次重试
+WATCH_DAILY_REFRESH_ATTEMPTS = 2
+WATCH_DAILY_REFRESH_PAUSE_SECONDS = 1.0
+# 全量扫描前抽样探测上游是否已发布当日 K 线（约 60 秒，避免整批扫描写入前一日）
+WATCH_DAILY_SOURCE_PROBES = 5
+WATCH_DAILY_SOURCE_POLL_SECONDS = 6.0
+WATCH_DAILY_SOURCE_ROUNDS = 10
+
+
+def _frame_latest_date(frame: pd.DataFrame) -> pd.Timestamp:
+    """取日线帧最后一个交易日（归一化到日）；空帧返回 NaT。"""
+    if frame is None or frame.empty or len(frame.index) == 0:
+        return pd.NaT
+    return pd.Timestamp(frame.index[-1]).normalize()
+
+
+def ensure_watch_daily_source_ready(
+    codes: object,
+    *,
+    expected: date | None = None,
+    probes: int = WATCH_DAILY_SOURCE_PROBES,
+    rounds: int = WATCH_DAILY_SOURCE_ROUNDS,
+    poll_seconds: float = WATCH_DAILY_SOURCE_POLL_SECONDS,
+    fetcher: Callable[[str, str], pd.DataFrame] | None = None,
+    sleep: Callable[[float], None] | None = None,
+) -> tuple[bool, str]:
+    """全量扫描前确认上游已发布目标交易日 K 线，避免整批扫描写入前一日数据。
+
+    新浪收盘后分批更新（实测 16:30 多数标的仍是前一日，17:00 才基本全覆盖）。
+    抽样探测若干标的，过半样本覆盖 ``expected`` 即视为就绪；轮询若干轮仍未覆盖
+    时返回 ``(False, 说明)``，由页面提示稍后重扫，而不是静默产出滞后标的池。
+    """
+    expected = expected or expected_watch_daily_date()
+    expected_ts = pd.Timestamp(expected)
+    sample = [str(code).strip().upper() for code in codes][: max(1, int(probes))]
+    if not sample:
+        return True, ""
+    fetch = fetcher or fetch_stock_daily
+    pause = sleep or time.sleep
+    total_rounds = max(1, int(rounds))
+    message = ""
+    for attempt in range(total_rounds):
+        ready = 0
+        details: list[str] = []
+        for code in sample:
+            try:
+                frame = fetch(stock_source_symbol(code), code)
+            except Exception as exc:
+                details.append(f"{code} 拉取失败：{exc}")
+                continue
+            latest = _frame_latest_date(frame)
+            if not pd.isna(latest) and latest >= expected_ts:
+                ready += 1
+            else:
+                details.append(
+                    f"{code} 截至 {latest.date().isoformat() if not pd.isna(latest) else '空'}"
+                )
+        if ready * 2 >= len(sample):
+            return True, f"上游抽样 {ready}/{len(sample)} 已覆盖 {expected.isoformat()}"
+        message = (
+            f"上游日线尚未发布 {expected.isoformat()} 的 K 线"
+            f"（抽样 {ready}/{len(sample)} 覆盖：{'；'.join(details[:3])}）"
+        )
+        if attempt + 1 < total_rounds:
+            pause(max(0.0, float(poll_seconds)))
+    return False, message
+
+
 def load_watch_daily(company_id: str, warnings: list[str] | None = None) -> pd.DataFrame:
-    """观察库个股日线：缓存优先，缓存早于应覆盖的目标交易日时联网补齐。"""
+    """观察库个股日线：缓存优先，缓存早于应覆盖的目标交易日时联网补齐。
+
+    联网结果仍早于目标日期时做有限次重试；上游确实尚未发布当日 K 线时记录警告，
+    避免把滞后数据静默当成当日结果写进标的池。
+    """
     code = str(company_id).strip().upper()
     item = {
         "code": code.split(".")[0],
@@ -703,11 +776,23 @@ def load_watch_daily(company_id: str, warnings: list[str] | None = None) -> pd.D
     if warning and warnings is not None:
         warnings.append(warning)
     expected = pd.Timestamp(expected_watch_daily_date())
-    latest = pd.Timestamp(frame.index[-1]).normalize() if len(frame.index) else pd.NaT
+    latest = _frame_latest_date(frame)
     if pd.isna(latest) or latest < expected:
-        frame, _, warning = load_or_fetch_daily(item, force_refresh=True)
-        if warning and warnings is not None:
-            warnings.append(warning)
+        for attempt in range(WATCH_DAILY_REFRESH_ATTEMPTS):
+            frame, _, warning = load_or_fetch_daily(item, force_refresh=True)
+            if warning and warnings is not None:
+                warnings.append(warning)
+            latest = _frame_latest_date(frame)
+            if not pd.isna(latest) and latest >= expected:
+                break
+            if attempt + 1 < WATCH_DAILY_REFRESH_ATTEMPTS:
+                time.sleep(WATCH_DAILY_REFRESH_PAUSE_SECONDS)
+        else:
+            if warnings is not None:
+                warnings.append(
+                    f"{code} 上游日线尚未覆盖 {expected.date().isoformat()}，"
+                    f"沿用 {latest.date().isoformat() if not pd.isna(latest) else '空'} 缓存"
+                )
     return frame
 
 

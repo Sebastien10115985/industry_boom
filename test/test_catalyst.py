@@ -477,6 +477,75 @@ class DailyFetchTests(unittest.TestCase):
         self.assertEqual(fetch.call_args.kwargs.get("force_refresh"), True)
         self.assertEqual(result.index[-1].date(), date(2026, 12, 22))
 
+    def test_load_watch_daily_retries_when_upstream_lags(self):
+        """盘后联网首次仍只返回前一日时继续重试，直到覆盖目标日期。"""
+        stale = make_daily([10.0, 11.0]).set_index("date")
+        stale.index = pd.DatetimeIndex(["2026-12-20", "2026-12-21"])
+        fresh = stale.copy()
+        fresh.index = pd.DatetimeIndex(["2026-12-20", "2026-12-22"])
+        warnings: list[str] = []
+        with patch.object(catalyst, "load_daily", return_value=stale), patch.object(
+            catalyst,
+            "load_or_fetch_daily",
+            side_effect=[
+                (stale, "cache", ""),
+                (stale, "akshare", ""),
+                (fresh, "akshare", ""),
+            ],
+        ) as fetch, patch.object(
+            catalyst, "expected_watch_daily_date", return_value=date(2026, 12, 22)
+        ), patch.object(catalyst.time, "sleep"):
+            result = catalyst.load_watch_daily("601857.SH", warnings)
+        self.assertEqual(fetch.call_count, 3)
+        self.assertEqual(result.index[-1].date(), date(2026, 12, 22))
+        self.assertEqual(warnings, [])
+
+    def test_load_watch_daily_warns_when_upstream_never_publishes(self):
+        """上游始终未发布目标日期时记录警告，不把滞后数据当成当日结果。"""
+        stale = make_daily([10.0, 11.0]).set_index("date")
+        stale.index = pd.DatetimeIndex(["2026-12-20", "2026-12-21"])
+        warnings: list[str] = []
+        with patch.object(catalyst, "load_daily", return_value=stale), patch.object(
+            catalyst,
+            "load_or_fetch_daily",
+            return_value=(stale, "akshare", ""),
+        ), patch.object(
+            catalyst, "expected_watch_daily_date", return_value=date(2026, 12, 22)
+        ), patch.object(catalyst.time, "sleep"):
+            result = catalyst.load_watch_daily("601857.SH", warnings)
+        self.assertEqual(result.index[-1].date(), date(2026, 12, 21))
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("上游日线尚未覆盖 2026-12-22", warnings[0])
+
+    def test_ensure_watch_daily_source_ready_waits_for_publish(self):
+        """抽样探测过半覆盖目标日期后即就绪；全滞后时返回未就绪说明。"""
+        stale = make_daily([10.0, 11.0]).set_index("date")
+        stale.index = pd.DatetimeIndex(["2026-12-20", "2026-12-21"])
+        fresh = stale.copy()
+        fresh.index = pd.DatetimeIndex(["2026-12-20", "2026-12-22"])
+        codes = ["601001.SH", "601002.SH", "601003.SH"]
+        with patch.object(
+            catalyst,
+            "fetch_stock_daily",
+            side_effect=[stale, stale, stale, fresh, fresh, fresh],
+        ), patch.object(catalyst.time, "sleep") as sleep:
+            ready, message = catalyst.ensure_watch_daily_source_ready(
+                codes, expected=date(2026, 12, 22), probes=3, rounds=3, poll_seconds=1
+            )
+        self.assertTrue(ready)
+        self.assertIn("3/3", message)
+        self.assertEqual(sleep.call_count, 1)
+
+        with patch.object(catalyst, "fetch_stock_daily", return_value=stale), patch.object(
+            catalyst.time, "sleep"
+        ) as sleep:
+            ready, message = catalyst.ensure_watch_daily_source_ready(
+                codes, expected=date(2026, 12, 22), probes=3, rounds=2, poll_seconds=1
+            )
+        self.assertFalse(ready)
+        self.assertIn("上游日线尚未发布 2026-12-22", message)
+        self.assertEqual(sleep.call_count, 1)
+
     def test_observation_pool_cache_status_tracks_expected_day(self):
         from datetime import datetime, timezone as dt_timezone
 
