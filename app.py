@@ -816,7 +816,7 @@ AD_FIT_JS = """
 _title_col, _ad_col = st.columns([5, 1], vertical_alignment="center")
 with _title_col:
     st.title("宏观与行业景气动态观察看板")
-    st.caption("A 股牛熊估算｜行业景气度｜海关进出口｜市场流动性跟踪")
+    st.caption("A 股牛熊估算｜行业景气度｜海关进出口｜财税数据｜市场流动性跟踪")
     st.markdown(RISK_BANNER_HTML, unsafe_allow_html=True)
 with _ad_col:
     if WECHAT_QR_PATH.exists():
