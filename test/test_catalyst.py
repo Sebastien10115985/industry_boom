@@ -29,6 +29,28 @@ def make_volume_daily(
     return frame.set_index("date")
 
 
+def make_candle_daily(
+    opens: list[float],
+    closes: list[float],
+    lows: list[float],
+    volumes: list[float],
+) -> pd.DataFrame:
+    """构造带明确开高低收与成交量的日线帧（收阳/收阴可精确控制）。"""
+    dates = pd.date_range("2026-01-01", periods=len(closes), freq="D")
+    return pd.DataFrame(
+        {
+            "date": dates,
+            "open": opens,
+            "high": [max(o, c) + 1.0 for o, c in zip(opens, closes)],
+            "low": lows,
+            "close": closes,
+            "volume": volumes,
+            "hold": [100] * len(closes),
+            "settle": closes,
+        }
+    ).set_index("date")
+
+
 def make_daily(closes: list[float], lows: list[float] | None = None) -> pd.DataFrame:
     dates = pd.date_range("2026-01-01", periods=len(closes), freq="D")
     lows = lows or [value - 1.0 for value in closes]
@@ -624,11 +646,22 @@ class V8WarmupTests(unittest.TestCase):
 class BottomVolumeTests(unittest.TestCase):
     @staticmethod
     def candidate_daily() -> pd.DataFrame:
-        closes = [200.0 - index * 0.4 for index in range(240)] + [50.0] * 60
-        lows = [value - 1.0 for value in closes]
+        """近 300 日：240 日缓跌后 60 日横盘筑底，末 15 日 9 阳 6 阴且阳日放量。"""
+        closes = [200.0 - index * 0.6 for index in range(240)] + [50.0] * 60
+        lows = [value - 1.0 for value in closes[:240]] + [49.0] * 60
+        opens = closes[:]
         volumes = [1000.0] * 300
-        volumes[-3:] = [1000.0, 2000.0, 4000.0]
-        return make_volume_daily(closes, lows, volumes)
+        # 末 15 日：9 阳 6 阴（占比 60% > 55%），阳日均额显著高于阴日均额，近 3 日放量
+        tail_up = [True, False, True, False, True,
+                   True, False, True, False, True, False, True, False, True, True]
+        tail_volumes = [1000.0] * 5 + [2000.0, 1000.0, 2000.0, 1000.0, 2000.0,
+                                       1000.0, 2000.0, 1000.0, 3000.0, 3000.0]
+        for offset, is_up in enumerate(tail_up):
+            idx = 285 + offset
+            opens[idx] = 50.0 if is_up else 51.0
+            closes[idx] = 51.0 if is_up else 50.0
+            volumes[idx] = tail_volumes[offset]
+        return make_candle_daily(opens, closes, lows, volumes)
 
     def test_stock_source_symbol_conversion(self):
         self.assertEqual(catalyst.stock_source_symbol("000612.SZ"), "sz000612")
@@ -636,31 +669,63 @@ class BottomVolumeTests(unittest.TestCase):
         self.assertEqual(catalyst.stock_source_symbol("830001"), "bj830001")
         self.assertEqual(catalyst.stock_source_symbol("300750"), "sz300750")
 
-    def test_bottom_volume_signal_accepts_low_bottoming_and_rising_liquidity(self):
+    def test_bottom_volume_signal_accepts_all_new_criteria(self):
         signal = catalyst.bottom_volume_signal(self.candidate_daily())
         self.assertIsNotNone(signal)
-        self.assertLessEqual(signal["250日价格分位"], 0.15)
         self.assertGreaterEqual(signal["筑底交易日"], 40)
-        self.assertEqual(signal["连续放量天数"], 3)
-        self.assertAlmostEqual(signal["最新价"], 50.0)
+        self.assertAlmostEqual(signal["近15日收阳占比"], 0.6)
+        self.assertGreater(signal["近10日阳阴成交额比"], 1.15)
+        self.assertGreater(signal["近3日较前3日放量"], 1.0)
+        self.assertAlmostEqual(signal["最新价"], 51.0)
 
-    def test_bottom_volume_signal_rejects_high_price_short_bottom_and_flat_volume(self):
+    def test_bottom_volume_signal_ignores_price_quantile(self):
+        """价格分位标准已移除：高位但满足其余口径的标的仍应命中。"""
         base = self.candidate_daily()
+        high = base.copy()
+        # 整体抬高价格到 250 日高位（保证近 40 日仍不创 250 日新低）
+        for column in ("open", "close", "high", "low"):
+            high[column] = high[column] + 1000.0
+        signal = catalyst.bottom_volume_signal(high)
+        self.assertIsNotNone(signal)
 
-        rising = make_volume_daily(
-            [float(value) for value in range(1, 301)],
-            [float(value) - 1 for value in range(1, 301)],
-            [1000.0] * 297 + [1000.0, 2000.0, 4000.0],
-        )
-        self.assertIsNone(catalyst.bottom_volume_signal(rising))
-
+    def test_bottom_volume_signal_rejects_short_bottom_low_up_ratio(self):
+        base = self.candidate_daily()
         short_bottom = base.copy()
         short_bottom.iloc[-5, short_bottom.columns.get_loc("low")] = 48.0
         self.assertIsNone(catalyst.bottom_volume_signal(short_bottom))
 
-        flat_volume = base.copy()
-        flat_volume["volume"] = 1000.0
-        self.assertIsNone(catalyst.bottom_volume_signal(flat_volume))
+        # 末 15 日改为 8 阳 7 阴（占比 53.3% ≤ 55%）
+        low_up = base.copy()
+        for idx in range(285, 300):
+            is_up = idx < 293
+            low_up.iloc[idx, low_up.columns.get_loc("open")] = 50.0 if is_up else 51.0
+            low_up.iloc[idx, low_up.columns.get_loc("close")] = 51.0 if is_up else 50.0
+        self.assertIsNone(catalyst.bottom_volume_signal(low_up))
+
+    def test_bottom_volume_signal_rejects_weak_up_down_amount_edge(self):
+        """收阳日均额未高出收阴日均额 15% 时拒绝。"""
+        base = self.candidate_daily()
+        flat_amount = base.copy()
+        flat_amount["volume"] = 1000.0
+        self.assertIsNone(catalyst.bottom_volume_signal(flat_amount))
+
+        marginal = base.copy()
+        # 收阳日量 1150、收阴日量 1000 → 阳阴比 1.15，未严格大于 15%
+        for idx in range(285, 300):
+            row = base.iloc[idx]
+            is_up = row["close"] > row["open"]
+            marginal.iloc[idx, marginal.columns.get_loc("volume")] = 1150.0 if is_up else 1000.0
+        self.assertIsNone(catalyst.bottom_volume_signal(marginal))
+
+    def test_bottom_volume_signal_rejects_no_recent3_expansion(self):
+        """近 3 日成交额均值未大于前 3 日均值时拒绝。"""
+        base = self.candidate_daily()
+        no_expand = base.copy()
+        for idx in range(297, 300):
+            row = base.iloc[idx]
+            is_up = row["close"] > row["open"]
+            no_expand.iloc[idx, no_expand.columns.get_loc("volume")] = 2000.0 if is_up else 1000.0
+        self.assertIsNone(catalyst.bottom_volume_signal(no_expand))
 
     def test_screen_bottom_volume_returns_hits_and_failure_details(self):
         watchlist = pd.DataFrame(
@@ -777,7 +842,7 @@ class BottomVolumeTests(unittest.TestCase):
                     "证券代码": "600001.SH",
                     "公司名称": "甲",
                     "综合得分": 88.0,
-                    "250日价格分位": 0.08,
+                    "近15日收阳占比": 0.6,
                 }
             ]
         )
@@ -1062,15 +1127,17 @@ class NotificationTests(unittest.TestCase):
                     "证券代码": "600001.SH",
                     "公司名称": "甲",
                     "综合得分": 88.0,
-                    "250日价格分位": 0.08,
-                    "连续放量天数": 4,
+                    "近15日收阳占比": 0.6,
+                    "近10日阳阴成交额比": 1.45,
+                    "近3日较前3日放量": 1.60,
                 },
                 {
                     "证券代码": "600002.SZ",
                     "公司名称": "乙",
                     "综合得分": 76.5,
-                    "250日价格分位": 0.12,
-                    "连续放量天数": 3,
+                    "近15日收阳占比": 0.6,
+                    "近10日阳阴成交额比": 1.25,
+                    "近3日较前3日放量": 1.30,
                 },
             ]
         )
@@ -1096,8 +1163,9 @@ class NotificationTests(unittest.TestCase):
         self.assertIn("命中 2 只（扫描 3 只）", text)
         self.assertIn("600001.SH 甲", text)
         self.assertIn("综合得分 88.00", text)
-        self.assertIn("连续放量 4 日", text)
-        self.assertIn("250日价格分位 8.0%", text)
+        self.assertIn("近15日收阳 60.0%", text)
+        self.assertIn("阳阴成交额比 1.45", text)
+        self.assertIn("近3日放量 1.60", text)
         self.assertNotIn("600002.SZ", text)
         self.assertIn("仅展示前 1 只", text)
 
@@ -1209,15 +1277,17 @@ class NotificationTests(unittest.TestCase):
                     "证券代码": "600001.SH",
                     "公司名称": "ST龙元",
                     "综合得分": 88.0,
-                    "250日价格分位": 0.08,
-                    "连续放量天数": 4,
+                    "近15日收阳占比": 0.6,
+                    "近10日阳阴成交额比": 1.45,
+                    "近3日较前3日放量": 1.60,
                 },
                 {
                     "证券代码": "600002.SH",
                     "公司名称": "甲",
                     "综合得分": 76.5,
-                    "250日价格分位": 0.12,
-                    "连续放量天数": 3,
+                    "近15日收阳占比": 0.6,
+                    "近10日阳阴成交额比": 1.25,
+                    "近3日较前3日放量": 1.30,
                 },
             ]
         )

@@ -52,12 +52,18 @@ DEFAULT_KEYWORDS: dict[str, list[str]] = {
 
 DAILY_COLUMNS = ["date", "open", "high", "low", "close", "volume", "hold", "settle"]
 
-# 观察库「底部放量观察」口径：250 日 15% 分位以下、约两个月不创新低、近 3~5 日流动性递增。
+# 观察库「底部放量观察」口径：
+# - 近 40 个交易日（约两个月）未创 250 日新低；
+# - 近 15 个交易日收阳线占比 > 55%；
+# - 近 10 个交易日收阳日均成交额 > 收阴日均成交额 15% 以上；
+# - 近 3 日成交额均值 > 前 3 日成交额均值。
 BOTTOM_PRICE_WINDOW = 250
-BOTTOM_PRICE_QUANTILE = 0.15
 BOTTOMING_DAYS = 40
-VOLUME_LOOKBACK_DAYS = 5
-VOLUME_STREAK_DAYS = 3
+BOTTOM_UP_RATIO_DAYS = 15
+BOTTOM_MIN_UP_RATIO = 0.55
+BOTTOM_AMOUNT_DAYS = 10
+BOTTOM_AMOUNT_UP_EDGE = 0.15
+BOTTOM_VOLUME_COMPARE_DAYS = 3
 BOTTOM_VOLUME_UNIVERSE_COLUMNS = (
     "company_id",
     "company_name",
@@ -72,10 +78,11 @@ BOTTOM_VOLUME_RESULT_COLUMNS = (
     "模型",
     "综合得分",
     "最新价",
-    "250日价格分位",
     "筑底交易日",
-    "连续放量天数",
-    "近5日日均成交额(亿元)",
+    "近15日收阳占比",
+    "近10日阳阴成交额比",
+    "近3日较前3日放量",
+    "近3日日均成交额(亿元)",
     "数据日期",
 )
 # 「收阳观察」口径：近 15 个交易日中收阳线（收盘价 > 开盘价）占比大于 70%。
@@ -400,20 +407,6 @@ def stock_source_symbol(company_id: object) -> str:
     return f"{prefix}{code}"
 
 
-def _trailing_increase_days(values: pd.Series, lookback: int) -> int:
-    """末尾连续递增的交易日数（含最后一日），不足两日视为无放量。"""
-    tail = pd.to_numeric(values, errors="coerce").dropna().tail(int(lookback)).tolist()
-    if len(tail) < 2:
-        return 0
-    streak = 1
-    for index in range(len(tail) - 1, 0, -1):
-        if float(tail[index]) > float(tail[index - 1]):
-            streak += 1
-        else:
-            break
-    return streak if streak >= 2 else 0
-
-
 def _bottoming_day_count(low: pd.Series, window: int) -> int:
     """距上一次创 window 日新低的交易日数，越大表示筑底越久。"""
     values = pd.to_numeric(low, errors="coerce")
@@ -430,22 +423,25 @@ def bottom_volume_signal(
     daily: pd.DataFrame,
     *,
     price_window: int = BOTTOM_PRICE_WINDOW,
-    max_quantile: float = BOTTOM_PRICE_QUANTILE,
     bottoming_days: int = BOTTOMING_DAYS,
-    volume_lookback: int = VOLUME_LOOKBACK_DAYS,
-    volume_streak_days: int = VOLUME_STREAK_DAYS,
+    up_ratio_days: int = BOTTOM_UP_RATIO_DAYS,
+    min_up_ratio: float = BOTTOM_MIN_UP_RATIO,
+    amount_days: int = BOTTOM_AMOUNT_DAYS,
+    up_edge: float = BOTTOM_AMOUNT_UP_EDGE,
+    compare_days: int = BOTTOM_VOLUME_COMPARE_DAYS,
 ) -> dict[str, Any] | None:
-    """判断是否低位、长期筑底且流动性连续放大；不满足返回 None。"""
+    """判断长期筑底、近期收阳占优且成交额放大；不满足返回 None。
+
+    口径：近 40 日未创 250 日新低；近 15 日收阳线占比 > 55%；
+    近 10 日收阳日成交额均值 > 收阴日均值 × (1 + 15%)；
+    近 3 日成交额均值 > 前 3 日成交额均值。成交额代理为收盘价 × 成交量，
+    阳线按收盘价 > 开盘价、阴线按收盘价 < 开盘价判定（平盘不计入两组）。
+    """
     frame = daily
     if "date" in frame.columns:
         frame = _normalise_daily(frame, "screen")
-    frame = frame.dropna(subset=["close", "low", "volume"])
+    frame = frame.dropna(subset=["open", "close", "low", "volume"])
     if len(frame) < price_window:
-        return None
-
-    recent = frame.tail(price_window)
-    price_pct = float(recent["close"].rank(pct=True).iloc[-1])
-    if price_pct > max_quantile:
         return None
 
     bottom_days = _bottoming_day_count(frame["low"], price_window)
@@ -453,21 +449,51 @@ def bottom_volume_signal(
         return None
 
     close = pd.to_numeric(frame["close"], errors="coerce")
+    open_ = pd.to_numeric(frame["open"], errors="coerce")
     volume = pd.to_numeric(frame["volume"], errors="coerce")
     amount = close * volume
-    streak = _trailing_increase_days(amount, volume_lookback)
-    if streak < volume_streak_days:
+
+    recent = frame.tail(up_ratio_days)
+    up_ratio = float(
+        (
+            pd.to_numeric(recent["close"], errors="coerce")
+            > pd.to_numeric(recent["open"], errors="coerce")
+        ).mean()
+    )
+    if up_ratio <= min_up_ratio:
         return None
 
-    latest = frame.iloc[-1]
+    recent_amount = amount.tail(amount_days)
+    recent_close = close.tail(amount_days)
+    recent_open = open_.tail(amount_days)
+    up_amount = recent_amount[recent_close > recent_open]
+    down_amount = recent_amount[recent_close < recent_open]
+    if up_amount.empty or down_amount.empty:
+        return None
+    up_mean = float(up_amount.mean())
+    down_mean = float(down_amount.mean())
+    if down_mean <= 0 or up_mean <= down_mean * (1 + up_edge):
+        return None
+    up_vs_down = up_mean / down_mean
+
+    recent3 = amount.tail(compare_days)
+    prev3 = amount.iloc[-2 * compare_days : -compare_days]
+    if len(recent3) < compare_days or len(prev3) < compare_days:
+        return None
+    recent3_mean = float(recent3.mean())
+    prev3_mean = float(prev3.mean())
+    if prev3_mean <= 0 or recent3_mean <= prev3_mean:
+        return None
+
     last_date = frame.index[-1]
     date_text = last_date.date().isoformat() if hasattr(last_date, "date") else str(last_date)[:10]
     return {
         "最新价": float(close.iloc[-1]),
-        "250日价格分位": price_pct,
         "筑底交易日": bottom_days,
-        "连续放量天数": streak,
-        "近5日日均成交额(亿元)": float(amount.tail(volume_lookback).mean()) / 1e8,
+        "近15日收阳占比": up_ratio,
+        "近10日阳阴成交额比": up_vs_down,
+        "近3日较前3日放量": recent3_mean / prev3_mean,
+        "近3日日均成交额(亿元)": recent3_mean / 1e8,
         "数据日期": date_text,
     }
 
@@ -602,26 +628,30 @@ def screen_bottom_volume(
     progress: Callable[[int, int], None] | None = None,
     max_workers: int = 4,
     price_window: int = BOTTOM_PRICE_WINDOW,
-    max_quantile: float = BOTTOM_PRICE_QUANTILE,
     bottoming_days: int = BOTTOMING_DAYS,
-    volume_lookback: int = VOLUME_LOOKBACK_DAYS,
-    volume_streak_days: int = VOLUME_STREAK_DAYS,
+    up_ratio_days: int = BOTTOM_UP_RATIO_DAYS,
+    min_up_ratio: float = BOTTOM_MIN_UP_RATIO,
+    amount_days: int = BOTTOM_AMOUNT_DAYS,
+    up_edge: float = BOTTOM_AMOUNT_UP_EDGE,
+    compare_days: int = BOTTOM_VOLUME_COMPARE_DAYS,
 ) -> tuple[pd.DataFrame, list[str]]:
     """遍历观察库，返回底部放量标的池与逐只失败原因。"""
     criteria = {
         "price_window": price_window,
-        "max_quantile": max_quantile,
         "bottoming_days": bottoming_days,
-        "volume_lookback": volume_lookback,
-        "volume_streak_days": volume_streak_days,
+        "up_ratio_days": up_ratio_days,
+        "min_up_ratio": min_up_ratio,
+        "amount_days": amount_days,
+        "up_edge": up_edge,
+        "compare_days": compare_days,
     }
     return _screen_watchlist(
         watchlist,
         daily_loader=daily_loader,
         evaluate=lambda daily: bottom_volume_signal(daily, **criteria),
         result_columns=BOTTOM_VOLUME_RESULT_COLUMNS,
-        sort_by=["连续放量天数", "250日价格分位", "综合得分"],
-        ascending=[False, True, False],
+        sort_by=["近3日较前3日放量", "近10日阳阴成交额比", "综合得分"],
+        ascending=[False, False, False],
         progress=progress,
         max_workers=max_workers,
     )

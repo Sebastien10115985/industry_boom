@@ -578,12 +578,15 @@ def build_bottom_volume_message(
         score = row.get("综合得分")
         if pd.notna(score):
             parts.append(f"综合得分 {float(score):.2f}")
-        days = row.get("连续放量天数")
-        if pd.notna(days):
-            parts.append(f"连续放量 {int(days)} 日")
-        quantile = row.get("250日价格分位")
-        if pd.notna(quantile):
-            parts.append(f"250日价格分位 {float(quantile):.1%}")
+        up_ratio = row.get("近15日收阳占比")
+        if pd.notna(up_ratio):
+            parts.append(f"近15日收阳 {float(up_ratio):.1%}")
+        up_vs_down = row.get("近10日阳阴成交额比")
+        if pd.notna(up_vs_down):
+            parts.append(f"阳阴成交额比 {float(up_vs_down):.2f}")
+        volume_gain = row.get("近3日较前3日放量")
+        if pd.notna(volume_gain):
+            parts.append(f"近3日放量 {float(volume_gain):.2f}")
         detail = "｜".join(parts)
         lines.append(f"- {code} {name}" + (f"｜{detail}" if detail else ""))
     if len(pool) > max_items:

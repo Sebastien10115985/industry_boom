@@ -306,7 +306,7 @@ class WechatExportTests(unittest.TestCase):
 
     def test_bottom_volume_note_and_columns(self):
         note = wechat_export.BOTTOM_VOLUME_NOTE
-        for fragment in ("250 个交易日", "15%", "40 个交易日", "成交额代理", "连续 3 日"):
+        for fragment in ("40 个交易日", "250 日新低", "15 个交易日", "55%", "10 个交易日", "15%", "近 3 日", "成交额代理"):
             self.assertIn(fragment, note)
         self.assertEqual(
             list(wechat_export.BOTTOM_VOLUME_TABLE_COLUMNS)[:3],
@@ -321,10 +321,11 @@ class WechatExportTests(unittest.TestCase):
                 "三级行业": ["行业A"],
                 "综合得分": [88.0],
                 "最新价": [50.0],
-                "250日价格分位": [0.123],
                 "筑底交易日": [59],
-                "连续放量天数": [3],
-                "近5日日均成交额(亿元)": [1.2345],
+                "近15日收阳占比": [0.6],
+                "近10日阳阴成交额比": [1.25],
+                "近3日较前3日放量": [1.35],
+                "近3日日均成交额(亿元)": [1.2345],
                 "数据日期": ["2026-12-04"],
             }
         )
@@ -332,10 +333,11 @@ class WechatExportTests(unittest.TestCase):
         self.assertEqual(list(result.columns), list(wechat_export.BOTTOM_VOLUME_TABLE_COLUMNS))
         self.assertEqual(result.iloc[0]["综合得分"], "88.00")
         self.assertEqual(result.iloc[0]["最新价"], "50.00")
-        self.assertEqual(result.iloc[0]["250日价格分位"], "12.3%")
         self.assertEqual(result.iloc[0]["筑底交易日"], "59")
-        self.assertEqual(result.iloc[0]["连续放量天数"], "3")
-        self.assertEqual(result.iloc[0]["近5日日均成交额(亿元)"], "1.23")
+        self.assertEqual(result.iloc[0]["近15日收阳占比"], "60.0%")
+        self.assertEqual(result.iloc[0]["近10日阳阴成交额比"], "1.25")
+        self.assertEqual(result.iloc[0]["近3日较前3日放量"], "1.35")
+        self.assertEqual(result.iloc[0]["近3日日均成交额(亿元)"], "1.23")
         self.assertTrue(wechat_export.format_bottom_volume_frame(None).empty)
 
     def test_bullish_candle_note_and_columns(self):

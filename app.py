@@ -2644,16 +2644,24 @@ with watch_tab:
         if cache_date:
             st.markdown(f"**{cache_date}日的底部放量标的**")
         st.caption(
-            "筛选口径：近 250 个交易日价格分位 ≤ 15%；近 40 个交易日（约两个月）"
-            "未创 250 日新低；近 5 个交易日内成交额代理（收盘价×成交量）至少连续 3 日递增。"
+            "筛选口径：近 40 个交易日（约两个月）未创 250 日新低；"
+            "近 15 个交易日收阳线占比 > 55%；"
+            "近 10 个交易日收阳日成交额均值 > 收阴日均值 15% 以上；"
+            "近 3 日成交额均值 > 前 3 日均值（成交额代理＝收盘价×成交量）。"
         )
         display_pool = pool.copy()
-        display_pool["250日价格分位"] = display_pool["250日价格分位"].map(lambda value: f"{value:.1%}")
-        display_pool["综合得分"] = display_pool["综合得分"].map(lambda value: f"{value:.2f}")
-        display_pool["最新价"] = display_pool["最新价"].map(lambda value: f"{value:.2f}")
-        display_pool["近5日日均成交额(亿元)"] = display_pool["近5日日均成交额(亿元)"].map(
-            lambda value: f"{value:.2f}"
-        )
+        for column in ("近15日收阳占比",):
+            if column in display_pool.columns:
+                display_pool[column] = display_pool[column].map(lambda value: f"{value:.1%}")
+        for column in (
+            "近10日阳阴成交额比",
+            "近3日较前3日放量",
+            "综合得分",
+            "最新价",
+            "近3日日均成交额(亿元)",
+        ):
+            if column in display_pool.columns:
+                display_pool[column] = display_pool[column].map(lambda value: f"{value:.2f}")
         st.dataframe(display_pool, width="stretch", hide_index=True)
     if failed:
         with st.expander(f"扫描失败明细（{len(failed)} 只）", expanded=False):
