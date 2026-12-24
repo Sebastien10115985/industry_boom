@@ -724,7 +724,8 @@ class WechatExportTests(unittest.TestCase):
             export_block,
         )
         public_url = app_source.split("PUBLIC_URL_TEXT = (", 1)[1].split("\n)", 1)[0]
-        self.assertIn("更多信息请访问官网：https://oversea.yunchengsoft.cn/", public_url)
+        self.assertIn("官网：https://oversea.yunchengsoft.cn/", public_url)
+        self.assertIn("阅读原文", public_url)
 
     def test_if_chart_uses_stock_app_red_green_for_candles_and_volume(self):
         app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(
