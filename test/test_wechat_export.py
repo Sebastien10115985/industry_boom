@@ -78,6 +78,37 @@ class WechatExportTests(unittest.TestCase):
         self.assertIn("大宗商品价格", titles)
         self.assertIn("公网地址", titles)
 
+    def test_filter_brief_blocks_drops_prosperity_customs_tax_without_deflation(self):
+        """通缩指数已从全量导出移除，快讯须直接按「行业景气与详情」剔除后三块。"""
+        blocks = [
+            {"kind": "heading", "title": "风险预警"},
+            {"kind": "heading", "title": "流动性分析"},
+            {"kind": "heading", "title": "行业景气与详情"},
+            {"kind": "text", "content": "行业景气度说明"},
+            {"kind": "heading", "title": "景气排名表", "level": 3},
+            {"kind": "table", "frame": pd.DataFrame({"a": [1]})},
+            {"kind": "heading", "title": "海关数据"},
+            {"kind": "text", "content": "海关说明"},
+            {"kind": "heading", "title": "国税数据"},
+            {"kind": "text", "content": "国税说明"},
+            {"kind": "heading", "title": "大宗商品价格"},
+            {"kind": "heading", "title": "观察库"},
+            {"kind": "heading", "title": "底部放量观察", "level": 3},
+            {"kind": "heading", "title": "收阳观察", "level": 3},
+            {"kind": "heading", "title": "公网地址"},
+            {"kind": "heading", "title": "免责声明"},
+        ]
+        result = wechat_export.filter_brief_blocks(blocks)
+        titles = [str(block.get("title") or block.get("name") or "") for block in result]
+        for removed in ("行业景气与详情", "行业景气度说明", "景气排名表", "海关数据", "海关说明", "国税数据", "国税说明"):
+            self.assertNotIn(removed, titles)
+        self.assertIn("大宗商品价格", titles)
+        self.assertIn("观察库", titles)
+        self.assertIn("底部放量观察", titles)
+        self.assertIn("收阳观察", titles)
+        self.assertNotIn("通缩指数", titles)
+        self.assertEqual(len(result), 8)
+
     def test_dated_names_use_yyyymmdd(self):
         day = date(2026, 12, 3)
         self.assertEqual(wechat_export.dated_folder_name(day), "gzh20261203")
@@ -688,6 +719,10 @@ class WechatExportTests(unittest.TestCase):
         self.assertIn('add_image(f"原始指标走势-{label}", prepared, title=label)', export_block)
         self.assertNotIn('add_image(f"通缩指数原始指标-', export_block)
         self.assertIn('"level": 4', export_block)
+        self.assertIn(
+            'markdown_name = f"A股快讯-底部放量-连续收阳观察池-{export_day.strftime(\'%Y%m%d\')}.md"',
+            export_block,
+        )
         public_url = app_source.split("PUBLIC_URL_TEXT = (", 1)[1].split("\n)", 1)[0]
         self.assertIn("更多信息请访问官网：https://oversea.yunchengsoft.cn/", public_url)
 

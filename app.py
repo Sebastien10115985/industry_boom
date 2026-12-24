@@ -6191,7 +6191,7 @@ def _export_wechat_content(version: str = "full") -> dict[str, Any]:
     batch_tag = datetime.now().strftime("%Y%m%d_%H%M")
     if version == "brief":
         blocks = filter_brief_blocks(blocks)
-        markdown_name = f"A股观察-{export_day.strftime('%Y%m%d')}.md"
+        markdown_name = f"A股快讯-底部放量-连续收阳观察池-{export_day.strftime('%Y%m%d')}.md"
     else:
         markdown_name = dated_markdown_name(export_day)
     return export_wechat_blocks(

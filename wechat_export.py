@@ -737,8 +737,9 @@ def frame_to_html(frame: pd.DataFrame | None, max_rows: int = 50) -> str:
 def filter_brief_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """股票快讯版本块过滤：剔除低频/长篇章节，只保留高频快讯内容。
 
-    剔除：当日五指数明细表、通缩指数整节、行业景气与详情、海关数据、国税数据、
-    A股换手率小节；原始指标走势仅保留「两融余额」一张图。
+    剔除：当日五指数明细表、行业景气与详情（含景气排名表与单行业景气趋势）、
+    海关数据、国税数据、A股换手率小节；兼容旧版可能存在的通缩指数整节。
+    原始指标走势仅保留「两融余额」一张图。
     """
     # 1. 原始指标走势：仅保留「两融余额」图及其图标题，没有则连同小节标题一并删除
     has_margin = any(
@@ -798,7 +799,11 @@ def filter_brief_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if title == "当日五指数明细":
                 skip_next_table = True
                 continue
-            if title in ("通缩指数", "通缩指数原始指标"):
+            if title in (
+                "行业景气与详情",
+                "通缩指数",
+                "通缩指数原始指标",
+            ):
                 skip_until = "大宗商品价格"
                 continue
             if title == "A股换手率":
