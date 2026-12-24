@@ -93,7 +93,7 @@ class WechatExportTests(unittest.TestCase):
             {"kind": "text", "content": "国税说明"},
             {"kind": "heading", "title": "大宗商品价格"},
             {"kind": "heading", "title": "观察库"},
-            {"kind": "heading", "title": "底部放量观察", "level": 3},
+            {"kind": "heading", "title": "收阳放量观察", "level": 3},
             {"kind": "heading", "title": "收阳观察", "level": 3},
             {"kind": "heading", "title": "公网地址"},
             {"kind": "heading", "title": "免责声明"},
@@ -104,7 +104,7 @@ class WechatExportTests(unittest.TestCase):
             self.assertNotIn(removed, titles)
         self.assertIn("大宗商品价格", titles)
         self.assertIn("观察库", titles)
-        self.assertIn("底部放量观察", titles)
+        self.assertIn("收阳放量观察", titles)
         self.assertIn("收阳观察", titles)
         self.assertNotIn("通缩指数", titles)
         self.assertEqual(len(result), 8)
@@ -127,8 +127,8 @@ class WechatExportTests(unittest.TestCase):
         ordered_fragments = (
             '"title": "大宗商品价格"',
             '"title": "观察库"',
-            '"title": "底部放量观察"',
-            '"底部放量观察标的池"',
+            '"title": "收阳放量观察"',
+            '"收阳放量观察标的池"',
             '"title": "收阳观察"',
             '"收阳观察标的池"',
             '"title": "公网地址"',
@@ -320,24 +320,18 @@ class WechatExportTests(unittest.TestCase):
                 "公司名称": ["甲"],
                 "三级行业": ["行业A"],
                 "综合得分": [88.0],
-                "最新价": [50.0],
-                "筑底交易日": [59],
                 "近15日收阳占比": [0.6],
                 "近10日阳阴成交额比": [1.25],
                 "近3日较前3日放量": [1.35],
-                "近3日日均成交额(亿元)": [1.2345],
                 "数据日期": ["2026-12-04"],
             }
         )
         result = wechat_export.format_bottom_volume_frame(frame)
         self.assertEqual(list(result.columns), list(wechat_export.BOTTOM_VOLUME_TABLE_COLUMNS))
         self.assertEqual(result.iloc[0]["综合得分"], "88.00")
-        self.assertEqual(result.iloc[0]["最新价"], "50.00")
-        self.assertEqual(result.iloc[0]["筑底交易日"], "59")
         self.assertEqual(result.iloc[0]["近15日收阳占比"], "60.0%")
         self.assertEqual(result.iloc[0]["近10日阳阴成交额比"], "1.25")
         self.assertEqual(result.iloc[0]["近3日较前3日放量"], "1.35")
-        self.assertEqual(result.iloc[0]["近3日日均成交额(亿元)"], "1.23")
         self.assertTrue(wechat_export.format_bottom_volume_frame(None).empty)
 
     def test_bullish_candle_note_and_columns(self):
@@ -722,7 +716,7 @@ class WechatExportTests(unittest.TestCase):
         self.assertNotIn('add_image(f"通缩指数原始指标-', export_block)
         self.assertIn('"level": 4', export_block)
         self.assertIn(
-            'markdown_name = f"A股快讯-底部放量-连续收阳观察池-{export_day.strftime(\'%Y%m%d\')}.md"',
+            'markdown_name = f"A股快讯-收阳放量-连续收阳观察池-{export_day.strftime(\'%Y%m%d\')}.md"',
             export_block,
         )
         public_url = app_source.split("PUBLIC_URL_TEXT = (", 1)[1].split("\n)", 1)[0]

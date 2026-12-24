@@ -672,11 +672,12 @@ class BottomVolumeTests(unittest.TestCase):
     def test_bottom_volume_signal_accepts_all_new_criteria(self):
         signal = catalyst.bottom_volume_signal(self.candidate_daily())
         self.assertIsNotNone(signal)
-        self.assertGreaterEqual(signal["筑底交易日"], 40)
         self.assertAlmostEqual(signal["近15日收阳占比"], 0.6)
         self.assertGreater(signal["近10日阳阴成交额比"], 1.15)
         self.assertGreater(signal["近3日较前3日放量"], 1.0)
-        self.assertAlmostEqual(signal["最新价"], 51.0)
+        self.assertNotIn("最新价", signal)
+        self.assertNotIn("筑底交易日", signal)
+        self.assertNotIn("近3日日均成交额(亿元)", signal)
 
     def test_bottom_volume_signal_ignores_price_quantile(self):
         """价格分位标准已移除：高位但满足其余口径的标的仍应命中。"""
@@ -1156,10 +1157,10 @@ class NotificationTests(unittest.TestCase):
             self.pool,
             date(2026, 12, 11),
             scanned=3,
-            keyword="底部放量标的",
+            keyword="收阳放量标的",
             max_items=1,
         )
-        self.assertIn("底部放量标的｜2026-12-11", text)
+        self.assertIn("收阳放量标的｜2026-12-11", text)
         self.assertIn("命中 2 只（扫描 3 只）", text)
         self.assertIn("600001.SH 甲", text)
         self.assertIn("综合得分 88.00", text)
@@ -1173,9 +1174,9 @@ class NotificationTests(unittest.TestCase):
         from daily_refresh import build_bottom_volume_text
 
         text = build_bottom_volume_text(
-            self.pool, date(2026, 12, 11), scanned=3, keyword="底部放量标的", max_items=1
+            self.pool, date(2026, 12, 11), scanned=3, keyword="收阳放量标的", max_items=1
         )
-        self.assertTrue(text.startswith("底部放量标的｜2026-12-11"))
+        self.assertTrue(text.startswith("收阳放量标的｜2026-12-11"))
         self.assertNotIn("###", text)
 
     def test_notify_bottom_volume_posts_once_with_markdown_payload(self) -> None:
@@ -1185,7 +1186,7 @@ class NotificationTests(unittest.TestCase):
             "NOTIFY_ENABLED": "true",
             "DINGTALK_ENABLED": "true",
             "DINGTALK_WEBHOOKS": "https://oapi.dingtalk.com/robot/send?access_token=test",
-            "DINGTALK_KEYWORD": "底部放量标的",
+            "DINGTALK_KEYWORD": "收阳放量标的",
             "WECOM_WEBHOOKS": "",
         }
         with patch.dict(os.environ, env), patch.object(
@@ -1197,7 +1198,7 @@ class NotificationTests(unittest.TestCase):
         args, kwargs = post.call_args
         self.assertEqual(args[0], env["DINGTALK_WEBHOOKS"])
         self.assertEqual(kwargs["json"]["msgtype"], "markdown")
-        self.assertIn("底部放量标的", kwargs["json"]["markdown"]["text"])
+        self.assertIn("收阳放量标的", kwargs["json"]["markdown"]["text"])
         self.assertIn("2026-12-11", kwargs["json"]["markdown"]["title"])
         self.assertEqual(kwargs["timeout"], 10)
 
@@ -1216,7 +1217,7 @@ class NotificationTests(unittest.TestCase):
             "NOTIFY_ENABLED": "true",
             "DINGTALK_WEBHOOKS": ",".join(dingtalk_urls),
             "WECOM_WEBHOOKS": ";".join(wecom_urls),
-            "DINGTALK_KEYWORD": "底部放量标的",
+            "DINGTALK_KEYWORD": "收阳放量标的",
         }
         with patch.dict(os.environ, env), patch.object(
             daily_refresh.requests,
@@ -1229,7 +1230,7 @@ class NotificationTests(unittest.TestCase):
         self.assertEqual([item[0][0] for item in post.call_args_list], dingtalk_urls + wecom_urls)
         payloads = [item[1]["json"] for item in post.call_args_list]
         self.assertEqual([item["msgtype"] for item in payloads], ["markdown", "markdown", "text", "text"])
-        self.assertTrue(all("底部放量标的" in json.dumps(item, ensure_ascii=False) for item in payloads))
+        self.assertTrue(all("收阳放量标的" in json.dumps(item, ensure_ascii=False) for item in payloads))
 
     def test_refresh_bottom_volume_notifies_after_cache_save(self) -> None:
         import daily_refresh
@@ -1295,7 +1296,7 @@ class NotificationTests(unittest.TestCase):
             "NOTIFY_ENABLED": "true",
             "DINGTALK_ENABLED": "true",
             "DINGTALK_WEBHOOKS": "https://oapi.dingtalk.com/robot/send?access_token=test",
-            "DINGTALK_KEYWORD": "底部放量标的",
+            "DINGTALK_KEYWORD": "收阳放量标的",
             "WECOM_WEBHOOKS": "",
         }
         with patch.dict(os.environ, env), patch.object(
@@ -1388,7 +1389,7 @@ class NotificationTests(unittest.TestCase):
             text = daily_refresh.build_bottom_volume_message(
                 self.pool, date(2026, 12, 11), scanned=3, max_items=1
             )
-        self.assertTrue(text.startswith("### 底部放量标的｜2026-12-11"))
+        self.assertTrue(text.startswith("### 收阳放量标的｜2026-12-11"))
         self.assertIn("收阳观察（2026-12-11）：命中 1 只", text)
         self.assertIn("000408.SZ 藏格矿业", text)
         self.assertIn("收阳线 13/15", text)
@@ -1403,7 +1404,7 @@ class NotificationTests(unittest.TestCase):
             "NOTIFY_ENABLED": "true",
             "DINGTALK_ENABLED": "true",
             "DINGTALK_WEBHOOKS": "https://oapi.dingtalk.com/robot/send?access_token=test",
-            "DINGTALK_KEYWORD": "底部放量标的",
+            "DINGTALK_KEYWORD": "收阳放量标的",
             "WECOM_WEBHOOKS": "",
         }
         with patch.dict(os.environ, env), patch.object(
@@ -1416,8 +1417,8 @@ class NotificationTests(unittest.TestCase):
             )
         post.assert_called_once()
         payload = post.call_args[1]["json"]["markdown"]
-        self.assertIn("底部放量标的", payload["title"])
-        self.assertIn("底部放量标的：命中 0 只", payload["text"])
+        self.assertIn("收阳放量标的", payload["title"])
+        self.assertIn("收阳放量标的：命中 0 只", payload["text"])
         self.assertIn("收阳观察", payload["text"])
         self.assertIn("000408.SZ 藏格矿业", payload["text"])
 
@@ -1464,7 +1465,7 @@ class NotificationTests(unittest.TestCase):
 
         sources = daily_refresh._build_sources(date(2026, 12, 11), None)
         names = [item["name"] for item in sources]
-        self.assertLess(names.index("收阳观察扫描"), names.index("底部放量观察扫描"))
+        self.assertLess(names.index("收阳观察扫描"), names.index("收阳放量观察扫描"))
         bullish = sources[names.index("收阳观察扫描")]
         self.assertEqual(bullish["check"](), (True, "本地无收阳观察扫描缓存"))
 
@@ -1480,7 +1481,7 @@ class NotificationTests(unittest.TestCase):
             "owner-b", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=b"
         )
         self.assertEqual(first["kind"], "dingtalk")
-        self.assertEqual(first["keyword"], "底部放量标的")
+        self.assertEqual(first["keyword"], "收阳放量标的")
         self.assertEqual(
             [item["id"] for item in daily_refresh.list_webhook_configs("owner-a")],
             [first["id"]],
@@ -1622,7 +1623,7 @@ class NotificationTests(unittest.TestCase):
         self.assertEqual(args[0], url)
         self.assertIn("data", kwargs)
         self.assertNotIn("json", kwargs)
-        self.assertIn("底部放量标的", kwargs["data"]["title"])
+        self.assertIn("收阳放量标的", kwargs["data"]["title"])
         self.assertIn("600001.SH", kwargs["data"]["desp"])
 
 

@@ -84,7 +84,7 @@ PROSPERITY_EXPORT_COLUMNS = (
 )
 
 BOTTOM_VOLUME_NOTE = (
-    "底部放量观察扫描全部观察库标的（命中行业排名），不受页面 60 分展示阈值与行业筛选影响；"
+    "收阳放量观察扫描全部观察库标的（命中行业排名），不受页面 60 分展示阈值与行业筛选影响；"
     "已排除 ST、*ST 等风险警示标的。"
     "筛选口径：近 40 个交易日（约两个月）未创 250 日新低；"
     "近 15 个交易日收阳线占比 > 55%；"
@@ -117,12 +117,9 @@ BOTTOM_VOLUME_TABLE_COLUMNS = (
     "公司名称",
     "三级行业",
     "综合得分",
-    "最新价",
-    "筑底交易日",
     "近15日收阳占比",
     "近10日阳阴成交额比",
     "近3日较前3日放量",
-    "近3日日均成交额(亿元)",
     "数据日期",
 )
 
@@ -555,21 +552,17 @@ def _format_number(value: Any, spec: str) -> str:
 
 
 def format_bottom_volume_frame(frame: pd.DataFrame | None) -> pd.DataFrame:
-    """底部放量标的池统一列顺序与显示格式。"""
+    """收阳放量标的池统一列顺序与显示格式。"""
     columns = list(BOTTOM_VOLUME_TABLE_COLUMNS)
     if frame is None or getattr(frame, "empty", False):
         return pd.DataFrame(columns=columns)
     shown = frame.reindex(columns=columns).copy()
     shown["综合得分"] = shown["综合得分"].map(lambda value: _format_number(value, ".2f"))
-    shown["最新价"] = shown["最新价"].map(lambda value: _format_number(value, ".2f"))
     shown["近15日收阳占比"] = shown["近15日收阳占比"].map(
         lambda value: _format_number(value, ".1%")
     )
-    for column in ("近10日阳阴成交额比", "近3日较前3日放量", "近3日日均成交额(亿元)"):
+    for column in ("近10日阳阴成交额比", "近3日较前3日放量"):
         shown[column] = shown[column].map(lambda value: _format_number(value, ".2f"))
-    shown["筑底交易日"] = shown["筑底交易日"].map(
-        lambda value: "" if pd.isna(value) else str(int(value))
-    )
     for column in columns:
         shown[column] = shown[column].map(
             lambda value: "" if pd.isna(value) else str(value)

@@ -943,7 +943,7 @@ except Exception as exc:
     st.stop()
 
 watchlist = select_watchlist(ranking, min_score=60.0)
-# 底部放量扫描用全部观察库标的（命中行业排名），不受页面 60 分展示阈值影响；
+# 收阳放量扫描用全部观察库标的（命中行业排名），不受页面 60 分展示阈值影响；
 # 风险警示标的（ST/*ST/S*ST/SST）不进入扫描、展示与公众号导出。
 bottom_volume_source = exclude_st_stocks(
     ranking[ranking["in_watchlist"]].copy(), "company_name"
@@ -2343,7 +2343,7 @@ def _load_recent_listing_cached_daily(company_id: str) -> pd.DataFrame:
 def _scan_bottom_volume_pool(
     warnings: list[str] | None = None, progress: Any | None = None
 ) -> tuple[pd.DataFrame, list[str]]:
-    """扫描全部观察库标的（命中行业排名），返回底部放量标的池与失败明细。"""
+    """扫描全部观察库标的（命中行业排名），返回收阳放量标的池与失败明细。"""
     return screen_bottom_volume(
         bottom_volume_source,
         daily_loader=lambda code: _load_watch_daily(code, warnings),
@@ -2390,7 +2390,7 @@ def _observation_scan_notice(scan_date: str, summary: str, failures: list[str]) 
 def _run_observation_scans(
     progress: Any | None = None, as_of: str | None = None
 ) -> dict[str, tuple[pd.DataFrame, list[str]]]:
-    """同时扫描底部放量与收阳观察两个标的池，共用同一观察库与日线缓存。
+    """同时扫描收阳放量与收阳观察两个标的池，共用同一观察库与日线缓存。
 
     盘后若本地缓存尚未覆盖目标交易日，先抽样确认新浪已发布当日 K 线，再启动
     全量扫描，避免把分批发布的滞后数据当成当日结果落盘。两次扫描共用一次日线
@@ -2443,7 +2443,7 @@ def _run_observation_scans(
 
 def _try_run_observation_scans() -> dict[str, tuple[pd.DataFrame, list[str]]] | None:
     """页面按钮统一扫描入口：上游当日 K 线未就绪时提示并返回 None，不覆盖旧缓存。"""
-    with st.spinner("正在扫描全量观察库（底部放量 + 收阳）…"):
+    with st.spinner("正在扫描全量观察库（收阳放量 + 收阳）…"):
         progress_bar = st.progress(0.0)
 
         def _advance(done: int, total: int) -> None:
@@ -2487,7 +2487,7 @@ def _notify_config_dialog(owner_id: str, is_admin: bool) -> None:
             except ValueError as exc:
                 st.error(str(exc))
             else:
-                st.success("已保存，日任务命中底部放量标的时会自动推送。")
+                st.success("已保存，日任务命中收阳放量标的时会自动推送。")
                 st.rerun()
 
     st.caption("我的配置")
@@ -2523,7 +2523,7 @@ def _notify_config_dialog(owner_id: str, is_admin: bool) -> None:
 
 - Server酱：登录 `sct.ftqq.com`，复制 SendKey，Webhook 形如 `https://sctapi.ftqq.com/<SendKey>.send`。
 - 企业微信：群聊右上角 → 消息推送/群机器人 → 添加，复制 `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...`。
-- 钉钉：群设置 → 智能群助手 → 添加机器人 → 自定义；安全设置选【自定义关键词】，关键词固定填写 `底部放量标的`。程序已按此关键词格式发送，无需改动。
+- 钉钉：群设置 → 智能群助手 → 添加机器人 → 自定义；安全设置选【自定义关键词】，关键词固定填写 `收阳放量标的`。程序已按此关键词格式发送，无需改动。
 """
     )
 
@@ -2568,7 +2568,7 @@ with watch_tab:
         _render_company_trend_chart(all_industry_financials, company_id, company_label)
     else:
         st.caption("提示：点击表格行首复选框，或使用上方「查看大图」下拉框，查看历史趋势曲线。")
-    st.caption("底部放量扫描范围为全部观察库标的（命中行业排名），不受上方 60 分展示阈值与行业筛选影响。")
+    st.caption("收阳放量扫描范围为全部观察库标的（命中行业排名），不受上方 60 分展示阈值与行业筛选影响。")
     bottom_cache = load_bottom_volume_cache()
     if bottom_cache is not None:
         cache_stamp = bottom_volume_cache_stamp(bottom_cache)
@@ -2588,7 +2588,7 @@ with watch_tab:
         "notify_owner_id", new_session_id()
     )
     scan_col, config_col = st.columns([3, 2], gap="small")
-    if scan_col.button("底部放量观察", key="bottom_volume_scan", width="stretch", type="primary"):
+    if scan_col.button("收阳放量观察", key="bottom_volume_scan", width="stretch", type="primary"):
         results = _try_run_observation_scans()
         if results is not None:
             pool, failed = results["bottom"]
@@ -2616,7 +2616,7 @@ with watch_tab:
             all_failures = sorted(set(failed + bullish_failed))
             _observation_scan_notice(
                 scan_date,
-                f"扫描完成：共 {len(bottom_volume_source)} 只；底部放量命中 {len(pool)} 只、"
+                f"扫描完成：共 {len(bottom_volume_source)} 只；收阳放量命中 {len(pool)} 只、"
                 f"收阳命中 {len(bullish_pool)} 只，失败 {len(all_failures)} 只。",
                 all_failures,
             )
@@ -2625,7 +2625,7 @@ with watch_tab:
     ):
         _notify_config_dialog(notify_owner_id, is_admin)
 
-    st.markdown("**底部放量观察标的池**")
+    st.markdown("**收阳放量观察标的池**")
     pool = st.session_state.get("bottom_volume_pool")
     failed = st.session_state.get("bottom_volume_failures", [])
     cache_date = st.session_state.get("bottom_volume_date", "")
@@ -2633,16 +2633,16 @@ with watch_tab:
     if cache_info and pool is not None:
         st.caption(cache_info)
     if pool is None:
-        st.caption("点击「底部放量观察」后，符合条件的股票会列在下方，作为投机观察标的池。")
+        st.caption("点击「收阳放量观察」后，符合条件的股票会列在下方，作为投机观察标的池。")
     elif pool.empty:
         st.info(
-            f"{cache_date}日的底部放量标的：本次扫描未发现符合条件的股票。"
+            f"{cache_date}日的收阳放量标的：本次扫描未发现符合条件的股票。"
             if cache_date
             else "本次扫描未发现符合条件的股票。"
         )
     else:
         if cache_date:
-            st.markdown(f"**{cache_date}日的底部放量标的**")
+            st.markdown(f"**{cache_date}日的收阳放量标的**")
         st.caption(
             "筛选口径：近 40 个交易日（约两个月）未创 250 日新低；"
             "近 15 个交易日收阳线占比 > 55%；"
@@ -2657,8 +2657,6 @@ with watch_tab:
             "近10日阳阴成交额比",
             "近3日较前3日放量",
             "综合得分",
-            "最新价",
-            "近3日日均成交额(亿元)",
         ):
             if column in display_pool.columns:
                 display_pool[column] = display_pool[column].map(lambda value: f"{value:.2f}")
@@ -2716,7 +2714,7 @@ with watch_tab:
             _observation_scan_notice(
                 bullish_scan_date,
                 f"扫描完成：共 {len(bottom_volume_source)} 只；收阳命中 {len(bullish_pool)} 只、"
-                f"底部放量命中 {len(pool)} 只，失败 {len(all_failures)} 只。",
+                f"收阳放量命中 {len(pool)} 只，失败 {len(all_failures)} 只。",
                 all_failures,
             )
     bullish_pool = st.session_state.get("bullish_pool")
@@ -5731,7 +5729,7 @@ def _export_preflight_sources() -> list[dict[str, str]]:
             "update": lambda: update_customs_cn_first(months=13),
         },
         {
-            "name": "底部放量观察标的池",
+            "name": "收阳放量观察标的池",
             "check": bottom_volume_check,
             "update": refresh_bottom_volume,
         },
@@ -6095,8 +6093,8 @@ def _export_wechat_content(version: str = "full") -> dict[str, Any]:
     # ---- 观察库 ----
     blocks.append({"kind": "heading", "title": "观察库"})
 
-    # ---- 底部放量观察 ----
-    blocks.append({"kind": "heading", "title": "底部放量观察", "level": 3})
+    # ---- 收阳放量观察 ----
+    blocks.append({"kind": "heading", "title": "收阳放量观察", "level": 3})
     blocks.append({"kind": "text", "content": BOTTOM_VOLUME_NOTE})
     cached = load_bottom_volume_cache()
     if cached is not None:
@@ -6110,7 +6108,7 @@ def _export_wechat_content(version: str = "full") -> dict[str, Any]:
         blocks.append({"kind": "text", "content": "暂无底部起量标的可观察。"})
     else:
         add_table(
-            "底部放量观察标的池", pool_frame, max_rows=len(pool_frame), level=3
+            "收阳放量观察标的池", pool_frame, max_rows=len(pool_frame), level=3
         )
 
     # ---- 收阳观察 ----
@@ -6246,7 +6244,7 @@ def _export_wechat_content(version: str = "full") -> dict[str, Any]:
     batch_tag = datetime.now().strftime("%Y%m%d_%H%M")
     if version == "brief":
         blocks = filter_brief_blocks(blocks)
-        markdown_name = f"A股快讯-底部放量-连续收阳观察池-{export_day.strftime('%Y%m%d')}.md"
+        markdown_name = f"A股快讯-收阳放量-连续收阳观察池-{export_day.strftime('%Y%m%d')}.md"
     else:
         markdown_name = dated_markdown_name(export_day)
     return export_wechat_blocks(

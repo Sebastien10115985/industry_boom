@@ -11,7 +11,7 @@
 逐源校验缓存是否已到应有周期，只对陈旧数据调用既有更新函数；单个源失败不影响其它源。
 申万三级行业成份股每日固化一次，结果写入 catalog/ 并随本地提交分发。
 结果写入 data/daily_refresh_status.json，便于页面或人工核对。
-若配置 DINGTALK_WEBHOOKS 或 WECOM_WEBHOOKS，底部放量命中时向已配置的钉钉群和企业微信群各推送一条消息。
+若配置 DINGTALK_WEBHOOKS 或 WECOM_WEBHOOKS，收阳放量命中时向已配置的钉钉群和企业微信群各推送一条消息。
 """
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ CATALYST_SYMBOLS: tuple[dict[str, str], ...] = (
     {"code": "600531", "name": "豫光金铅", "source_symbol": "sh600531", "kind": "stock"},
 )
 
-# 与观察库页面默认值保持一致，底部放量扫描使用全部 in_watchlist 标的
+# 与观察库页面默认值保持一致，收阳放量扫描使用全部 in_watchlist 标的
 WATCHLIST_TOP_N = 20
 WATCHLIST_MIN_COVERAGE = 0.60
 
@@ -119,7 +119,7 @@ DINGTALK_KEYWORD_ENV = "DINGTALK_KEYWORD"
 DINGTALK_MAX_ITEMS_ENV = "DINGTALK_MAX_ITEMS"
 WECOM_ENABLED_ENV = "WECOM_ENABLED"
 WECOM_WEBHOOKS_ENV = "WECOM_WEBHOOKS"
-DEFAULT_DINGTALK_KEYWORD = "底部放量标的"
+DEFAULT_DINGTALK_KEYWORD = "收阳放量标的"
 DEFAULT_NOTIFY_MAX_ITEMS = 20
 WEBHOOK_KIND_LABELS = {
     "dingtalk": "钉钉群机器人",
@@ -261,7 +261,7 @@ def _build_bottom_volume_source() -> pd.DataFrame:
     if raw_data.empty:
         raw_data = load_all_industry_financials()
     if raw_data.empty:
-        raise ValueError("本地没有正式定期报告数据，无法构造底部放量候选池")
+        raise ValueError("本地没有正式定期报告数据，无法构造收阳放量候选池")
     normalized = normalize_input(raw_data)
     valid_dates = normalized["announcement_date"].dropna()
     if valid_dates.empty:
@@ -568,7 +568,7 @@ def build_bottom_volume_message(
     lines = [
         f"### {title}｜{as_of.isoformat()}",
         "",
-        f"底部放量标的：命中 {len(pool)} 只（扫描 {scanned} 只）。",
+        f"收阳放量标的：命中 {len(pool)} 只（扫描 {scanned} 只）。",
         "",
     ]
     for _, row in pool.head(max_items).iterrows():
@@ -662,7 +662,7 @@ def notify_bottom_volume(pool: pd.DataFrame, as_of: date, scanned: int) -> bool:
             payload: dict[str, Any] = {
                 "msgtype": "markdown",
                 "markdown": {
-                    "title": f"底部放量标的｜{as_of.isoformat()}",
+                    "title": f"收阳放量标的｜{as_of.isoformat()}",
                     "text": build_bottom_volume_message(
                         pool,
                         as_of,
@@ -687,7 +687,7 @@ def notify_bottom_volume(pool: pd.DataFrame, as_of: date, scanned: int) -> bool:
             }
         else:
             payload = {
-                "title": f"底部放量标的｜{as_of.isoformat()}",
+                "title": f"收阳放量标的｜{as_of.isoformat()}",
                 "desp": build_bottom_volume_message(
                     pool,
                     as_of,
@@ -709,7 +709,7 @@ def refresh_bottom_volume(today: date) -> None:
         source = _build_bottom_volume_source()
     source = exclude_st_stocks(source, "company_name")
     if source.empty:
-        raise ValueError("底部放量候选池为空，跳过扫描")
+        raise ValueError("收阳放量候选池为空，跳过扫描")
     warnings: list[str] = []
     pool, failed = screen_bottom_volume(
         source,
@@ -728,7 +728,7 @@ def refresh_bottom_volume(today: date) -> None:
 
 
 def _bullish_candle_source() -> pd.DataFrame:
-    """收阳观察与底部放量共用观察库候选池；优先复用已有缓存避免重建排名。"""
+    """收阳观察与收阳放量共用观察库候选池；优先复用已有缓存避免重建排名。"""
     for cached in (load_bullish_candle_cache(), load_bottom_volume_cache()):
         if cached is not None and not cached["universe"].empty:
             return exclude_st_stocks(cached["universe"], "company_name")
@@ -736,7 +736,7 @@ def _bullish_candle_source() -> pd.DataFrame:
 
 
 def refresh_bullish_candles(today: date) -> None:
-    """盘后扫描收阳观察标的；结果写入缓存，由底部放量那条消息合并推送。"""
+    """盘后扫描收阳观察标的；结果写入缓存，由收阳放量那条消息合并推送。"""
     source = _bullish_candle_source()
     if source.empty:
         raise ValueError("收阳观察候选池为空，跳过扫描")
@@ -847,7 +847,7 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
     def bottom_volume_check() -> tuple[bool, str]:
         cached = load_bottom_volume_cache()
         if cached is None:
-            return True, "本地无底部放量扫描缓存"
+            return True, "本地无收阳放量扫描缓存"
         return observation_pool_cache_status(cached.get("as_of"))
 
     def bullish_candle_check() -> tuple[bool, str]:
@@ -914,7 +914,7 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
             "update": lambda: refresh_bullish_candles(today),
         },
         {
-            "name": "底部放量观察扫描",
+            "name": "收阳放量观察扫描",
             "check": bottom_volume_check,
             "update": lambda: refresh_bottom_volume(today),
         },

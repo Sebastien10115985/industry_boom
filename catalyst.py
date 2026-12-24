@@ -52,7 +52,7 @@ DEFAULT_KEYWORDS: dict[str, list[str]] = {
 
 DAILY_COLUMNS = ["date", "open", "high", "low", "close", "volume", "hold", "settle"]
 
-# 观察库「底部放量观察」口径：
+# 观察库「收阳放量观察」口径：
 # - 近 40 个交易日（约两个月）未创 250 日新低；
 # - 近 15 个交易日收阳线占比 > 55%；
 # - 近 10 个交易日收阳日均成交额 > 收阴日均成交额 15% 以上；
@@ -77,12 +77,9 @@ BOTTOM_VOLUME_RESULT_COLUMNS = (
     "三级行业",
     "模型",
     "综合得分",
-    "最新价",
-    "筑底交易日",
     "近15日收阳占比",
     "近10日阳阴成交额比",
     "近3日较前3日放量",
-    "近3日日均成交额(亿元)",
     "数据日期",
 )
 # 「收阳观察」口径：近 15 个交易日中收阳线（收盘价 > 开盘价）占比大于 70%。
@@ -99,7 +96,7 @@ BULLISH_CANDLE_RESULT_COLUMNS = (
     "数据日期",
 )
 
-# 底部放量观察不纳入风险警示标的：不扫描、不展示、不写入/推送消息。
+# 收阳放量观察不纳入风险警示标的：不扫描、不展示、不写入/推送消息。
 ST_NAME_PREFIXES = ("ST", "*ST", "S*ST", "SST")
 
 # 观察库「次新观察池」口径：申万三级成份股、上市两年内、近 20 个交易日日均成交额 > 10 亿元。
@@ -488,12 +485,9 @@ def bottom_volume_signal(
     last_date = frame.index[-1]
     date_text = last_date.date().isoformat() if hasattr(last_date, "date") else str(last_date)[:10]
     return {
-        "最新价": float(close.iloc[-1]),
-        "筑底交易日": bottom_days,
         "近15日收阳占比": up_ratio,
         "近10日阳阴成交额比": up_vs_down,
         "近3日较前3日放量": recent3_mean / prev3_mean,
-        "近3日日均成交额(亿元)": recent3_mean / 1e8,
         "数据日期": date_text,
     }
 
@@ -635,7 +629,7 @@ def screen_bottom_volume(
     up_edge: float = BOTTOM_AMOUNT_UP_EDGE,
     compare_days: int = BOTTOM_VOLUME_COMPARE_DAYS,
 ) -> tuple[pd.DataFrame, list[str]]:
-    """遍历观察库，返回底部放量标的池与逐只失败原因。"""
+    """遍历观察库，返回收阳放量标的池与逐只失败原因。"""
     criteria = {
         "price_window": price_window,
         "bottoming_days": bottoming_days,
@@ -1071,7 +1065,7 @@ def save_bottom_volume_cache(
     universe: pd.DataFrame | None = None,
     path: str | Path | None = None,
 ) -> Path:
-    """写入底部放量扫描缓存。"""
+    """写入收阳放量扫描缓存。"""
     return _save_pool_cache(
         Path(path) if path is not None else DEFAULT_BOTTOM_VOLUME_CACHE_PATH,
         pool,
@@ -1085,7 +1079,7 @@ def save_bottom_volume_cache(
 
 
 def load_bottom_volume_cache(path: str | Path | None = None) -> dict[str, Any] | None:
-    """读取底部放量扫描缓存。"""
+    """读取收阳放量扫描缓存。"""
     return _load_pool_cache(
         Path(path) if path is not None else DEFAULT_BOTTOM_VOLUME_CACHE_PATH,
         BOTTOM_VOLUME_RESULT_COLUMNS,
@@ -1130,7 +1124,7 @@ def pool_cache_stamp(cache: dict[str, Any]) -> str:
 
 
 def bottom_volume_cache_stamp(cache: dict[str, Any]) -> str:
-    """底部放量缓存版本标识（兼容旧调用）。"""
+    """收阳放量缓存版本标识（兼容旧调用）。"""
     return pool_cache_stamp(cache)
 
 
