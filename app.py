@@ -601,7 +601,7 @@ PUBLIC_URL_TEXT = (
     "本项目数据来源于自研小程序。小程序已经总署在云服务平台， 可以直接公网访问。"
     "https://industryboom-and-liquidityanalysis-of-china.streamlit.app/  国外的访问有点慢。\n"
     "https://sebastienkwg-industryboom-and-liquidityanalysis-of.ms.show 国内的。\n"
-    "更多信息请访问官网：https://oversea.yunchengsoft.cn/"
+    "官网：https://oversea.yunchengsoft.cn/ 点击末尾 阅读原文，访问官网，获取更多信息。"
 )
 
 RISK_BANNER_HTML = (
