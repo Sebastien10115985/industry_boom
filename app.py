@@ -288,20 +288,18 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# 主 tab 页头高亮配色（红橙黄绿青蓝紫等 11 色区分），与 st.tabs 的 11 个主菜单一一对应。
-# 手机端默认横向滚动容易把后续 tab 藏起来，这里改为换行显示并给每个页头上底色，便于发现与区分。
+# 主 tab 页头高亮配色（红橙黄绿青蓝紫等 8 色区分），与 st.tabs 的 8 个主菜单一一对应。
+# 手机端默认横向滚动容易把后续 tab 藏起来，这里改为换行显示并给每个页头上鲜亮底色，便于发现与区分。
+# 每项为 (常态底色, 选中底色, 文字色, 边框色)；黄色底配深字，其余亮底配白字以保证对比度。
 MAIN_TAB_PALETTE = (
-    ("#fee2e2", "#fecaca", "#991b1b", "#dc2626"),  # 风险预警 红
-    ("#ffedd5", "#fed7aa", "#9a3412", "#ea580c"),  # 观察库 橙
-    ("#fef9c3", "#fde047", "#854d0e", "#ca8a04"),  # 行业景气度 黄
-    ("#dcfce7", "#bbf7d0", "#166534", "#16a34a"),  # 行业详情 绿
-    ("#cffafe", "#a5f3fc", "#155e75", "#06b6d4"),  # 海关数据 青
-    ("#dbeafe", "#bfdbfe", "#1e40af", "#2563eb"),  # 国税数据 蓝
-    ("#ede9fe", "#ddd6fe", "#5b21b6", "#7c3aed"),  # 流动性分析 紫
-    ("#fce7f3", "#fbcfe8", "#9d174d", "#db2777"),  # 消息催化 粉
-    ("#e0e7ff", "#c7d2fe", "#3730a3", "#4f46e5"),  # 数据质量 靛
-    ("#ccfbf1", "#99f6e4", "#115e59", "#0d9488"),  # 公告证据 青绿
-    ("#e2e8f0", "#cbd5e1", "#334155", "#475569"),  # 算法说明 灰蓝
+    ("#ef4444", "#dc2626", "#ffffff", "#b91c1c"),  # 风险预警 红
+    ("#f97316", "#ea580c", "#ffffff", "#c2410c"),  # 观察库 橙
+    ("#facc15", "#eab308", "#713f12", "#a16207"),  # 行业景气度 黄
+    ("#22c55e", "#16a34a", "#ffffff", "#15803d"),  # 行业详情 绿
+    ("#06b6d4", "#0891b2", "#ffffff", "#0e7490"),  # 海关数据 青
+    ("#3b82f6", "#2563eb", "#ffffff", "#1d4ed8"),  # 国税数据 蓝
+    ("#a855f7", "#9333ea", "#ffffff", "#7e22ce"),  # 流动性分析 紫
+    ("#6366f1", "#4f46e5", "#ffffff", "#4338ca"),  # 消息催化 靛
 )
 _MAIN_TABS_SCOPE = (
     'div[data-testid="stMainBlockContainer"] > div[data-testid="stVerticalBlock"] '
@@ -1572,7 +1570,7 @@ def render_industry_group(
         if not low_confidence.empty:
             st.caption(
                 f"{len(low_confidence)} 条记录提取置信度较低，"
-                "应打开原公告人工复核后再使用（见「公告证据」页签）。"
+                "应打开原公告人工复核后再使用。"
             )
         covered_ids = set(group["company_id"].astype(str))
         # 二级聚合行业（如工业金属）的成分 = 组内全部三级行业成分之和
@@ -1840,9 +1838,6 @@ def render_stat_industry_block(
     tax_tab,
     liquidity_tab,
     catalyst_tab,
-    quality_tab,
-    evidence_tab,
-    method_tab,
 ) = st.tabs(
     [
         "风险预警",
@@ -1853,9 +1848,6 @@ def render_stat_industry_block(
         "国税数据",
         "流动性分析",
         "消息催化",
-        "数据质量",
-        "公告证据",
-        "算法说明",
     ]
 )
 
@@ -5562,100 +5554,6 @@ with detail_tab:
                     key_prefix=f"sector_{sector_title}",
                     panel_key=f"sector_panel_{tab_index}",
                 )
-
-
-with quality_tab:
-    ineligible = ranking[~ranking["eligible"]]
-    st.write(f"因数据完整度低于 {minimum_coverage:.0%} 而未参与排名：{len(ineligible)} 家。")
-    if not ineligible.empty:
-        st.dataframe(display_frame(ineligible), width="stretch", hide_index=True)
-    st.caption("缺失指标按 50 分中性值计入，并乘以完整度惩罚；达到最低完整度后才有行业名次。")
-
-with evidence_tab:
-    evidence_columns = [
-        column
-        for column in [
-            "company_id",
-            "company_name",
-            "report_period",
-            "announcement_date",
-            "source_title",
-            "source_url",
-            "extraction_confidence",
-            "needs_review",
-        ]
-        if column in ranking.columns
-    ]
-    evidence_columns = _demo_visible_columns(evidence_columns)
-    if "source_url" not in evidence_columns:
-        if display_mode == "normal":
-            st.info("演示或上传数据未包含公告来源；在线公告缓存会显示可追溯链接。")
-        else:
-            st.caption("演示模式下公告原文链接已隐藏，防止证券代码出现在录屏中。")
-    else:
-        evidence = ranking[evidence_columns].copy()
-        if "extraction_confidence" in evidence:
-            evidence["extraction_confidence"] = (evidence["extraction_confidence"] * 100).round(1)
-        st.dataframe(evidence, width="stretch", hide_index=True)
-        needs_review = ranking.get("needs_review", pd.Series(False, index=ranking.index))
-        review_count = int(needs_review.astype("boolean").fillna(False).sum())
-        if review_count:
-            st.warning(f"有 {review_count} 条记录提取置信度较低，应打开原公告人工复核后再使用。")
-
-    if not all_industry_financials.empty:
-        st.subheader("三级行业财报公告原文")
-        industry_evidence = all_industry_financials.sort_values(
-            ["industry_l3_name", "company_id", "report_period"]
-        )[
-            _demo_visible_columns(
-                [
-                    column
-                    for column in [
-                        "industry_l3_name",
-                        "company_id",
-                        "company_name",
-                        "report_period",
-                        "announcement_date",
-                        "source_title",
-                        "source_url",
-                        "extraction_confidence",
-                        "needs_review",
-                    ]
-                    if column in all_industry_financials.columns
-                ]
-            )
-        ].copy()
-        if "extraction_confidence" in industry_evidence:
-            industry_evidence["extraction_confidence"] = (
-                industry_evidence["extraction_confidence"] * 100
-            ).round(1)
-        st.dataframe(
-            industry_evidence,
-            width="stretch",
-            hide_index=True,
-        )
-        st.caption("公告原文均来自巨潮资讯正式披露，链接可直接点开核对。")
-
-with method_tab:
-    st.markdown(
-        """
-**通用模型**：营收增长 12.5%、修正利润增长 12.5%、毛利率 25%、市值 10%、营收 20%、净利润 20%。
-
-每项指标只与同一三级行业、同一模型的公司比较，转换成 0—100 的横截面百分位分。综合分为：
-
-`原始分 = Σ(指标权重 × 指标百分位分)`
-
-`最终分 = 原始分 × (0.8 + 0.2 × 数据完整度)`
-
-利润上年同期为正时使用普通同比；上年同期不为正时使用对称增长率，避免亏损转盈利时出现无穷大。固定万得目录会按行业特征选择通用、成长、质量、周期、规模、银行、证券或保险模型。银行、证券和保险不使用毛利率，改用各自的盈利、风险、资本充足和估值指标。
-
-在线数据来自巨潮资讯正式定期报告。为保证横向可比性，排名使用同一报告期，而不是把不同公司的年报、半年报和季报混在一起；截止日之后披露或修订的数据不会进入历史排名。
-
-「行业详情」页签按三级行业分组：取该行业全部成份公司，拉取近一年正式定期报告，
-从合并利润表抽取营收、净利润、增长率与毛利率，总市值由公开行情接口补齐（公告原文不提供市值），
-再在每个三级行业内部各自按最新共同报告期转成百分位分。
-"""
-    )
 
 
 def _commodity_score_items() -> list[dict[str, str]]:
