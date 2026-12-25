@@ -1,13 +1,9 @@
 name: Daily Refresh Trigger
 
 on:
-  schedule:
-    # GitHub schedule 无准时保证，高负载时可能延迟数小时甚至丢弃排队作业，
-    # 因此改为按北京时间每小时第 17 分钟给一次机会（避开整点高负载），
-    # 由 gate job 只在目标小时放行；单次延迟最多影响一个小时。
-    # 目标小时可用仓库变量 REFRESH_HOUR_BEIJING 调整，默认北京时间 16 点。
-    - cron: '17 * * * *'
-      timezone: "Asia/Shanghai"
+  # 定时刷新已改为云端常驻实例内嵌调度（daily_refresh.start_background_scheduler），
+  # 不再依赖 GitHub schedule：高频 cron 会被平台限流、静默丢弃，且 schedule 无准时保证。
+  # 这里仅保留 workflow_dispatch 作为手动「按门铃」备用入口。
   workflow_dispatch:
     inputs:
       force:

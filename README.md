@@ -83,6 +83,21 @@ python tools/import_customs_html_dir.py --url "海关附件直链或Office viewe
 
 页面操作：管理员登录后，侧栏点击「输出公众号内容」，按当天日期生成 Markdown、PNG 与自包含 HTML。
 
+## 云端定时刷新
+
+常驻部署实例（如 ModelScope）上，应用启动时会起一个内嵌后台线程，按北京时间在交易与盘后时段（默认每小时第 17 分）自动执行 `daily_refresh.main()`，逐源校验并只刷新过期数据，周末自动跳过。不再依赖 GitHub Actions 定时门铃（高频 cron 会被平台限流丢弃）。Streamlit Cloud 无人访问会休眠，休眠时定时线程暂停，因此定时刷新以常驻部署为主。只刷新容器内缓存，不回写 git；容器重置后以部署仓库为准。
+
+可用环境变量调整：
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `ENABLE_INTERNAL_SCHEDULER` | `1` | 设为 `0` 关闭内嵌定时（本地/测试建议关闭） |
+| `REFRESH_SCHEDULE_HOURS` | `9-17` | 触发小时窗口，支持 `9-17` 区间或 `9,10,16` 列表；全天用 `0-23` |
+| `REFRESH_SCHEDULE_MINUTE` | `17` | 每小时第几分钟触发（错峰，避开整点高负载） |
+| `SCHEDULER_RUN_ON_START` | `0` | 设为 `1` 时启动后立即先补一轮（云端冷启动建议开启，本地/测试勿开） |
+
+GitHub 的 `daily-refresh` 工作流已停用 schedule，仅保留 `workflow_dispatch` 作为手动触发备用。
+
 ## 链接入口
 
 - 在线看板（ModelScope）：https://sebastienkwg-industryboom-and-liquidityanalysis-of.ms.show

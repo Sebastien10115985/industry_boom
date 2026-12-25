@@ -545,6 +545,12 @@ def _consume_daily_refresh_request() -> bool:
 
 _consume_daily_refresh_request()
 
+# 常驻部署实例（ModelScope 等）上启动内嵌定时刷新线程，不再依赖 GitHub 定时门铃。
+# 默认启用，设 ENABLE_INTERNAL_SCHEDULER=0 可关闭（本地/测试建议关闭）。
+from daily_refresh import start_background_scheduler as _start_background_refresh  # noqa: E402
+
+_start_background_refresh()
+
 
 def _latest_data_date() -> str:
     """本地数据缓存的最新更新日期（流动性/景气/财报缓存文件中最新的修改日期）。"""
