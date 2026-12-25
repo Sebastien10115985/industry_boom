@@ -1127,6 +1127,7 @@ class NotificationTests(unittest.TestCase):
                 {
                     "证券代码": "600001.SH",
                     "公司名称": "甲",
+                    "三级行业": "数字芯片设计",
                     "综合得分": 88.0,
                     "近15日收阳占比": 0.6,
                     "近10日阳阴成交额比": 1.45,
@@ -1135,6 +1136,7 @@ class NotificationTests(unittest.TestCase):
                 {
                     "证券代码": "600002.SZ",
                     "公司名称": "乙",
+                    "三级行业": "白酒",
                     "综合得分": 76.5,
                     "近15日收阳占比": 0.6,
                     "近10日阳阴成交额比": 1.25,
@@ -1162,7 +1164,8 @@ class NotificationTests(unittest.TestCase):
         )
         self.assertIn("收阳放量标的｜2026-12-11", text)
         self.assertIn("命中 2 只（扫描 3 只）", text)
-        self.assertIn("600001.SH 甲", text)
+        self.assertIn("甲｜数字芯片设计", text)
+        self.assertNotIn("600001.SH", text)
         self.assertIn("综合得分 88.00", text)
         self.assertIn("近15日收阳 60.0%", text)
         self.assertIn("阳阴成交额比 1.45", text)
@@ -1304,9 +1307,10 @@ class NotificationTests(unittest.TestCase):
         ) as post:
             self.assertTrue(daily_refresh.notify_bottom_volume(pool, date(2026, 12, 11), 3))
             text = post.call_args[1]["json"]["markdown"]["text"]
-            self.assertIn("600002.SH", text)
+            self.assertIn("甲", text)
             self.assertNotIn("ST龙元", text)
             self.assertNotIn("600001.SH", text)
+            self.assertNotIn("600002.SH", text)
             self.assertIn("命中 1 只", text)
             post.reset_mock()
             self.assertFalse(
@@ -1325,7 +1329,8 @@ class NotificationTests(unittest.TestCase):
         )
         text = build_bottom_volume_message(pool, date(2026, 12, 11), scanned=3)
         self.assertIn("命中 1 只", text)
-        self.assertIn("600002.SH", text)
+        self.assertIn("甲", text)
+        self.assertNotIn("600002.SH", text)
         self.assertNotIn("*ST建艺", text)
 
     def test_refresh_bottom_volume_excludes_st_universe(self) -> None:
@@ -1357,8 +1362,8 @@ class NotificationTests(unittest.TestCase):
             "as_of": "2026-12-11",
             "pool": pd.DataFrame(
                 [
-                    {"证券代码": "000408.SZ", "公司名称": "藏格矿业", "收阳线天数": 13},
-                    {"证券代码": "600001.SH", "公司名称": "ST龙元", "收阳线天数": 15},
+                    {"证券代码": "000408.SZ", "公司名称": "藏格矿业", "三级行业": "钾肥", "收阳线天数": 13},
+                    {"证券代码": "600001.SH", "公司名称": "ST龙元", "三级行业": "基础建设", "收阳线天数": 15},
                 ]
             ),
         }
@@ -1377,7 +1382,8 @@ class NotificationTests(unittest.TestCase):
 
         text = build_bullish_candle_section(self.bullish_cache(), max_items=2)
         self.assertIn("收阳观察（2026-12-11）：命中 1 只", text)
-        self.assertIn("000408.SZ 藏格矿业｜收阳线 13/15", text)
+        self.assertIn("藏格矿业｜钾肥｜收阳线 13/15", text)
+        self.assertNotIn("000408.SZ", text)
         self.assertNotIn("ST龙元", text)
 
     def test_build_bottom_volume_message_merges_bullish_section(self) -> None:
@@ -1391,7 +1397,7 @@ class NotificationTests(unittest.TestCase):
             )
         self.assertTrue(text.startswith("### 收阳放量标的｜2026-12-11"))
         self.assertIn("收阳观察（2026-12-11）：命中 1 只", text)
-        self.assertIn("000408.SZ 藏格矿业", text)
+        self.assertIn("藏格矿业｜钾肥", text)
         self.assertIn("收阳线 13/15", text)
         self.assertNotIn("ST龙元", text)
         self.assertIn("仅展示前 1 只", text)
@@ -1420,7 +1426,7 @@ class NotificationTests(unittest.TestCase):
         self.assertIn("收阳放量标的", payload["title"])
         self.assertIn("收阳放量标的：命中 0 只", payload["text"])
         self.assertIn("收阳观察", payload["text"])
-        self.assertIn("000408.SZ 藏格矿业", payload["text"])
+        self.assertIn("藏格矿业｜钾肥", payload["text"])
 
     def test_notify_bottom_volume_skips_when_both_pools_empty(self) -> None:
         import daily_refresh
@@ -1624,7 +1630,8 @@ class NotificationTests(unittest.TestCase):
         self.assertIn("data", kwargs)
         self.assertNotIn("json", kwargs)
         self.assertIn("收阳放量标的", kwargs["data"]["title"])
-        self.assertIn("600001.SH", kwargs["data"]["desp"])
+        self.assertIn("甲｜数字芯片设计", kwargs["data"]["desp"])
+        self.assertNotIn("600001.SH", kwargs["data"]["desp"])
 
 
 class DailyRefreshTriggerTests(unittest.TestCase):

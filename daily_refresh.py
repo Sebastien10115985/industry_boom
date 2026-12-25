@@ -546,11 +546,12 @@ def build_bullish_candle_section(
         return f"\n\n{header}：本次无符合条件标的。"
     lines = ["", f"{header}：命中 {len(pool)} 只。"]
     for _, row in pool.head(max_items).iterrows():
-        code = str(row.get("证券代码", "") or "").strip()
         name = str(row.get("公司名称", "") or "").strip()
+        industry = str(row.get("三级行业", "") or "").strip()
+        label = f"{name}｜{industry}" if industry else name
         days = row.get("收阳线天数")
         detail = f"｜收阳线 {int(days)}/15" if pd.notna(days) else ""
-        lines.append(f"- {code} {name}{detail}")
+        lines.append(f"- {label}{detail}")
     if len(pool) > max_items:
         lines.append(f"（仅展示前 {max_items} 只）")
     return "\n".join(lines)
@@ -574,8 +575,9 @@ def build_bottom_volume_message(
         "",
     ]
     for _, row in pool.head(max_items).iterrows():
-        code = str(row.get("证券代码", "") or "").strip()
         name = str(row.get("公司名称", "") or "").strip()
+        industry = str(row.get("三级行业", "") or "").strip()
+        label = f"{name}｜{industry}" if industry else name
         parts: list[str] = []
         score = row.get("综合得分")
         if pd.notna(score):
@@ -590,7 +592,7 @@ def build_bottom_volume_message(
         if pd.notna(volume_gain):
             parts.append(f"近3日放量 {float(volume_gain):.2f}")
         detail = "｜".join(parts)
-        lines.append(f"- {code} {name}" + (f"｜{detail}" if detail else ""))
+        lines.append(f"- {label}" + (f"｜{detail}" if detail else ""))
     if len(pool) > max_items:
         lines.extend(
             [
