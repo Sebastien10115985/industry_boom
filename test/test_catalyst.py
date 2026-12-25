@@ -1748,7 +1748,7 @@ class SWConstituentsScheduleTests(unittest.TestCase):
 
 
 class InternalSchedulerTests(unittest.TestCase):
-    """云端内嵌定时调度：时间计算、开关与单例。"""
+    """云端内嵌定时调度：固定每天 17 点、测试防护与单例。"""
 
     def setUp(self):
         import daily_refresh
@@ -1759,65 +1759,47 @@ class InternalSchedulerTests(unittest.TestCase):
     def tearDown(self):
         self.daily_refresh._scheduler_started = False
 
-    def test_parse_schedule_hours(self):
-        dr = self.daily_refresh
-        self.assertEqual(dr._parse_schedule_hours("9-11"), [9, 10, 11])
-        self.assertEqual(dr._parse_schedule_hours("9,16"), [9, 16])
-        self.assertEqual(dr._parse_schedule_hours("0-23"), list(range(24)))
-        self.assertEqual(dr._parse_schedule_hours("abc"), list(range(9, 18)))
-        self.assertEqual(dr._parse_schedule_hours("99"), list(range(9, 18)))
-
-    def test_seconds_until_next_run_same_day(self):
+    def test_seconds_until_next_run_before_17(self):
         from datetime import datetime
 
         dr = self.daily_refresh
         now = datetime(2026, 12, 24, 9, 0, tzinfo=dr.BEIJING_TZ)
-        self.assertAlmostEqual(
-            dr._seconds_until_next_run(now, list(range(9, 18)), 17), 17 * 60
-        )
+        self.assertAlmostEqual(dr._seconds_until_next_run(now), 8 * 3600)
 
-    def test_seconds_until_next_run_rolls_to_next_hour_and_day(self):
+    def test_seconds_until_next_run_just_before_17(self):
         from datetime import datetime
 
         dr = self.daily_refresh
-        now = datetime(2026, 12, 24, 9, 20, tzinfo=dr.BEIJING_TZ)
-        self.assertAlmostEqual(
-            dr._seconds_until_next_run(now, list(range(9, 18)), 17), 57 * 60
-        )
+        now = datetime(2026, 12, 24, 16, 59, tzinfo=dr.BEIJING_TZ)
+        self.assertAlmostEqual(dr._seconds_until_next_run(now), 60)
+
+    def test_seconds_until_next_run_after_17_rolls_to_next_day(self):
+        from datetime import datetime
+
+        dr = self.daily_refresh
         now = datetime(2026, 12, 24, 17, 20, tzinfo=dr.BEIJING_TZ)
         expected = (
-            datetime(2026, 12, 25, 9, 17, tzinfo=dr.BEIJING_TZ) - now
+            datetime(2026, 12, 25, 17, 0, tzinfo=dr.BEIJING_TZ) - now
         ).total_seconds()
-        self.assertAlmostEqual(
-            dr._seconds_until_next_run(now, list(range(9, 18)), 17), expected
-        )
-
-    def test_scheduler_disabled_by_env(self):
-        dr = self.daily_refresh
-        with patch.object(dr, "_running_under_tests", return_value=False):
-            with patch.dict(os.environ, {dr.SCHEDULER_ENABLED_ENV: "0"}):
-                self.assertFalse(dr.start_background_scheduler())
-        self.assertFalse(dr._scheduler_started)
+        self.assertAlmostEqual(dr._seconds_until_next_run(now), expected)
 
     def test_scheduler_skipped_under_tests(self):
         dr = self.daily_refresh
         # 当前就在 unittest 中运行，_running_under_tests() 为 True，应直接跳过
         self.assertTrue(dr._running_under_tests())
-        with patch.dict(os.environ, {dr.SCHEDULER_ENABLED_ENV: "1"}):
-            self.assertFalse(dr.start_background_scheduler())
+        self.assertFalse(dr.start_background_scheduler())
         self.assertFalse(dr._scheduler_started)
 
     def test_scheduler_singleton_starts_single_thread(self):
         dr = self.daily_refresh
         with patch.object(dr, "_running_under_tests", return_value=False):
-            with patch.dict(os.environ, {dr.SCHEDULER_ENABLED_ENV: "1"}):
-                with patch.object(dr.threading, "Thread") as thread_cls:
-                    instance = thread_cls.return_value
-                    self.assertTrue(dr.start_background_scheduler())
-                    self.assertTrue(dr.start_background_scheduler())
-                    self.assertEqual(thread_cls.call_count, 1)
-                    instance.start.assert_called_once()
-                    self.assertTrue(dr._scheduler_started)
+            with patch.object(dr.threading, "Thread") as thread_cls:
+                instance = thread_cls.return_value
+                self.assertTrue(dr.start_background_scheduler())
+                self.assertTrue(dr.start_background_scheduler())
+                self.assertEqual(thread_cls.call_count, 1)
+                instance.start.assert_called_once()
+                self.assertTrue(dr._scheduler_started)
 
     def test_run_refresh_safely_invokes_main_once(self):
         dr = self.daily_refresh

@@ -954,16 +954,13 @@ def main(force: bool = False, force_sources: bool | None = None) -> int:
 
 # ---- 云端常驻实例的内嵌定时调度 ----
 # 部署在 ModelScope 等常驻容器时，无需 GitHub/本地机器「按门铃」：进程内起一个守护线程，
-# 按北京时间在指定小时窗口内每小时错峰触发一次 main()。refresh_stale_sources 幂等
-# （只刷新过期源），main() 周末自动跳过，因此每小时触发是安全的，不会重复抓取新鲜数据。
+# 每天北京时间 17:00 触发一次 main()。A 股 15:00 收盘，新浪等日线到 17 点基本已就绪。
+# refresh_stale_sources 幂等（只刷新过期源），main() 周末自动跳过，不会重复抓取新鲜数据。
 # 注意：Streamlit Cloud 无人访问会休眠，休眠时线程暂停、定时刷新不可靠，应以常驻部署为主。
 # 只刷新容器内缓存，不回写 git；容器重置后以部署仓库为准。
-SCHEDULER_ENABLED_ENV = "ENABLE_INTERNAL_SCHEDULER"
-SCHEDULER_HOURS_ENV = "REFRESH_SCHEDULE_HOURS"
-SCHEDULER_MINUTE_ENV = "REFRESH_SCHEDULE_MINUTE"
 SCHEDULER_RUN_ON_START_ENV = "SCHEDULER_RUN_ON_START"
-DEFAULT_SCHEDULE_HOURS = "9-17"  # 覆盖国内交易与盘后时段；要全天可设为 0-23
-DEFAULT_SCHEDULE_MINUTE = 17  # 错峰到每小时第 17 分，避开整点高负载
+SCHEDULE_HOUR = 17  # 每天北京时间 17 点触发
+SCHEDULE_MINUTE = 0
 
 _scheduler_lock = threading.Lock()
 _scheduler_started = False
@@ -982,39 +979,14 @@ def _running_under_tests() -> bool:
     return "pytest" in sys.modules or "unittest" in sys.modules
 
 
-def _parse_schedule_hours(raw: str) -> list[int]:
-    """解析小时窗口，支持 '9-17' 区间或 '9,10,16' 列表；非法输入回退默认 9-17。"""
-    hours: set[int] = set()
-    for part in str(raw).split(","):
-        part = part.strip()
-        if not part:
-            continue
-        try:
-            if "-" in part:
-                start_s, end_s = part.split("-", 1)
-                start, end = int(start_s), int(end_s)
-                if 0 <= start <= end <= 23:
-                    hours.update(range(start, end + 1))
-            elif 0 <= int(part) <= 23:
-                hours.add(int(part))
-        except ValueError:
-            continue
-    return sorted(hours) if hours else list(range(9, 18))
-
-
-def _seconds_until_next_run(now: datetime, hours: list[int], minute: int) -> float:
-    """距下一个触发点的秒数；候选取今天与明天窗口内每小时的第 minute 分。"""
-    candidates: list[datetime] = []
-    for day_offset in (0, 1):
-        day = (now + timedelta(days=day_offset)).date()
-        for hour in hours:
-            candidates.append(
-                datetime(day.year, day.month, day.day, hour, minute, tzinfo=now.tzinfo)
-            )
-    for candidate in sorted(candidates):
-        if candidate > now:
-            return max((candidate - now).total_seconds(), 1.0)
-    return 3600.0  # 一天内必有候选，此行为兜底
+def _seconds_until_next_run(now: datetime) -> float:
+    """距下一个每天 17:00（按 now 时区）的秒数；今天已过则取明天。"""
+    candidate = now.replace(
+        hour=SCHEDULE_HOUR, minute=SCHEDULE_MINUTE, second=0, microsecond=0
+    )
+    if candidate <= now:
+        candidate += timedelta(days=1)
+    return max((candidate - now).total_seconds(), 1.0)
 
 
 def _run_refresh_safely() -> None:
@@ -1029,12 +1001,12 @@ def _run_refresh_safely() -> None:
         _refresh_run_lock.release()
 
 
-def _scheduler_loop(hours: list[int], minute: int, run_on_start: bool) -> None:
+def _scheduler_loop(run_on_start: bool) -> None:
     if run_on_start:
         _run_refresh_safely()
     while True:
         try:
-            delay = _seconds_until_next_run(datetime.now(BEIJING_TZ), hours, minute)
+            delay = _seconds_until_next_run(datetime.now(BEIJING_TZ))
         except Exception:  # noqa: BLE001
             delay = 3600.0
         time.sleep(delay)
@@ -1044,29 +1016,20 @@ def _scheduler_loop(hours: list[int], minute: int, run_on_start: bool) -> None:
 def start_background_scheduler() -> bool:
     """在常驻部署实例上启动内嵌定时刷新线程（进程内单例，可安全重复调用）。
 
-    默认启用；设 ENABLE_INTERNAL_SCHEDULER=0 关闭（本地/测试建议关闭）。
-    小时窗口 REFRESH_SCHEDULE_HOURS 默认 9-17，错峰分钟 REFRESH_SCHEDULE_MINUTE 默认 17；
+    默认启动，每天北京时间 17:00 刷新一次；测试（unittest/pytest）下自动跳过。
     SCHEDULER_RUN_ON_START=1 时启动后立即先补一轮（云端冷启动建议开启，本地/测试勿开）。
     """
     global _scheduler_started
     if _running_under_tests():
         return False
-    if not _env_flag(SCHEDULER_ENABLED_ENV, True):
-        return False
     with _scheduler_lock:
         if _scheduler_started:
             return True
         _scheduler_started = True
-    hours = _parse_schedule_hours(os.getenv(SCHEDULER_HOURS_ENV, DEFAULT_SCHEDULE_HOURS))
-    try:
-        minute = int(os.getenv(SCHEDULER_MINUTE_ENV, str(DEFAULT_SCHEDULE_MINUTE)))
-        minute = min(max(minute, 0), 59)
-    except ValueError:
-        minute = DEFAULT_SCHEDULE_MINUTE
     run_on_start = _env_flag(SCHEDULER_RUN_ON_START_ENV, False)
     thread = threading.Thread(
         target=_scheduler_loop,
-        args=(hours, minute, run_on_start),
+        args=(run_on_start,),
         name="daily-refresh-scheduler",
         daemon=True,
     )
