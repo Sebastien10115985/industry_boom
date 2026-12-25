@@ -628,6 +628,11 @@ _HTML_H4_STYLE = (
     "color:#1f2937;"
 )
 _HTML_P_STYLE = "margin:10px 0;font-size:15px;word-break:break-word;"
+# 注释式小字（如「估算方法与当前阈值」）：字号更小、浅灰，弱化成脚注观感
+_HTML_NOTE_STYLE = (
+    "margin:8px 0;font-size:12px;line-height:1.6;color:#9ca3af;"
+    "word-break:break-word;overflow-wrap:anywhere;"
+)
 # 公众号粘贴会改写 <div> 并丢弃其内联样式；改用 section 容器 + span 文字高亮，
 # 即使容器样式被剥掉，黄底高亮仍能随文字保留。
 _HTML_DISCLAIMER_STYLE = (
@@ -818,7 +823,7 @@ def export_blocks(
 ) -> dict[str, Any]:
     """按块导出 Markdown、PNG、自包含 HTML 与可直接粘贴到 WordPress 的 HTML。
 
-    block.kind 支持：heading / text / disclaimer / image / raw_image / table。
+    block.kind 支持：heading / text / note / disclaimer / image / raw_image / table。
     heading 块可用 ``level`` 指定层级（2 为章节，3 为子章节，4 为图标题，默认 2）。
     image 块需提供 ``name`` 与 ``chart``，raw_image 块需提供 ``name`` 与本地 PNG ``path``，
     table 块需提供 ``frame``。
@@ -893,10 +898,11 @@ def export_blocks(
                     tag = f'<h2 style="{_HTML_H2_STYLE}">{html_escape(heading)}</h2>'
                     html_parts.append(tag)
                     wp_html_parts.append(tag)
-            elif kind == "text":
+            elif kind in ("text", "note"):
                 content = str(block.get("content", ""))
                 lines.append(content)
-                tag = f'<p style="{_HTML_P_STYLE}">{_html_text(content)}</p>'
+                style = _HTML_NOTE_STYLE if kind == "note" else _HTML_P_STYLE
+                tag = f'<p style="{style}">{_html_text(content)}</p>'
                 html_parts.append(tag)
                 wp_html_parts.append(tag)
             elif kind == "disclaimer":

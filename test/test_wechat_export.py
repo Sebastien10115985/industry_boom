@@ -757,6 +757,22 @@ class WechatExportTests(unittest.TestCase):
                 self.assertIn("免责声明内容</span>", output)
                 self.assertNotIn("<div", output)
 
+    def test_export_blocks_styles_note_as_small_grey_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = wechat_export.export_blocks(
+                [{"kind": "note", "content": "方法与阈值说明"}],
+                output_dir=directory,
+                markdown_name="note.md",
+            )
+            content = Path(result["markdown"]).read_text(encoding="utf-8")
+            html = Path(result["html"]).read_text(encoding="utf-8")
+            wp_html = Path(result["wordpress_html"]).read_text(encoding="utf-8")
+            self.assertIn("方法与阈值说明", content)
+            for output in (html, wp_html):
+                self.assertIn("font-size:12px", output)
+                self.assertIn("color:#9ca3af", output)
+                self.assertIn("方法与阈值说明</p>", output)
+
     def test_export_blocks_removes_stale_html_and_png(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory)

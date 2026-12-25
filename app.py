@@ -287,6 +287,56 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+# 主 tab 页头高亮配色（红橙黄绿青蓝紫等 11 色区分），与 st.tabs 的 11 个主菜单一一对应。
+# 手机端默认横向滚动容易把后续 tab 藏起来，这里改为换行显示并给每个页头上底色，便于发现与区分。
+MAIN_TAB_PALETTE = (
+    ("#fee2e2", "#fecaca", "#991b1b", "#dc2626"),  # 风险预警 红
+    ("#ffedd5", "#fed7aa", "#9a3412", "#ea580c"),  # 观察库 橙
+    ("#fef9c3", "#fde047", "#854d0e", "#ca8a04"),  # 行业景气度 黄
+    ("#dcfce7", "#bbf7d0", "#166534", "#16a34a"),  # 行业详情 绿
+    ("#cffafe", "#a5f3fc", "#155e75", "#06b6d4"),  # 海关数据 青
+    ("#dbeafe", "#bfdbfe", "#1e40af", "#2563eb"),  # 国税数据 蓝
+    ("#ede9fe", "#ddd6fe", "#5b21b6", "#7c3aed"),  # 流动性分析 紫
+    ("#fce7f3", "#fbcfe8", "#9d174d", "#db2777"),  # 消息催化 粉
+    ("#e0e7ff", "#c7d2fe", "#3730a3", "#4f46e5"),  # 数据质量 靛
+    ("#ccfbf1", "#99f6e4", "#115e59", "#0d9488"),  # 公告证据 青绿
+    ("#e2e8f0", "#cbd5e1", "#334155", "#475569"),  # 算法说明 灰蓝
+)
+_MAIN_TABS_SCOPE = (
+    'div[data-testid="stMainBlockContainer"] > div[data-testid="stVerticalBlock"] '
+    '> div[data-testid="stTabs"] > div > div > [role="tablist"]'
+)
+_MAIN_TAB_BUTTON = f'{_MAIN_TABS_SCOPE} > button[data-testid="stTab"]'
+
+
+def _build_main_tabs_css() -> str:
+    rules = [
+        f"{_MAIN_TABS_SCOPE} {{ gap: 6px !important; flex-wrap: wrap !important; "
+        "overflow: visible !important; padding-bottom: 6px !important; }",
+        (
+            f"{_MAIN_TAB_BUTTON} {{ border-radius: 8px 8px 0 0 !important; margin: 0 !important; "
+            "padding: 8px 14px !important; min-height: 40px !important; font-weight: 700 !important; "
+            "font-size: 0.95rem !important; border: 1px solid transparent !important; "
+            "border-bottom-width: 3px !important; white-space: nowrap; }"
+        ),
+        f"{_MAIN_TAB_BUTTON}::after {{ display: none !important; }}",
+    ]
+    for index, (bg, active_bg, text, border) in enumerate(MAIN_TAB_PALETTE, start=1):
+        selector = f"{_MAIN_TAB_BUTTON}:nth-child({index})"
+        rules.append(
+            f"{selector} {{ background-color: {bg} !important; color: {text} !important; "
+            f"border-bottom-color: {border} !important; }}"
+        )
+        rules.append(
+            f'{selector}[aria-selected="true"] {{ background-color: {active_bg} !important; '
+            f"color: {text} !important; border-color: {border} !important; "
+            "box-shadow: 0 2px 6px rgba(0,0,0,.15) !important; }"
+        )
+    return "<style>\n" + "\n".join(rules) + "\n</style>"
+
+
+st.markdown(_build_main_tabs_css(), unsafe_allow_html=True)
 WECHAT_QR_PATH = Path(__file__).resolve().parent / "data" / "开发者微信.png"
 
 # ---- 行业详情各 tab 的自定义评分权重 ----
@@ -820,7 +870,6 @@ AD_FIT_JS = """
 _title_col, _ad_col = st.columns([5, 1], vertical_alignment="center")
 with _title_col:
     st.title("宏观与行业景气动态观察看板")
-    st.caption("A 股牛熊估算｜行业景气度｜海关进出口｜财税数据｜市场流动性跟踪")
     st.markdown(RISK_BANNER_HTML, unsafe_allow_html=True)
 with _ad_col:
     if WECHAT_QR_PATH.exists():
@@ -5799,7 +5848,7 @@ def _export_wechat_content(version: str = "full") -> dict[str, Any]:
         bull_text = f"{float(score_bull):.0f}" if score_bull is not None else "校准阈值"
         blocks.append(
             {
-                "kind": "text",
+                "kind": "note",
                 "content": (
                     "方法与阈值：A股牛熊估算用上证50、沪深300、中证500、创业板指、科创50"
                     "五个宽基指数的日线。每个指数取三个因子：收盘价偏离60日均线的程度、"
