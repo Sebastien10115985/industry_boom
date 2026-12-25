@@ -289,7 +289,7 @@ st.markdown(
 )
 
 # 主 tab 页头高亮配色（红橙黄绿青蓝紫等 8 色区分），与 st.tabs 的 8 个主菜单一一对应。
-# 手机端默认横向滚动容易把后续 tab 藏起来，这里改为换行显示并给每个页头上鲜亮底色，便于发现与区分。
+# 页头保持单行显示、窄屏可左右滑动，并为每个页头上鲜亮底色便于区分。
 # 每项为 (常态底色, 选中底色, 文字色, 边框色)；黄色底配深字，其余亮底配白字以保证对比度。
 MAIN_TAB_PALETTE = (
     ("#ef4444", "#dc2626", "#ffffff", "#b91c1c"),  # 风险预警 红
@@ -310,8 +310,8 @@ _MAIN_TAB_BUTTON = f'{_MAIN_TABS_SCOPE} > button[data-testid="stTab"]'
 
 def _build_main_tabs_css() -> str:
     rules = [
-        f"{_MAIN_TABS_SCOPE} {{ gap: 6px !important; flex-wrap: wrap !important; "
-        "overflow: visible !important; padding-bottom: 6px !important; }",
+        f"{_MAIN_TABS_SCOPE} {{ gap: 6px !important; flex-wrap: nowrap !important; "
+        "overflow-x: auto !important; padding-bottom: 6px !important; }",
         (
             f"{_MAIN_TAB_BUTTON} {{ border-radius: 8px 8px 0 0 !important; margin: 0 !important; "
             "padding: 8px 14px !important; min-height: 40px !important; font-weight: 700 !important; "
