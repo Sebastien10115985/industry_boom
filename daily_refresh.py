@@ -967,6 +967,8 @@ SCHEDULE_MINUTE = 0
 _scheduler_lock = threading.Lock()
 _scheduler_started = False
 _refresh_run_lock = threading.Lock()
+_scheduler_thread: threading.Thread | None = None
+_scheduler_last_run = ""  # 上次触发的北京时间 ISO 字符串，空表示尚未触发
 
 
 def _env_flag(name: str, default: bool) -> bool:
@@ -993,14 +995,30 @@ def _seconds_until_next_run(now: datetime) -> float:
 
 def _run_refresh_safely() -> None:
     """串行执行一轮刷新；已有刷新在进行则跳过，异常只记录不中断调度线程。"""
+    global _scheduler_last_run
     if not _refresh_run_lock.acquire(blocking=False):
         return
+    _scheduler_last_run = datetime.now(BEIJING_TZ).isoformat(timespec="seconds")
     try:
         main()
     except Exception as exc:  # noqa: BLE001 - 守护线程不能让异常退出
         print(f"内嵌定时刷新失败：{exc}", flush=True)
     finally:
         _refresh_run_lock.release()
+
+
+def scheduler_status() -> dict[str, Any]:
+    """页面诊断用：当前北京时间、调度线程状态、上次/下次触发时间。"""
+    now = datetime.now(BEIJING_TZ)
+    return {
+        "beijing_now": now.isoformat(timespec="seconds"),
+        "schedule": f"每天 {SCHEDULE_HOUR:02d}:{SCHEDULE_MINUTE:02d}（北京时间）",
+        "started": _scheduler_started,
+        "thread_alive": bool(_scheduler_thread and _scheduler_thread.is_alive()),
+        "running_under_tests": _running_under_tests(),
+        "last_run": _scheduler_last_run or "（本进程内尚未触发）",
+        "next_run_in_seconds": int(_seconds_until_next_run(now)),
+    }
 
 
 def _scheduler_loop(run_on_start: bool) -> None:
@@ -1021,7 +1039,7 @@ def start_background_scheduler() -> bool:
     默认启动，每天北京时间 17:00 刷新一次；测试（unittest/pytest）下自动跳过。
     SCHEDULER_RUN_ON_START=1 时启动后立即先补一轮（云端冷启动建议开启，本地/测试勿开）。
     """
-    global _scheduler_started
+    global _scheduler_started, _scheduler_thread
     if _running_under_tests():
         return False
     with _scheduler_lock:
@@ -1035,6 +1053,7 @@ def start_background_scheduler() -> bool:
         name="daily-refresh-scheduler",
         daemon=True,
     )
+    _scheduler_thread = thread
     thread.start()
     return True
 

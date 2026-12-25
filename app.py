@@ -987,6 +987,26 @@ st.sidebar.caption(
     f" · 今日访问 {visit_stats['today_visits']} 次"
 )
 
+# 定时刷新诊断：直接在页面上显示云端北京时间与调度线程状态，便于排查云端是否按时触发。
+with st.sidebar.expander("定时刷新状态", expanded=False):
+    try:
+        from daily_refresh import scheduler_status as _scheduler_status
+
+        _sched = _scheduler_status()
+        st.caption(f"云端北京时间：{_sched['beijing_now']}")
+        st.caption(f"调度计划：{_sched['schedule']}")
+        if _sched["running_under_tests"]:
+            st.caption("调度线程：测试环境，未启动")
+        elif _sched["thread_alive"]:
+            st.caption("调度线程：运行中")
+        else:
+            st.caption("调度线程：未运行（未启动或实例已休眠）")
+        _next = int(_sched["next_run_in_seconds"])
+        st.caption(f"下次刷新倒计时：约 {_next // 3600} 小时 {(_next % 3600) // 60} 分")
+        st.caption(f"上次触发：{_sched['last_run']}")
+    except Exception as _sched_exc:  # noqa: BLE001 - 诊断信息不影响看板
+        st.caption(f"调度状态读取失败：{_sched_exc}")
+
 try:
     prepared = prepare_growth_metrics(normalized, as_of)
     snapshot = select_snapshot(prepared, as_of, pd.Timestamp(report_period))

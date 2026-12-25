@@ -1762,9 +1762,24 @@ class InternalSchedulerTests(unittest.TestCase):
 
         self.daily_refresh = daily_refresh
         daily_refresh._scheduler_started = False
+        daily_refresh._scheduler_thread = None
+        daily_refresh._scheduler_last_run = ""
 
     def tearDown(self):
         self.daily_refresh._scheduler_started = False
+        self.daily_refresh._scheduler_thread = None
+        self.daily_refresh._scheduler_last_run = ""
+
+    def test_scheduler_status_reports_state(self):
+        dr = self.daily_refresh
+        status = dr.scheduler_status()
+        self.assertTrue(status["running_under_tests"])
+        self.assertFalse(status["started"])
+        self.assertFalse(status["thread_alive"])
+        self.assertGreater(status["next_run_in_seconds"], 0)
+        self.assertIn("17:00", status["schedule"])
+        self.assertTrue(status["beijing_now"])
+        self.assertEqual(status["last_run"], "（本进程内尚未触发）")
 
     def test_seconds_until_next_run_before_17(self):
         from datetime import datetime
