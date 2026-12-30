@@ -6083,6 +6083,23 @@ def _export_wechat_content(version: str = "full") -> dict[str, Any]:
             "收阳放量观察标的池", pool_frame, max_rows=len(pool_frame), level=3
         )
 
+    # ---- 收阳观察：仅股票快讯版本保留（偏交易），全面数据版本偏宏观不含 ----
+    if version == "brief":
+        blocks.append({"kind": "heading", "title": "收阳观察", "level": 3})
+        blocks.append({"kind": "text", "content": BULLISH_CANDLE_NOTE})
+        bullish_cached = load_bullish_candle_cache()
+        if bullish_cached is not None:
+            bullish_pool, bullish_failed = bullish_cached["pool"], bullish_cached["failed"]
+        else:
+            bullish_pool, bullish_failed = _scan_bullish_candle_pool()
+        st.session_state["bullish_pool"] = bullish_pool
+        st.session_state["bullish_failures"] = bullish_failed
+        bullish_frame = format_bullish_candle_frame(bullish_pool)
+        if bullish_frame.empty:
+            blocks.append({"kind": "text", "content": "暂无收阳标的可观察。"})
+        else:
+            add_table("收阳观察标的池", bullish_frame, max_rows=len(bullish_frame), level=3)
+
     # ---- 公网地址 ----
     blocks.append({"kind": "heading", "title": "公网地址"})
     blocks.append({"kind": "text", "content": PUBLIC_URL_TEXT.replace("\n", "  \n")})
