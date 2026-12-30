@@ -74,7 +74,8 @@ class WechatExportTests(unittest.TestCase):
         self.assertNotIn("行业景气与详情", titles)
         self.assertNotIn("海关数据", titles)
         self.assertNotIn("国税数据", titles)
-        self.assertNotIn("A股换手率", titles)
+        self.assertIn("A股换手率", titles)
+        self.assertIn("A股总换手率历史", titles)
         self.assertIn("大宗商品价格", titles)
         self.assertIn("公网地址", titles)
 
@@ -131,6 +132,9 @@ class WechatExportTests(unittest.TestCase):
             '"收阳放量观察标的池"',
             '"title": "收阳观察"',
             '"收阳观察标的池"',
+            '"title": "A股换手率"',
+            '"A股总换手率历史"',
+            '"A股每日换手率"',
             '"title": "公网地址"',
         )
         positions = [export_block.index(fragment) for fragment in ordered_fragments]
@@ -138,13 +142,16 @@ class WechatExportTests(unittest.TestCase):
         self.assertIn(
             'blocks.append({"kind": "heading", "title": "观察库"})', export_block
         )
-        # 「收阳观察」两块仅股票快讯版本保留，全面数据版本偏宏观不含
-        bullish_section = export_block.split('if version == "brief":', 1)[1].split(
+        # 「收阳观察」两块与「A股换手率」仅股票快讯版本保留，全面数据版本偏宏观不含
+        brief_section = export_block.split('if version == "brief":', 1)[1].split(
             "# ---- 公网地址 ----", 1
         )[0]
-        self.assertIn('"title": "收阳观察"', bullish_section)
-        self.assertIn('"收阳观察标的池"', bullish_section)
-        self.assertNotIn("A股换手率", export_block)
+        self.assertIn('"title": "收阳观察"', brief_section)
+        self.assertIn('"收阳观察标的池"', brief_section)
+        self.assertIn('"title": "A股换手率"', brief_section)
+        self.assertIn('"A股总换手率历史"', brief_section)
+        self.assertIn('"A股每日换手率"', brief_section)
+        self.assertEqual(export_block.count('"title": "A股换手率"'), 1)
 
     def test_export_controls_live_in_form_to_avoid_full_rerun(self):
         app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(
