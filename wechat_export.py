@@ -306,6 +306,52 @@ def customs_cache_status(
     return False, f"{detail}，{current} 有效商品 {len(covered)}/{total}"
 
 
+def nbs_cache_status(
+    frame: pd.DataFrame | None,
+    *,
+    release_day: int = 15,
+    profit_release_day: int = 27,
+    today: date | None = None,
+) -> tuple[bool, str]:
+    """统计局景气缓存须同时覆盖最新月份与该月的利润增长率。
+
+    工业增加值约在次月 15 日发布，工业企业利润总额同比约在 27 日发布；
+    只有最新月份的利润也已入库，该月才算完整更新。利润发布日之前仅要求
+    月份到位，避免尚未发布时反复触发刷新。
+    """
+    from prosperity import PRIMARY_STAT_INDUSTRIES
+
+    current_day = today or date.today()
+    latest = frame["month"].max() if frame is not None and not frame.empty else None
+    stale, detail = monthly_cache_status(latest, release_day=release_day, today=current_day)
+    if stale:
+        return stale, detail
+    current = _latest_month_text(latest)
+    if current_day.day < profit_release_day:
+        return False, f"{detail}，利润月报待 {profit_release_day} 日左右发布"
+    rows = frame[frame["month"].map(_latest_month_text) == current]
+    required = set(PRIMARY_STAT_INDUSTRIES)
+    covered: set[str] = set()
+    for row in rows.to_dict("records"):
+        name = str(row.get("stat_industry", ""))
+        if name not in required:
+            continue
+        try:
+            valid = math.isfinite(float(row.get("profit_yoy")))
+        except (TypeError, ValueError):
+            valid = False
+        if valid:
+            covered.add(name)
+    total = len(required)
+    minimum = math.ceil(total * 0.8)
+    if len(covered) < minimum:
+        return (
+            True,
+            f"{detail}，但 {current} 仅 {len(covered)}/{total} 个主要行业有利润数据，月底利润月报待补更",
+        )
+    return False, f"{detail}，{current} 利润覆盖 {len(covered)}/{total} 个主要行业"
+
+
 def refresh_stale_sources(
     sources: list[dict[str, Any]], *, force: bool = False
 ) -> list[dict[str, str]]:

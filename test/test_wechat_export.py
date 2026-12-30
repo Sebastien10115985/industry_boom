@@ -129,8 +129,6 @@ class WechatExportTests(unittest.TestCase):
             '"title": "观察库"',
             '"title": "收阳放量观察"',
             '"收阳放量观察标的池"',
-            '"title": "收阳观察"',
-            '"收阳观察标的池"',
             '"title": "公网地址"',
         )
         positions = [export_block.index(fragment) for fragment in ordered_fragments]
@@ -867,6 +865,38 @@ class WechatExportTests(unittest.TestCase):
         stale, detail = wechat_export.customs_cache_status(frame, today=date(2026, 12, 20))
         self.assertTrue(stale)
         self.assertIn("20/21", detail)
+
+    def test_nbs_cache_status_requires_profit_in_latest_month(self):
+        from prosperity import PRIMARY_STAT_INDUSTRIES
+
+        names = list(PRIMARY_STAT_INDUSTRIES)
+        frame = pd.DataFrame(
+            {
+                "month": ["2026-11"] * len(names),
+                "stat_industry": names,
+                "industry_value_added_yoy": [5.0] * len(names),
+                "profit_yoy": [float("nan")] * len(names),
+            }
+        )
+        # 利润发布日前只要求月份到位
+        stale, detail = wechat_export.nbs_cache_status(frame, today=date(2026, 12, 20))
+        self.assertFalse(stale)
+        self.assertIn("待 27 日", detail)
+
+        # 利润发布日后，仅有增加值不算完整更新
+        stale, detail = wechat_export.nbs_cache_status(frame, today=date(2026, 12, 28))
+        self.assertTrue(stale)
+        self.assertIn("月底利润月报待补更", detail)
+
+        # 利润补齐（允许个别行业不可比）后视为完整
+        frame.loc[: len(names) - 2, "profit_yoy"] = 3.0
+        stale, detail = wechat_export.nbs_cache_status(frame, today=date(2026, 12, 28))
+        self.assertFalse(stale)
+        self.assertIn(f"{len(names) - 1}/{len(names)}", detail)
+
+        # 月份本身落后时仍判陈旧
+        stale, _ = wechat_export.nbs_cache_status(frame, today=date(2027, 1, 28))
+        self.assertTrue(stale)
 
     def test_refresh_stale_sources_updates_only_stale_and_continues_on_failure(self):
         day = date(2026, 12, 7)

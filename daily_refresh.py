@@ -73,6 +73,7 @@ from wechat_export import (  # noqa: E402
     customs_cache_status,
     daily_cache_status,
     monthly_cache_status,
+    nbs_cache_status,
     refresh_stale_sources,
 )
 
@@ -808,9 +809,7 @@ def _build_sources(today: date, config: Any) -> list[dict[str, Any]]:
         return daily_cache_status(latest, today=today)
 
     def nbs_check() -> tuple[bool, str]:
-        frame = load_history()
-        latest = frame["month"].max() if not frame.empty else None
-        return monthly_cache_status(latest, release_day=15, today=today)
+        return nbs_cache_status(load_history(), release_day=15, today=today)
 
     def customs_check() -> tuple[bool, str]:
         return customs_cache_status(load_customs(), release_day=18, today=today)

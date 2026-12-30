@@ -224,6 +224,7 @@ from wechat_export import (
     IF_EXPORT_NOTE,
     LIQUIDITY_COMPONENT_NOTES,
     monthly_cache_status,
+    nbs_cache_status,
     prepare_chart,
     prosperity_export_frame,
     refresh_stale_sources,
@@ -5609,9 +5610,7 @@ def _export_preflight_sources() -> list[dict[str, str]]:
         return daily_cache_status(latest, today=today)
 
     def nbs_check() -> tuple[bool, str]:
-        frame = load_history()
-        latest = frame["month"].max() if not frame.empty else None
-        return monthly_cache_status(latest, release_day=15, today=today)
+        return nbs_cache_status(load_history(), release_day=15, today=today)
 
     def customs_check() -> tuple[bool, str]:
         return customs_cache_status(load_customs(), release_day=18, today=today)
@@ -5781,7 +5780,7 @@ def _export_wechat_content(version: str = "full") -> dict[str, Any]:
                     f"中期斜率 {float(factor_weights.get('f2', 0)):.0%}、"
                     f"长周期方向 {float(factor_weights.get('f3', 0)):.0%}。"
                     "每个因子取过去1250个交易日的百分位 p，映射为 z=2p−1（−1~1），"
-                    "再按因子权重得到单指数分值 S_i（−100~100）。"
+                    "再按因子权重得到单指数分值 S_i（-100~100）。"
                     "五个指数先按大盘价值/中证500/成长三组权重合成 S_base，"
                     "再用五个指数站上60日均线的比例计算广度因子 z_b=2×比例−1，"
                     "对 S_base 作置信度调节。"
@@ -6083,124 +6082,6 @@ def _export_wechat_content(version: str = "full") -> dict[str, Any]:
         add_table(
             "收阳放量观察标的池", pool_frame, max_rows=len(pool_frame), level=3
         )
-
-    # ---- 收阳观察 ----
-    blocks.append({"kind": "heading", "title": "收阳观察", "level": 3})
-    blocks.append({"kind": "text", "content": BULLISH_CANDLE_NOTE})
-    bullish_cached = load_bullish_candle_cache()
-    if bullish_cached is not None:
-        bullish_pool, bullish_failed = bullish_cached["pool"], bullish_cached["failed"]
-    else:
-        bullish_pool, bullish_failed = _scan_bullish_candle_pool()
-    st.session_state["bullish_pool"] = bullish_pool
-    st.session_state["bullish_failures"] = bullish_failed
-    bullish_frame = format_bullish_candle_frame(bullish_pool)
-    if bullish_frame.empty:
-        blocks.append({"kind": "text", "content": "暂无收阳标的可观察。"})
-    else:
-        add_table("收阳观察标的池", bullish_frame, max_rows=len(bullish_frame), level=3)
-
-    # ---- A股换手率（总换手率历史 + 最近日换手率）----
-    blocks.append({"kind": "heading", "title": "A股换手率", "level": 3})
-    turnover_history = load_cached_turnover_history()
-    if turnover_history is not None and not getattr(turnover_history, "empty", False):
-        blocks.append(
-            {
-                "kind": "text",
-                "content": (
-                    "总换手率历史：月均日换手率 = 月成交额 ÷ 当月交易日数 ÷ 月末总市值，"
-                    "量级与当日换手率一致；红色虚线为 3% 参考线，红点标注历史上五个换手率峰值"
-                    "（2015 年股灾、2024 年“924”行情等）。"
-                ),
-            }
-        )
-        history_frame = turnover_history.copy()
-        history_frame["date"] = pd.to_datetime(history_frame["date"])
-        history_frame["turnover_rate"] = pd.to_numeric(
-            history_frame["turnover_rate"], errors="coerce"
-        )
-        history_line = (
-            alt.Chart(history_frame)
-            .mark_line(color="#2563eb", strokeWidth=2)
-            .encode(
-                x=alt.X("date:T", title="日期", axis=alt.Axis(labelAngle=-30, tickCount=8)),
-                y=alt.Y("turnover_rate:Q", title="换手率（%）", axis=alt.Axis(tickCount=6)),
-            )
-            .properties(height=360)
-        )
-        history_rule = (
-            alt.Chart(pd.DataFrame({"value": [3.0]}))
-            .mark_rule(color="#dc2626", strokeWidth=1)
-            .encode(y=alt.Y("value:Q"))
-        )
-        history_label = (
-            alt.Chart(pd.DataFrame({"value": [3.0], "text": ["3%"]}))
-            .mark_text(align="left", dx=6, dy=-5, color="#dc2626", fontSize=12, fontWeight=600)
-            .encode(x=alt.value(0), y=alt.Y("value:Q"), text="text:N")
-        )
-        history_events = (
-            pd.DataFrame(
-                [
-                    {"date": "2015-06-30", "label": "2015.06 杠杆牛市见顶·随后股灾"},
-                    {"date": "2026-05-31", "label": "2026.05 AI科技牛·创业板创新高"},
-                    {"date": "2026-01-31", "label": "2026.01 开门红·成交额刷新纪录"},
-                    {"date": "2015-04-30", "label": "2015.04 牛市加速·沪指站上4000"},
-                    {"date": "2024-10-31", "label": "2024.10 “924”政策行情"},
-                ]
-            )
-            .assign(date=lambda frame: pd.to_datetime(frame["date"]))
-            .merge(history_frame[["date", "turnover_rate"]], on="date", how="left")
-            .dropna(subset=["turnover_rate"])
-        )
-        history_event_points = (
-            alt.Chart(history_events)
-            .mark_point(color="#dc2626", size=60, filled=True)
-            .encode(x="date:T", y="turnover_rate:Q")
-        )
-        history_event_labels = (
-            alt.Chart(history_events)
-            .mark_text(align="left", dx=7, dy=-11, color="#dc2626", fontSize=11, fontWeight=600)
-            .encode(x="date:T", y="turnover_rate:Q", text="label:N")
-        )
-        add_image(
-            "A股总换手率历史",
-            prepare_chart(
-                history_line + history_rule + history_label + history_event_points + history_event_labels,
-                width=900,
-            ),
-        )
-
-    daily_turnover = load_cached_daily_turnover()
-    if daily_turnover is not None and not getattr(daily_turnover, "empty", False):
-        blocks.append(
-            {
-                "kind": "text",
-                "content": (
-                    "每日换手率：自 2026 年 6 月起每个交易日的换手率"
-                    "（当日沪深两市总成交额 ÷ A股总市值），反映近期市场活跃度。"
-                ),
-            }
-        )
-        daily_frame = daily_turnover.copy()
-        daily_frame["date"] = pd.to_datetime(daily_frame["date"])
-        for column in ("turnover_rate", "amount_yi", "market_cap_yi"):
-            daily_frame[column] = pd.to_numeric(daily_frame[column], errors="coerce")
-        daily_chart = (
-            alt.Chart(daily_frame)
-            .mark_line(color="#2563eb", strokeWidth=1.5, point=True)
-            .encode(
-                x=alt.X("date:T", title="日期", axis=alt.Axis(labelAngle=-30, tickCount=8)),
-                y=alt.Y("turnover_rate:Q", title="换手率（%）", axis=alt.Axis(tickCount=6)),
-                tooltip=[
-                    alt.Tooltip("date:T", title="日期"),
-                    alt.Tooltip("turnover_rate:Q", title="换手率（%）", format=".3f"),
-                    alt.Tooltip("amount_yi:Q", title="总成交额（亿元）", format=",.0f"),
-                    alt.Tooltip("market_cap_yi:Q", title="总市值（亿元）", format=",.0f"),
-                ],
-            )
-            .properties(height=360)
-        )
-        add_image("A股每日换手率", prepare_chart(daily_chart, width=900))
 
     # ---- 公网地址 ----
     blocks.append({"kind": "heading", "title": "公网地址"})
