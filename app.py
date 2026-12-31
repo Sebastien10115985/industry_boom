@@ -996,10 +996,10 @@ with st.sidebar.expander("定时刷新状态", expanded=False):
         _sched = _scheduler_status()
         st.caption(f"云端北京时间：{_sched['beijing_now']}")
         st.caption(f"调度计划：{_sched['schedule']}")
-        if _sched["running_under_tests"]:
-            st.caption("调度线程：测试环境，未启动")
-        elif _sched["thread_alive"]:
+        if _sched["thread_alive"]:
             st.caption("调度线程：运行中")
+        elif _sched["running_under_tests"]:
+            st.caption("调度线程：测试环境，未启动")
         else:
             st.caption("调度线程：未运行（未启动或实例已休眠）")
         _next = int(_sched["next_run_in_seconds"])

@@ -978,8 +978,17 @@ def _env_flag(name: str, default: bool) -> bool:
 
 
 def _running_under_tests() -> bool:
-    """unittest/pytest 运行时不启动真实调度线程，避免测试意外联网刷新、污染数据。"""
-    return "pytest" in sys.modules or "unittest" in sys.modules
+    """是否正由 unittest/pytest 运行器执行（而非仅加载了同名模块）。
+
+    云端应用运行时，某些运行时或第三方依赖会把 unittest/pytest 导入
+    sys.modules，仅凭模块是否存在会误判为测试环境，导致内嵌定时线程不启动。
+    因此改为检测真正的测试运行器特征：pytest 环境变量、入口脚本或 __main__ 文件。
+    """
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        return True
+    main_file = str(getattr(sys.modules.get("__main__"), "__file__", "") or "")
+    entry = f"{sys.argv[0]} {main_file}"
+    return any(token in entry for token in ("unittest", "pytest"))
 
 
 def _seconds_until_next_run(now: datetime) -> float:
