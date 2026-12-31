@@ -142,6 +142,10 @@ class WechatExportTests(unittest.TestCase):
         self.assertIn(
             'blocks.append({"kind": "heading", "title": "观察库"})', export_block
         )
+        self.assertIn(
+            "可在部署的公网环境上配置webhook，每日接收推送消息。", export_block
+        )
+        self.assertIn('"kind": "note"', export_block)
         # 「收阳观察」两块与「A股换手率」仅股票快讯版本保留，全面数据版本偏宏观不含
         brief_section = export_block.split('if version == "brief":', 1)[1].split(
             "# ---- 公网地址 ----", 1

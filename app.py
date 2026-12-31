@@ -6068,6 +6068,12 @@ def _export_wechat_content(version: str = "full") -> dict[str, Any]:
     # ---- 收阳放量观察 ----
     blocks.append({"kind": "heading", "title": "收阳放量观察", "level": 3})
     blocks.append({"kind": "text", "content": BOTTOM_VOLUME_NOTE})
+    blocks.append(
+        {
+            "kind": "note",
+            "content": "可在部署的公网环境上配置webhook，每日接收推送消息。",
+        }
+    )
     cached = load_bottom_volume_cache()
     if cached is not None:
         pool, failed = cached["pool"], cached["failed"]
