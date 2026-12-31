@@ -130,6 +130,7 @@ class WechatExportTests(unittest.TestCase):
             '"title": "观察库"',
             '"title": "收阳放量观察"',
             '"收阳放量观察标的池"',
+            "可在部署的公网环境上配置webhook，每日接收推送消息。",
             '"title": "收阳观察"',
             '"收阳观察标的池"',
             '"title": "A股换手率"',
